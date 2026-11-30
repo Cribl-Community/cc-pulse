@@ -13,6 +13,7 @@
 @media (max-width: 1100px) { .span-2 { grid-column: span 4; } .span-5, .span-6, .span-7 { grid-column: span 12; } }
 
 
+.update-popup { position: fixed; right: token('spacing.lg'); bottom: token('spacing.lg'); z-index: 1000; max-width: 420px; display: flex; flex-direction: column; gap: token('spacing.sm'); padding: token('spacing.md'); background: token('color.background.neutral.default'); border: 1px solid token('color.border.neutral.default'); border-radius: token('radius.md'); }
 .stack { display: flex; flex-direction: column; gap: token('spacing.md'); }
 .stack-sm { display: flex; flex-direction: column; gap: token('spacing.sm'); }
 .row { display: flex; align-items: center; gap: token('spacing.sm'); } .wrap { flex-wrap: wrap; } .sp { flex: 1; }
@@ -100,6 +101,9 @@
 .plan-log summary { cursor: pointer; font-size: 12px; }
 .plan-log pre { max-height: 240px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 11px;
   padding: 8px; margin: 4px 0; border-radius: token('radius.md'); background: token('color.background.neutral.subtle'); }
+/* Spec 062 D1: a failed step's response body in the run view. */
+.run-err-body { max-height: 240px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 11px; margin: 0;
+  padding: token('spacing.sm'); border-radius: token('radius.md'); background: token('color.background.neutral.subtle'); color: token('color.foreground.default'); }
 .inputs { display: flex; flex-direction: column; gap: token('spacing.xs'); max-height: 340px; overflow: auto; }
 .rule-summary { display: flex; flex-direction: column; gap: 2px; padding: token('spacing.sm') token('spacing.md'); border-radius: token('radius.md'); background: token('color.background.neutral.subtle'); }
 
@@ -265,6 +269,9 @@
 .setup-groups-toolbar { display: flex; align-items: center; gap: token('spacing.sm'); flex-wrap: nowrap; white-space: nowrap; }
 .setup-groups-filter { flex: none; width: 220px; }
 .setup-new-groups { white-space: nowrap; flex-shrink: 0; }
+.before-deploy-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: token('spacing.md'); }
+.before-deploy-tile { display: flex; flex-direction: column; gap: token('spacing.sm'); padding: token('spacing.md'); border: 1px solid token('color.border.neutral.default'); border-radius: 8px; min-width: 0; }
+.before-deploy-warn { background: token('color.background.warning.subtle'); }
 .setup-summary-bar { display: flex; flex-direction: column; gap: token('spacing.xs'); min-width: 0; }
 .setup-summary-row { display: flex; align-items: center; gap: token('spacing.sm'); min-width: 0; }
 /* Sources to watch: All/Pick and the count share one line. Deploy actions wrap between tags. */
@@ -278,7 +285,9 @@
 .setup-alerts-card { max-height: 120px; }
 .setup-alerts-card .section-card { max-height: 120px; }
 .setup-alerts-title { display: flex; align-items: center; gap: token('spacing.sm'); flex-wrap: nowrap; white-space: nowrap; min-height: 16px; }
-.setup-alerts-line2 { display: flex; align-items: center; flex-wrap: nowrap; white-space: nowrap; gap: 0; min-width: 0; }
+.setup-alerts-failure { min-width: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.setup-alerts-line2 { display: flex; align-items: center; flex-wrap: wrap; column-gap: 0; row-gap: token('spacing.xs'); min-width: 0; }
+.setup-alerts-switch { flex: none; }
 .section-stats { display: flex; flex-wrap: wrap; gap: token('spacing.xl'); margin-bottom: token('spacing.md'); }
 .section-stat { display: flex; flex-direction: column; gap: 2px; }
 .section-stat-val { font-size: 24px; line-height: 1.25; font-weight: 600; font-variant-numeric: tabular-nums; color: token('color.foreground.default'); }
@@ -350,3 +359,11 @@
 .filter-pillters { flex-wrap: wrap; gap: token('spacing.sm'); }
 .drawer-filters { align-items: flex-start; }
 .ts-footer { display: flex; align-items: center; justify-content: space-between; gap: token('spacing.sm'); }
+/* Spec 043 §4: the side-by-side line diff in the review Drawer (tokens only: light and dark). */
+.diff { display: flex; flex-direction: column; border: 1px solid token('color.border.neutral.subtle'); border-radius: token('radius.md'); overflow: auto; }
+.diff-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: token('spacing.xs'); padding: 0 token('spacing.xs'); }
+.diff-cell { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; padding: 1px token('spacing.xs');
+  color: token('color.foreground.default'); }
+.diff-add { background: token('color.background.success.subtle'); color: token('color.foreground.success.default'); }
+.diff-del { background: token('color.background.danger.subtle'); color: token('color.foreground.danger.default'); }
+.diff-empty { background: token('color.background.neutral.subtle'); }

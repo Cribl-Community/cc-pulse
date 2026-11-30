@@ -21,6 +21,9 @@ t('nothing installed', C.installedLoad([st('pulse_state', '*/5 * * * *', false, 
 t('empty', C.installedLoad([]) === null);
 t('disabled', C.installedLoad([st('pulse_state', '*/5 * * * *', false)]) === null);
 t('odd cron', C.installedLoad([st('pulse_state', '*/7 * * * *')]) === null);
+t('mixed: roll call and pulse_state both on', C.installedLoad([st('pulse_roll_call', '0 6 * * *'), st('pulse_state', '*/5 * * * *')]) === 'mixed');
+t('mixed: roll call and hourly pulse_state both on', C.installedLoad([st('pulse_state', '5 * * * *'), st('pulse_roll_call', '0 7 * * *')]) === 'mixed');
+t('not mixed: roll call on, pulse_state installed but off', C.installedLoad([st('pulse_roll_call', '0 6 * * *'), st('pulse_state', '*/5 * * * *', false)]) === 'daily');
 t('roll call not installed', C.installedLoad([st('pulse_roll_call', '0 7 * * *', true, false)]) === null);
 
 if (fail) process.exit(1);

@@ -57,10 +57,10 @@ const base = () => ({
   computing: false, computeNow: async () => {}, applyOverride: () => {}, applyWindows: async () => {},
 });
 const pages = [
-  { name: 'Assets', path: '/assets', route: '/assets', el: () => P.Assets, wrong: ['No assets yet', 'Set up Pulse'] },
+  { name: 'Assets', path: '/senders', route: '/senders', el: () => P.Assets, wrong: ['No senders yet','Set up Pulse'] },
   { name: 'Groups', path: '/groups', route: '/groups', el: () => P.Groups, wrong: ['No worker group yet', 'Set up Pulse'] },
   { name: 'GroupDetail', path: '/groups/prod-eu', route: '/groups/:group', el: () => P.GroupDetail, wrong: ['Pulse is not deployed there'] },
-  { name: 'Asset', path: '/assets/fw-01', route: '/assets/:asset', el: () => P.Asset, wrong: ['has not sent anything', 'Pulse is not deployed on its source'] },
+  { name: 'Asset', path: '/senders/fw-01', route: '/senders/:sender', el: () => P.Asset, wrong: ['has not sent anything', 'Pulse is not deployed on its source'] },
   { name: 'Identity', path: '/identity', route: '/identity', el: () => P.Identity, wrong: ['No source yet', 'Set up Pulse'] },
   { name: 'Incidents', path: '/incidents', route: '/incidents', el: () => P.Incidents, wrong: ['Every silence stayed within its learned tolerance', 'Set up Pulse'] },
 ];

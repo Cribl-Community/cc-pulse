@@ -115,7 +115,7 @@ const render = (over) => {
   const noAge = render({ setup: 'waiting', stateReason: 'empty', stateAge: undefined });
   ok(noAge.alert && noAge.html.includes('There is no snapshot yet.') && !noAge.html.includes('Waiting for the first heartbeats'), '(f) waiting + no snapshot → the Alert, no Waiting');
   const plain = render({ setup: 'waiting', stateReason: undefined });
-  ok(!plain.alert && plain.html.includes('Waiting for the first heartbeats'), '(f) waiting without a reason → the Waiting Alert as before');
+  ok(!plain.alert && !plain.html.includes('Waiting for the first heartbeats'), '(f) waiting without a reason → no Waiting Alert (spec 044: the Next steps card replaces it)');
 }
 { // (g) T1: while a compute runs the button is pending and a click does nothing
   calls = 0;

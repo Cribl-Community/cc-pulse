@@ -26,7 +26,7 @@ export function Asset() {
   const { scope } = useTimeScope(), phrase = rangePhrase(scope);
   useScopeUrlOnMount();
   useHistoryOnOpen(); // Economy: the Available metric and the activity sparks need the history (spec 033 §5)
-  const { asset = '' } = useParams();
+  const { sender: asset = '' } = useParams(); // route /senders/:sender (spec 045); the data field stays `asset`
   const [params] = useSearchParams();
   const nav = useNavigate();
   const { fleet, inventory, activity, settings, applyOverride, loading, updatedAt, ledger, win: hw, truncated } = usePulse();
@@ -52,7 +52,7 @@ export function Asset() {
     entitySeries(settings, e, span, bins).then(setSeries).catch(() => setSeries(new Array(bins).fill(0))); }, [e?.key, span]); // eslint-disable-line
   useEffect(() => { if (e) setTol(e.tolerance_s || 900); }, [e?.key, e?.tolerance_s]); // eslint-disable-line
 
-  if (!e) return (<Page timed crumbs={[{ label: 'Assets', to: '/assets' }, { label: asset }]} description={`Not seen ${phrase}`}>
+  if (!e) return (<Page timed crumbs={[{ label: 'Senders', to: '/senders' }, { label: asset }]} description={`Not seen ${phrase}`}>
     <div className="span-12">{loading && !updatedAt ? <Skeleton /> : gap
       ? <EmptyState title={gap.title} description={gap.description} size="md">{gap.cta}</EmptyState>
       : <EmptyState title={`${asset} has not sent anything ${phrase}`} description="It may have been retired, renamed, or Pulse is not deployed on its source." size="md" />}</div></Page>);
@@ -88,7 +88,7 @@ export function Asset() {
         {e.state === 'muted' ? <Button variant="secondary" size="sm" pending={busy === 'unmute'} onClick={() => void act('unmute')}>Unmute</Button>
           : <Button variant="secondary" size="sm" pending={busy === 'mute'} onClick={() => void act('mute', 4)}>Mute 4 h</Button>}
         <Button variant="secondary" size="sm" onClick={() => nav(`/settings/thresholds?asset=${encodeURIComponent(e.key)}`)}>Tune threshold</Button>
-        <Button variant="primary" size="sm" onClick={() => setEditing(true)}>Edit asset info</Button></div>}>
+        <Button variant="primary" size="sm" onClick={() => setEditing(true)}>Edit sender info</Button></div>}>
 
       {msg && <div className="span-12"><Alert appearance={msg.ok ? 'success' : 'danger'} title={msg.ok ? 'Saved' : 'Failed'}>{msg.text}</Alert></div>}
       <Metric label="Silent for" value={fmtDur(e.silent_s)} hint={`last event ${formatClock(e.last_seen, scope.tz)}`} />
@@ -109,10 +109,10 @@ export function Asset() {
         {series && !series.some((v) => v > 0) && <span className="muted no-events">{noEventsText(e.silent_s)}</span>}
         {series && series.some((v) => v > 0) && <ActivityChart values={series} span={span} end={seriesEnd(span)} tolerance={e.tolerance_s} />}</Section>
 
-      <Section span={4} title="Asset info" description="set by you, rarely changes"
+      <Section span={4} title="Sender info" description="set by you, rarely changes"
         action={<Button variant="tertiary" size="sm" onClick={() => setEditing(true)}>Edit</Button>}>
-        {!info ? <div className="stack-sm"><Text color="subtle">Nobody has described this asset yet. Add an owner and a criticality so alerts reach the right team and P1s rank first.</Text>
-          <div><Button variant="secondary" size="sm" onClick={() => setEditing(true)}>Add asset info</Button></div></div>
+        {!info ? <div className="stack-sm"><Text color="subtle">Nobody has described this sender yet. Add an owner and a criticality so alerts reach the right team and P1s rank first.</Text>
+          <div><Button variant="secondary" size="sm" onClick={() => setEditing(true)}>Add sender info</Button></div></div>
           : <dl className="kv">
             <dt>Criticality</dt><dd>{info.criticality ? CRIT[critOf(info)].long : EMPTY_CELL_PLACEHOLDER}</dd>
             <dt>Owning team</dt><dd>{info.team || EMPTY_CELL_PLACEHOLDER}</dd><dt>Contact</dt><dd>{info.contact || EMPTY_CELL_PLACEHOLDER}</dd>
@@ -127,11 +127,11 @@ export function Asset() {
 
       <Section span={4} title="Same source" description={`${srcName(e.input)}${siblings.length > 12 ? `, 12 most urgent of ${siblings.length}` : ''}`}>
         {siblings.length ? <Table density="compact" appearance="flat" items={rowsOf(siblings.slice(0, 12).map((s) => ({ ...s, id: s.key })), ['asset', 'state', 'spark'])} visibleColumns={vis(['asset', 'state', 'spark'])}
-          columns={cols([{ id: 'asset', label: 'Asset', render: (v, s) => <Link className="lk" to={assetPath(s)}>{v}</Link> }, { id: 'state', label: 'State', render: (v) => <StateTag state={v} /> },
+          columns={cols([{ id: 'asset', label: 'Sender', render: (v, s) => <Link className="lk" to={assetPath(s)}>{v}</Link> }, { id: 'state', label: 'State', render: (v) => <StateTag state={v} /> },
             { id: 'spark', label: 'Activity', render: (_, s) => <ActivitySpark values={activity[s.key]} silentS={s.silent_s} width={90} height={20} /> }])} />
-          : <Text color="subtle">The only asset on this source.</Text>}</Section>
+          : <Text color="subtle">The only sender on this source.</Text>}</Section>
 
-      <Section span={4} title="Alerting for this asset"><div className="stack-sm">
+      <Section span={4} title="Alerting for this sender"><div className="stack-sm">
         <Text color="subtle">The rule gives {fmtDur(ruleTol)} ({settings.learning.K} × {fmtDur(e.gap_s)}, kept between {fmtDur(settings.learning.MIN_GAP)} and {fmtDur(settings.learning.MAX_GAP)}).{e.overridden ? ` An override sets ${fmtDur(e.tolerance_s)}.` : ''}</Text>
         <NumberField label="Tolerance override (seconds)" value={tol} min={60} step={60} onChange={setTol} helperText={`= ${fmtDur(tol)}`} />
         <div className="row"><Button variant="secondary" size="sm" pending={busy === 'threshold'} onClick={() => void act('threshold')}>Save override</Button>

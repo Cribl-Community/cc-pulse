@@ -42,7 +42,7 @@ const rows = {
   missing: { severity: 'critical', state: 'firing', event: 'opened', incident_id_s: 'pulse:asset:wg-prod:in_syslog:fw01:1763460000', asset_s: 'fw01', asset_u: 'fw01', input_s: 'in_syslog', worker_group_s: 'wg-prod', team_s: 'network', others_s: 'web02, web03', more_s: '(+2 more: web02, web03)', criticality: '1', silent_min: '12', tolerance_s: '300', n_alerts: '3',
     lead_s: 'fw01 stopped sending to in_syslog (wg-prod)', msg_s: 'fw01 stopped sending to in_syslog (wg-prod). Silent 12 min (tolerance 300 s).' },
   source_down: { severity: 'error', state: 'firing', event: 'opened', incident_id_s: 'pulse:source:wg-prod:in_syslog::1763460000', input_s: 'in_syslog', input_u: 'in_syslog', worker_group_s: 'wg-prod', teams_s: 'network, web', missing_s: 'fw01, web02, web03', more_s: '', crit_min: '2', s_live: '4', s_missing: '3', pct: '75',
-    lead_s: 'in_syslog (wg-prod) lost 3 of 4 assets at once (75%)', msg_s: 'in_syslog (wg-prod) lost 3 of 4 assets at once (75%). Check the source, its forwarder or the network before the hosts. Missing: fw01, web02, web03.' },
+    lead_s: 'in_syslog (wg-prod) lost 3 of 4 senders at once (75%)', msg_s: 'in_syslog (wg-prod) lost 3 of 4 senders at once (75%). Check the source, its forwarder or the network before the hosts. Missing: fw01, web02, web03.' },
   digest: { severity: 'warning', input_s: 'in_tcp', input_u: 'in_tcp', worker_group_s: 'wg-dev', teams_s: 'lab', missing_s: 'lab01', signals_s: 'lab02 (lag)', more_s: '(+1 more: in_http)', crit_min: '3', expected: '10', current: '9', missing: '1', signals: '2' },
 };
 // Keys of each sample row are exactly the contract.
@@ -105,14 +105,14 @@ t('missing: event summary', JSON.parse(render(alertEvent(0, 'missing'), rows.mis
 const ev0 = JSON.parse(render(alertEvent(0, 'missing'), rows.missing));
 t('missing: event values', ev0.asset === 'fw01' && ev0.criticality === 1 && ev0.team === 'network' && ev0.silent_min === 12 && ev0.tolerance_s === 300 && ev0.n_alerts === 3 && ev0.others === 'web02, web03' && ev0.severity === 'critical');
 
-t('source_down: slack sentence', render(slackMessage('source_down'), rows.source_down) === '*P2 · network, web* — in_syslog (wg-prod) lost 3 of 4 assets at once (75%). Check the source, its forwarder or the network before the hosts. Missing: fw01, web02, web03.  <' + URL + '|Open>');
-t('source_down: text sentence', render(textMessage('source_down'), rows.source_down) === 'Pulse [P2 network, web]: in_syslog (wg-prod) lost 3 of 4 assets at once (75%). Check the source, its forwarder or the network before the hosts. Missing: fw01, web02, web03.  Results: ' + URL);
+t('source_down: slack sentence', render(slackMessage('source_down'), rows.source_down) === '*P2 · network, web* — in_syslog (wg-prod) lost 3 of 4 senders at once (75%). Check the source, its forwarder or the network before the hosts. Missing: fw01, web02, web03.  <' + URL + '|Open>');
+t('source_down: text sentence', render(textMessage('source_down'), rows.source_down) === 'Pulse [P2 network, web]: in_syslog (wg-prod) lost 3 of 4 senders at once (75%). Check the source, its forwarder or the network before the hosts. Missing: fw01, web02, web03.  Results: ' + URL);
 t('source_down: incident link by input', render(textMessage('source_down', ORIGIN), rows.source_down).endsWith(' Incident: https://org.cribl.cloud/app-ui/cc-pulse/incidents?input=in_syslog'));
 const ev1 = JSON.parse(render(alertEvent(0, 'source_down'), rows.source_down));
 t('source_down: event values', ev1.asset === '' && ev1.criticality === 2 && ev1.team === 'network, web' && ev1.silent_min === null && ev1.tolerance_s === null && ev1.n_alerts === 3 && ev1.others === 'fw01, web02, web03' && ev1.severity === 'error');
 
-t('digest: slack sentence', render(slackMessage('digest'), rows.digest) === '*Digest P3 · lab* — in_tcp (wg-dev) has 9/10 assets reporting, 1 missing, 2 with signals. Missing: lab01. Signals: lab02 (lag). (+1 more: in_http) <' + URL + '|Open>');
-t('digest: text sentence', render(textMessage('digest'), rows.digest) === 'Pulse digest [P3 lab]: in_tcp (wg-dev) has 9/10 assets reporting, 1 missing, 2 with signals. Missing: lab01. Signals: lab02 (lag). (+1 more: in_http) Results: ' + URL);
+t('digest: slack sentence', render(slackMessage('digest'), rows.digest) === '*Digest P3 · lab* — in_tcp (wg-dev) has 9/10 senders reporting, 1 missing, 2 with signals. Missing: lab01. Signals: lab02 (lag). (+1 more: in_http) <' + URL + '|Open>');
+t('digest: text sentence', render(textMessage('digest'), rows.digest) === 'Pulse digest [P3 lab]: in_tcp (wg-dev) has 9/10 senders reporting, 1 missing, 2 with signals. Missing: lab01. Signals: lab02 (lag). (+1 more: in_http) Results: ' + URL);
 const ev2 = JSON.parse(render(alertEvent(0, 'digest'), rows.digest));
 t('digest: event values', ev2.kind === 'digest' && ev2.criticality === 3 && ev2.team === 'lab' && ev2.n_alerts === 1 && ev2.others === 'lab01' && ev2.input === 'in_tcp' && ev2.worker_group === 'wg-dev' && ev2.severity === 'warning' && !!ev2.summary);
 t('digest: JSON has no state, event, or incident_id', !('state' in ev2) && !('event' in ev2) && !('incident_id' in ev2));
@@ -141,7 +141,9 @@ const n0 = nf([]);
 const legacy1 = { ...legacy, targets: ['system_email'], targetConfigs: [legacy.targetConfigs[1]] };
 t('no routes: first default target (email) keeps the 0.2.8 id; others get __<target>', n0.length === 10 && n0.slice(0, 5).map((n) => n.id).join() === 'pulse_alert_missing_notification,' + [1, 2, 3, 4].map((i) => `pulse_alert_missing_notification_s${i}`).join() && n0[5].id === 'pulse_alert_missing_notification__system_notifications' && JSON.stringify({ ...n0[0], conf: { ...n0[0].conf, message: undefined } }) === JSON.stringify(legacy1));
 // Review fix: the default text notification carries counts and links like every other message (spec §3).
-t('no routes: default text message = textMessage (counts + links)', n0[0].conf.message === textMessage('missing') && n0[0].conf.message.includes('{{searchResultsUrl}}') && n0[0].conf.message.includes('n_alerts'));
+// Spec 067: the email default drops the Results URL (Cribl's footer has it).
+t('no routes: default text message = textMessage with ownLink (counts, no Results URL)', n0[0].conf.message === textMessage('missing', { ownLink: true }) && !n0[0].conf.message.includes('{{searchResultsUrl}}') && n0[0].conf.message.includes('n_alerts'));
+t('textMessage keeps the Results URL for targets without their own link (SNS, PagerDuty text)', textMessage('missing').includes('{{searchResultsUrl}}'));
 const nS = nf([], { targets: ['system_notifications', 'pulse_slack'], email: '' });
 t('slack default → _notification__pulse_slack', nS.map((n) => n.id).join() === ['', '_s1', '_s2', '_s3', '_s4'].map((x) => `pulse_alert_missing_notification${x}`).concat(['', '_s1', '_s2', '_s3', '_s4'].map((x) => `pulse_alert_missing_notification__pulse_slack${x}`)).join() && nS[5].targets.join() === 'pulse_slack' && nS[5].conf.message === slackMessage('missing'));
 const p1 = { id: 'r1', name: 'P1', when: { maxCriticality: 1 }, targets: ['pulse_pd'], severity: 'critical', final: true };
@@ -163,7 +165,7 @@ t('slack + webhook split', nm.includes('pulse_alert_missing_route_r2__pulse_slac
   const base = (ns) => ns.filter((n) => !/_s[1-4]$/.test(n.id));
   const a = base(run([]));
   t('035 no routes: three bodies, email first with the 0.2.8 id', a.map((n) => n.id).join() === 'pulse_alert_missing_notification,pulse_alert_missing_notification__system_notifications,pulse_alert_missing_notification__pulse_slack_ops' && a[0].targets.join() === 'system_email');
-  t('035 no routes: Slack default carries the Slack message', a[2].conf.message === slackMessage('missing') && a[1].conf.message === textMessage('missing'));
+  t('035 no routes: Slack default carries the Slack message', a[2].conf.message === slackMessage('missing') && a[1].conf.message === textMessage('missing', { ownLink: true }));
   t('035 email conf is the target\'s own', a[0].targetConfigs[0].conf.emailRecipient.to === 'ops@acme.io' && a[0].targetConfigs[0].conf.subject === S.desc && Object.keys(a[1].targetConfigs[0].conf).length === 0);
   const r1b = { id: 'r1', name: 'P1', when: { maxCriticality: 1 }, targets: ['pulse_pd'], severity: 'critical', final: true };
   const r2b = { id: 'r2', name: 'net', when: { team: 'network' }, targets: ['pulse_slack_net', 'pulse_wh'], final: false };
@@ -194,9 +196,10 @@ t('defaultSearchQuery: no final route → none', defaultSearchQuery(M, [{ ...p1,
 t('defaultSearchQuery: final route of another kind → none', defaultSearchQuery(M, [{ ...p1, when: { kinds: ['digest'] } }]) === undefined);
 t('defaultSearchQuery: P1 final → parent rows minus P1', defaultSearchQuery(M, [p1]).startsWith('dataset="$vt_results" | where jobName == "pulse_alert_missing" | where not ((toint(criticality) <= 1))\n'));
 t('digest default search with recovery off has no event clause', mod.defaultSearchQuery('pulse_source_digest', [], OFF) === undefined);
-t('digest default search excludes a final route and does not filter event', mod.defaultSearchQuery('pulse_source_digest', [p1], OFF) === 'dataset="$vt_results" | where jobName == "pulse_source_digest" | where not ((toint(crit_min) <= 1))' + mod.runSummary('digest', true));
+t('digest default search excludes a final route and does not filter event', mod.defaultSearchQuery('pulse_source_digest', [p1], OFF) === 'dataset="$vt_results" | where jobName == "pulse_source_digest" | where not ((toint(crit_min) <= 1))' + mod.runSummary('digest', true, 'dataset="$vt_results" | where jobName == "pulse_source_digest" | where not ((toint(crit_min) <= 1))'));
 t('missing default search with recovery off keeps the event clause', (mod.defaultSearchQuery(M, [], OFF) ?? '').includes('event in ("opened", "reminder")'));
-t('defaultSearchQuery: recomputes the run summary over its rows', defaultSearchQuery(M, [p1]).endsWith(mod.runSummary('missing', true)));
+const baseOf = (q) => q.slice(0, q.indexOf('\n| project-away'));
+t('defaultSearchQuery: recomputes the run summary over its rows', ((q) => q === baseOf(q) + mod.runSummary('missing', true, baseOf(q)))(defaultSearchQuery(M, [p1])));
 
 // Review 2 fix (major): Final stops later routes, so order matters.
 const { effectiveCondition, routeSearchQuery, runSummary } = mod;
@@ -211,7 +214,7 @@ const n12 = nf([p1, net]).find((n) => n.id === 'pulse_alert_missing_route_r2__pu
 t('notificationsFor (condition mode): the route below a final excludes it', n12?.conf.customValue === 'team == "network" and not ((toint(criticality) <= 1))');
 // Review 2 fix (major): a route search counts and lists only its own rows.
 const rq = routeSearchQuery(M, net, [p1, net]);
-t('routeSearchQuery: effective condition, then the summary recomputed', rq === 'dataset="$vt_results" | where jobName == "pulse_alert_missing" | where team == "network" and not ((toint(criticality) <= 1))' + runSummary('missing', true));
+t('routeSearchQuery: effective condition, then the summary recomputed', rq === 'dataset="$vt_results" | where jobName == "pulse_alert_missing" | where team == "network" and not ((toint(criticality) <= 1))' + runSummary('missing', true, 'dataset="$vt_results" | where jobName == "pulse_alert_missing" | where team == "network" and not ((toint(criticality) <= 1))'));
 t('digest route search with recovery off has no event clause', (() => {
   const r = { ...net, when: { team: 'lab' } };
   const q = routeSearchQuery('pulse_source_digest', r, [r], OFF);
@@ -224,11 +227,15 @@ t('digest vtSearches with recovery off do not filter on event', (() => {
   const blob = JSON.stringify(ns) + v.searches.map((s) => s.query).join('\n');
   return ns.length > 0 && v.searches.length > 0 && !blob.includes('event in');
 })());
-t('runSummary again: drops the parent summary before eventstats', /^\n\| project-away n_alerts, others, others_s, more_s, ev_rank, slot\n\| union \(print __pad = 1, asset = ""\)\n\| extend __pad = iff\(isnull\(__pad\), 0, __pad\)\n\| eventstats n_alerts = countif\(__pad == 0\)/.test(runSummary('missing', true)) && !/project-away (?!__pad)/.test(runSummary('missing')));
-t('runSummary grouped again: drops n_rows / more_s', runSummary('digest', true).startsWith('\n| project-away n_rows, more_s\n| union (print __pad = 1, input = "")'));
-t('runSummary: sorted before next(), the padding row last', /\| sort by __pad asc, criticality asc, asset asc\n\| extend others = /.test(runSummary('missing')) && /\| sort by __pad asc, crit_min asc, s_missing desc, input asc\n\| extend more_in = /.test(runSummary('source_down')));
-t('runSummary: numbers slots after the summary, keeps slot < 5, digest has none', /more_s = [^\n]*\n\| where __pad == 0\n\| project-away __pad\n\| extend ev_rank = iff\(event in \("opened", "reminder"\), 0, 1\)\n\| sort by ev_rank asc, criticality asc, incident_id asc\n\| extend slot = row_number\(0\)\n\| where slot < 5$/.test(runSummary('missing'))
-  && /sort by ev_rank asc, crit_min asc, incident_id asc/.test(runSummary('source_down', true)) && !/slot/.test(runSummary('digest', true)));
+const RB = 'dataset="$vt_results" | where jobName == "x"';
+t('runSummary again: drops the parent summary, counts the base in a joined summarize (spec 056)', runSummary('missing', true, RB).startsWith(`\n| project-away n_alerts, others_s, more_s, ev_rank, slot\n| extend one = 1\n| join kind=inner (${RB} | summarize n_alerts = count() | extend one = 1) on one\n| project-away one\n| extend ev_rank`) && !/eventstats/.test(runSummary('missing', true, RB)) && !/project-away (?!__pad|one)/.test(runSummary('missing', false, RB)));
+t('runSummary grouped again: drops n_rows / more_s', runSummary('digest', true, RB).startsWith('\n| project-away n_rows, more_s\n| extend one = 1\n| join kind=inner (') && /summarize n_rows = count\(\)/.test(runSummary('digest', true, RB)));
+t('runSummary: one sort, the padding row first-sorted last, next() reads that order', ['missing', 'source_down', 'digest'].every((k) => (runSummary(k, false, RB).match(/\| sort by/g) ?? []).length === 1)
+  && /\| sort by __pad asc, ev_rank asc, criticality asc, incident_id asc\n\| extend slot = row_number\(0\)\n\| extend others_s = /.test(runSummary('missing', false, RB))
+  && /\| sort by __pad asc, ev_rank asc, crit_min asc, incident_id asc\n\| extend slot = row_number\(0\)\n\| extend more_in = /.test(runSummary('source_down', false, RB))
+  && /\| sort by __pad asc, crit_min asc, missing desc, input asc, worker_group asc\n\| extend more_in = /.test(runSummary('digest', false, RB)));
+t('runSummary: keeps slot < 5 after the pad rows are dropped, digest has no slot', /more_s = [^\n]*\n\| where __pad == 0\n\| project-away __pad\n\| where slot < 5$/.test(runSummary('missing', false, RB))
+  && /sort by __pad asc, ev_rank asc, crit_min asc, incident_id asc/.test(runSummary('source_down', true, RB)) && !/slot/.test(runSummary('digest', true, RB)));
 t('slot notifications: _s<i> ids, own slot and row, digest keeps one', (() => {
   const ns = nf([{ ...p1, targets: ['pulse_slack'] }], { targets: ['pulse_slack'], email: '' });
   const r = ns.filter((n) => n.id.startsWith('pulse_alert_missing_route_r1'));

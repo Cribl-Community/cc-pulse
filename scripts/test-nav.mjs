@@ -42,7 +42,7 @@ const count = (s, re) => (s.match(re) ?? []).length;
 /* ── nav: 5 primary items, a Settings + Documentation footer, no collapse control ── */
 const shell = at('/', h(app.Shell));
 const navHtml = shell.slice(0, shell.indexOf('<main'));
-const PRIMARY = ['Overview', 'Incidents', 'Assets', 'Worker groups', 'Identity'];
+const PRIMARY = ['Overview', 'Incidents', 'Senders', 'Worker groups', 'Identity'];
 const hrefs = [...navHtml.matchAll(/<a\b[^>]*href="([^"]*)"/g)].map((m) => m[1]);
 ok(hrefs.length === 7, `nav renders 7 links: 5 primary + 2 footer (got ${hrefs.length}: ${hrefs.join(', ')})`);
 const pos = PRIMARY.map((l) => navHtml.indexOf(`>${l}<`));
@@ -94,6 +94,31 @@ const deployNav = returned(`/deploy${deployQ}`, app.LegacyDeployRedirect, {});
 ok(deployNav?.type === Navigate && deployNav.props.to === `/settings/setup${deployQ}` && deployNav.props.replace === true,
   `/deploy${deployQ} redirects (replace) to /settings/setup${deployQ} (got ${deployNav?.props?.to})`);
 ok(returned('/deploy', app.LegacyDeployRedirect, {})?.props.to === '/settings/setup', '/deploy without a query redirects to /settings/setup');
+/* ── spec 045 §2: Senders routes, and /assets… redirects to /senders… (replace, query string kept) ── */
+ok(!navHtml.includes('>Assets<'), 'Assets is no longer a nav item');
+ok(hrefs.includes('/senders') && !hrefs.includes('/assets'), 'the Senders nav item links to /senders');
+const senderShell = at('/senders/fw-01', h(app.Shell));
+ok(/aria-current="page"/.test(linkTag(senderShell.slice(0, senderShell.indexOf('<main')), '/senders')),'Senders nav item is active on /senders/<name>');
+const byPath = (p) => app.AppRoutes().props.children.find((r) => r.props.path === p);
+const sendersLeaf = leaf('/senders'), senderLeaf = leaf('/senders/fw%2001');
+ok(sendersLeaf?.route.path === '/senders' && senderLeaf?.route.path === '/senders/:sender' && senderLeaf.params.sender === 'fw 01',
+  '/senders and /senders/:sender exist (param `sender`)');
+ok(sendersLeaf?.route.element?.type === byPath('/senders').props.element.type && senderLeaf?.route.element?.type !== sendersLeaf?.route.element?.type,
+  '/senders renders the Assets page, /senders/:sender the Asset page');
+const srcText = (p) => readFileSync(join(root, p), 'utf8');
+ok(/path="\/senders" element=\{<Assets \/>\}/.test(srcText('src/App.tsx')) && /path="\/senders\/:sender" element=\{<Asset \/>\}/.test(srcText('src/App.tsx')),
+  'App.tsx: /senders → <Assets />, /senders/:sender → <Asset />');
+ok(/\{\s*sender[\s:]/.test(srcText('src/pages/Asset.tsx')) && /useParams\(\)/.test(srcText('src/pages/Asset.tsx')), 'Asset.tsx reads the `sender` route param');
+for (const [url, want] of [['/assets', '/senders'], ['/assets?state=missing&team=netops', '/senders?state=missing&team=netops'],
+  ['/assets/fw-01', '/senders/fw-01'], ['/assets/fw-01?input=in_syslog&group=prod', '/senders/fw-01?input=in_syslog&group=prod']]) {
+  const path = url.split('?')[0], m = leaf(path);
+  ok(m?.route.element?.type === app.LegacySendersRedirect, `${path} routes to the senders redirect`);
+  const r = returned(url, app.LegacySendersRedirect, {}, m?.route.path);
+  ok(r?.type === Navigate && r.props.to === want && r.props.replace === true, `${url} redirects (replace) to ${want} (got ${r?.props?.to})`);
+}
+ok(leaf('/assets/fw%2001')?.route.path === '/assets/:asset'
+  && returned('/assets/fw%2001', app.LegacySendersRedirect, {}, '/assets/:asset')?.props.to === '/senders/fw%2001', '/assets/:asset keeps an encoded name encoded');
+ok(/PRIMARY = \[[^\]]*'\/senders'/.test(srcText('src/lib/setupGuide.ts')) && !/PRIMARY = \[[^\]]*'\/assets'/.test(srcText('src/lib/setupGuide.ts')), "setupGuide.ts PRIMARY lists '/senders'");
 const bareSettings = leaf('/settings');
 ok(bareSettings?.route.element?.type === app.LegacyRedirect && bareSettings.route.element.props.tab === 'general', '/settings routes to the General redirect');
 ok(returned('/settings', app.LegacyRedirect, { tab: 'general' })?.props.to === '/settings/general', '/settings redirects to /settings/general');

@@ -3,6 +3,7 @@
 
 import { apiBase } from './host';
 import { pollDelay } from './refresh';
+import { recordApiError } from './clientErrors';
 const pretty = (s: string) => { try { return JSON.stringify(JSON.parse(s), null, 2); } catch { return s; } };
 
 export class ApiError extends Error {
@@ -25,6 +26,8 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
   if (!res.ok) {
     const hint = res.status === 403 ? ` — add "${init.method ?? 'GET'} ${path.split('?')[0]}" to config/policies.yml` : '';
     const reason = (() => { try { return (JSON.parse(text) as { message?: string }).message ?? text; } catch { return text; } })();
+    // Spec 061 D3: the failed call goes to the in-memory client error buffer (client/errors.json), never to storage.
+    recordApiError(init.method ?? 'GET', path, res.status, reason.slice(0, 300));
     throw new ApiError(res.status, path, `${res.status} ${path.split('?')[0]}${hint}: ${reason.slice(0, 300)}`, init.method ?? 'GET', text);
   }
   try { return JSON.parse(text) as T; } catch { return text as unknown as T; }
@@ -33,24 +36,46 @@ export async function api<T = unknown>(path: string, init: RequestInit & { json?
 export const items = <T>(r: { items?: T[] }) => r.items ?? [];
 
 /* ---------- KV store (app scoped). PUT must be text/plain with a JSON-stringified body. ---------- */
+/** Spec 062 D2b: a failed KV call goes to the client error buffer like a failed api() call: the method, kvstore/<key>,
+ *  the status (0 when the request itself failed) and the reason. A missing key (404 on a read) is not a failure. */
+const kvReason = (method: string, key: string, status: number, text: string) => {
+  const reason = (() => { try { return (JSON.parse(text) as { message?: string }).message ?? text; } catch { return text; } })();
+  return `KV ${method} kvstore/${key} failed${status ? ` (${status})` : ''}: ${String(reason).slice(0, 300)}`;
+};
+const thrown = (e: unknown) => (e instanceof Error ? e.message : String(e));
 export async function kvGet<T>(key: string, fallback: T): Promise<T> {
   try {
     const res = await fetch(`${apiBase()}/kvstore/${key}`);
-    if (!res.ok) return fallback;
-    let v: unknown = await res.text();
-    for (let i = 0; i < 3 && typeof v === 'string'; i++) { try { v = JSON.parse(v as string); } catch { break; } }
-    const obj = v as { items?: { value?: unknown }[] };
-    if (obj && Array.isArray(obj.items)) v = obj.items[0]?.value;
-    if (typeof v === 'string') { try { v = JSON.parse(v); } catch { /* raw */ } }
-    return (v ?? fallback) as T;
-  } catch { return fallback; }
+    if (!res.ok) {
+      if (res.status !== 404) recordApiError('GET', `/kvstore/${key}`, res.status, kvReason('GET', key, res.status, await res.text().catch(() => '')));
+      return fallback;
+    }
+    return (kvParse(await res.text()) ?? fallback) as T;
+  } catch (e) {
+    // A network failure (or an unreadable body): still the fallback, and recorded.
+    recordApiError('GET', `/kvstore/${key}`, 0, kvReason('GET', key, 0, thrown(e)));
+    return fallback;
+  }
+}
+/** The value of a KV GET's body text: unwraps string-encoded JSON and the `{ items: [{ value }] }` envelope. */
+export function kvParse(text: string): unknown {
+  let v: unknown = text;
+  for (let i = 0; i < 3 && typeof v === 'string'; i++) { try { v = JSON.parse(v as string); } catch { break; } }
+  const obj = v as { items?: { value?: unknown }[] };
+  if (obj && Array.isArray(obj.items)) v = obj.items[0]?.value;
+  if (typeof v === 'string') { try { v = JSON.parse(v); } catch { /* raw */ } }
+  return v;
 }
 /** List KV keys under a prefix (a read). Items may be strings or `{ key }` objects. Throws on failure. */
 export async function kvKeys(prefix: string): Promise<string[]> {
   const res = await fetch(`${apiBase()}/kvstore/keys`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ prefix }),
-  });
-  if (!res.ok) throw new ApiError(res.status, '/kvstore/keys', `KV list failed (${res.status})`, 'POST', await res.text());
+  }).catch((e: unknown) => { recordApiError('POST', '/kvstore/keys', 0, kvReason('POST', 'keys', 0, thrown(e))); throw e; });
+  if (!res.ok) {
+    const text = await res.text();
+    recordApiError('POST', '/kvstore/keys', res.status, kvReason('POST', 'keys', res.status, text));
+    throw new ApiError(res.status, '/kvstore/keys', `KV list failed (${res.status})`, 'POST', text);
+  }
   // The platform answers with a bare array of keys (the dev server mirrors it); `{ items }` is accepted too.
   const body = (await res.json()) as unknown[] | { items?: unknown[] };
   return (Array.isArray(body) ? body : body?.items ?? []).map((i) => (typeof i === 'string' ? i : String((i as { key?: unknown })?.key ?? ''))).filter(Boolean);
@@ -58,8 +83,12 @@ export async function kvKeys(prefix: string): Promise<string[]> {
 export async function kvPut(key: string, value: unknown, encrypted = false) {
   const res = await fetch(`${apiBase()}/kvstore/${key}${encrypted ? '?encrypted=true' : ''}`, {
     method: 'PUT', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(value),
-  });
-  if (!res.ok) throw new ApiError(res.status, `/kvstore/${key}`, `KV write failed (${res.status})`, 'PUT', await res.text());
+  }).catch((e: unknown) => { recordApiError('PUT', `/kvstore/${key}`, 0, kvReason('PUT', key, 0, thrown(e))); throw e; });
+  if (!res.ok) {
+    const text = await res.text();
+    recordApiError('PUT', `/kvstore/${key}`, res.status, kvReason('PUT', key, res.status, text));
+    throw new ApiError(res.status, `/kvstore/${key}`, `KV write failed (${res.status})`, 'PUT', text);
+  }
 }
 
 /* ---------- Search jobs ---------- */
@@ -137,6 +166,17 @@ export async function publishLookup(id: string, header: string[], rows: unknown[
 }
 
 /** Sets one variable of an installed pack (Knowledge → Variables of the pack, on a worker group). */
-export const setPackVar = (group: string, pack: string, id: string, type: string, value: string, description: string) =>
-  api(`/m/${group}/p/${pack}/lib/vars/${id}`, { method: 'PATCH', json: { id, type, lib: 'custom', value, description } });
+export async function setPackVar(group: string, pack: string, id: string, type: string, value: string, description: string) {
+  const path = `/m/${group}/p/${pack}/lib/vars/${id}`;
+  // The PATCH replaces the whole variable: send the label and tags it already has, or they are lost.
+  let cur: { label?: string; tags?: string } = {};
+  try {
+    const r = await api<{ items?: { label?: string; tags?: string }[]; label?: string; tags?: string }>(path);
+    cur = r && Array.isArray(r.items) ? r.items[0] ?? {} : r ?? {};
+  } catch { /* new variable */ }
+  const keep: { label?: string; tags?: string } = {};
+  if (cur.label !== undefined) keep.label = cur.label;
+  if (cur.tags !== undefined) keep.tags = cur.tags;
+  return api(path, { method: 'PATCH', json: { id, type, lib: 'custom', value, description, ...keep } });
+}
 export const getPackVars = async (group: string, pack: string) => items<{ id: string; value: string; type: string }>(await api(`/m/${group}/p/${pack}/lib/vars`));

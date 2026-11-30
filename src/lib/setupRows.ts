@@ -2,6 +2,7 @@
 import { PACK_VERSION, type Deployment } from './deploy';
 import { fleetPlan, type Target } from './fleetPlan';
 import { packInputKey } from './packSources';
+import { utcMinute, warmupEndsS, type RollupVerdict } from './rollup';
 import { DEFAULT_SETTINGS, type AppSettings } from './settings';
 import type { FleetData, FleetGroup, FleetSource } from './demo';
 
@@ -166,6 +167,24 @@ export function demoTargets(fleet: FleetData, c: Choices): Target[] {
     .filter((g) => g.workers > 0 && c.selected.includes(g.id))
     .filter((g) => modeOf(g, c) === 'all' || watchedOf(g, c).length > 0)
     .map((g) => targetOf(g, c));
+}
+
+/**
+ * Spec 063 D4: the confirmation's Search row when the deploy would publish rollup mode over a rollup that is not a
+ * lookback old yet, so pulse_state writes rollup_ok = false and the ledgers hold every incident until then. That is
+ * the case with no record (a first install, 043 §6) or a rollup record. A raw record stays raw (D1); Rollup Off (or
+ * the daily load), a ready rollup and a behind one (the searches read raw) get no row. With a rollup record and no
+ * verdict yet nothing is known, so nothing is claimed.
+ */
+export function warmupPauseRow(a: { search: boolean; setting: 'auto' | 'off'; recordedMode?: 'rollup' | 'raw';
+  verdict?: RollupVerdict; ready?: boolean; readyAtS?: number; nowS: number; lookbackS: number }): { where: string; text: string } | null {
+  // Spec 066: a deploy never publishes a rollup that is not ready, so there is no pause to warn about any more. The
+  // row says what happens instead: raw data until the rollup is ready, then Next steps offers the switch.
+  if (!a.search || a.setting !== 'auto' || a.ready === true) return null;
+  if (a.verdict && !a.verdict.use && a.verdict.reason !== 'empty') return null;
+  if (!a.verdict && a.recordedMode === 'rollup') return null;
+  const at = a.readyAtS !== undefined && a.readyAtS > a.nowS ? a.readyAtS : warmupEndsS(a.nowS, a.lookbackS);
+  return { where: 'Cribl Search', text: `Reads raw data until the rollup is ready (${utcMinute(at * 1000)} UTC); Next steps then offers the switch. Alerts run from the start.` };
 }
 
 export function buildSummary(fleet: FleetData, c: Choices, settings: AppSettings = DEFAULT_SETTINGS): Summary {

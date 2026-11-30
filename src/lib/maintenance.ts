@@ -1,4 +1,5 @@
 import { kvGet, kvPut, publishLookup } from './api';
+import { lookupCsv } from './lookupCsv';
 
 /* Maintenance windows (spec 006). KV `maintenance` is the master copy; lookup pulse_maintenance.csv is what KQL reads.
    Scopes: "*" everything · "g:<group>" a worker group · "i:<group>|<input>" one source.
@@ -22,16 +23,21 @@ export function windowFor(list: Window[], e: { group: string; input: string }, t
   return [src, grp, all].map((s) => list.find((w) => w.scope === s && isActive(w, t))).find(Boolean);
 }
 
-export async function publishWindows(list: Window[]) {
-  const t = nowS();
+/** The header and rows of pulse_maintenance.csv at `t` (epoch s). Pure (spec 043 §3 compares it). */
+export function windowsTable(list: Window[], t = nowS()): { header: string[]; rows: unknown[][] } {
   const best = new Map<string, Window>();
-  for (const w of list.filter((x) => x.end > t).sort((a, b) => a.start - b.start)) {
+  for (const w of (Array.isArray(list) ? list : []).filter((x) => x.end > t).sort((a, b) => a.start - b.start)) {
     const cur = best.get(w.scope);
     if (!cur || (!isActive(cur, t) && isActive(w, t))) best.set(w.scope, w);
   }
-  await publishLookup('pulse_maintenance.csv', ['mw_key', 'mw_start', 'mw_end', 'mw_reason'],
-    [['__template__', 0, 0, 'template'], ...[...best.values()].map((w) => [w.scope, w.start, w.end, w.reason || 'maintenance'])],
-    'Pulse maintenance windows (managed by the Pulse app)');
+  const header = ['mw_key', 'mw_start', 'mw_end', 'mw_reason'];
+  return { header, rows: [['__template__', 0, 0, 'template'], ...[...best.values()].map((w) => [w.scope, w.start, w.end, w.reason || 'maintenance'])] };
+}
+
+export async function publishWindows(list: Window[]) {
+  const { header, rows } = windowsTable(list);
+  await publishLookup('pulse_maintenance.csv', header, rows, 'Pulse maintenance windows (managed by the Pulse app)');
+  return lookupCsv(header, rows); // the CSV text that was uploaded (spec 043 manifest)
 }
 
 export async function saveWindows(list: Window[]) {

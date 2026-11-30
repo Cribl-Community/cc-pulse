@@ -1,8 +1,9 @@
 dataset="pulse_metrics" _metric=="pulse.heartbeat"
 | extend minute = bin(_time, 60)
+| extend lag_recent = iff(_time > now() - 900, event_lag_s, null), value_1h = iff(_time > now() - 3600, _value, 0)
 | summarize first_seen=min(_time), last_seen=max(_time), active_min=dcount(minute),
             events=sum(_value), bytes=sum(bytes), max_lag_s=max(event_lag_s), min_lag_s=min(event_lag_s),
-            lag_now_s=maxif(event_lag_s, _time > now() - 900), events_1h=sumif(_value, _time > now() - 3600),
+            lag_now_s=max(lag_recent), events_1h=sum(value_1h),
             key_src=max(asset_src)
           by worker_group, input, asset
 | extend silent_raw = now() - last_seen - 60

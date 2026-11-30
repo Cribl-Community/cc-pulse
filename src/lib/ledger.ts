@@ -14,7 +14,8 @@ export interface LedgerEntity {
   team: string;
 }
 
-export type LedgerEvent = 'opened' | 'open' | 'reminder' | 'resolved' | 'expired';
+/** `held` (spec 049): a new incident inside its sender's quiet period. It is in the ledger but never sent. */
+export type LedgerEvent = 'opened' | 'open' | 'reminder' | 'resolved' | 'expired' | 'held';
 
 export interface LedgerRow {
   worker_group: string;
@@ -34,6 +35,18 @@ export interface LedgerOpts {
   kind: LedgerKind;
   /** Keys `${incident_id}|${event}` of the alert search's last run. Omitted: every previous event counts as delivered. */
   delivered?: string[];
+  /** Spec 049: quiet period per sender, in seconds. 0 / undefined = off. Asset kind only. */
+  quietS?: number;
+  /** Spec 049: the previous run's `lastOpened` (the time of each sender's latest `opened`). */
+  lastOpened?: LastOpened[];
+}
+
+/** Spec 049: when a sender's latest `opened` was sent (its `notified_at`). */
+export interface LastOpened {
+  worker_group: string;
+  input: string;
+  asset: string;
+  last_opened_at: number;
 }
 
 const keyOf = (kind: LedgerKind, r: { worker_group: string; input: string; asset: string }): string =>
@@ -62,8 +75,13 @@ function newRow(kind: LedgerKind, e: LedgerEntity, nowS: number, event: LedgerEv
 
 const isMissing = (e: LedgerEntity): boolean => e.raw_state !== 'ok' && e.raw_state !== 'late';
 
-export function step(prevLedger: LedgerRow[], entities: LedgerEntity[], nowS: number, opts: LedgerOpts): { ledger: LedgerRow[]; events: LedgerRow[] } {
+export function step(prevLedger: LedgerRow[], entities: LedgerEntity[], nowS: number, opts: LedgerOpts): { ledger: LedgerRow[]; events: LedgerRow[]; lastOpened?: LastOpened[] } {
   const { kind, remindH } = opts;
+  // Spec 049: the quiet period is on for the asset ledger only, with quietS > 0. Off, no `lastOpened` key is returned.
+  const quietS = kind === 'asset' && (opts.quietS ?? 0) > 0 ? (opts.quietS as number) : 0;
+  const last = new Map<string, LastOpened>();
+  if (quietS > 0) for (const x of opts.lastOpened ?? []) last.set(keyOf(kind, x), x);
+  const quiet = (k: string): boolean => { const x = last.get(k); return x !== undefined && nowS - x.last_opened_at < quietS; };
   const delivered = opts.delivered === undefined ? undefined : new Set(opts.delivered);
   const ents = new Map<string, LedgerEntity>();
   for (const e of entities) ents.set(keyOf(kind, e), e);
@@ -73,6 +91,18 @@ export function step(prevLedger: LedgerRow[], entities: LedgerEntity[], nowS: nu
   const openKeys = new Set<string>();
 
   for (const prev of prevLedger) {
+    if (prev.event === 'held') {
+      // Spec 049 D1: a held incident was never sent, so it is never pending and never resolves or expires. Back or gone:
+      // dropped with no message. Still missing: opened once eligible and out of the quiet period, held otherwise.
+      const k = keyOf(kind, prev);
+      const e = ents.get(k);
+      if (!e || !isMissing(e)) continue;
+      const row: LedgerRow = e.eligible && !quiet(k) ? { ...prev, event: 'opened', notified_at: nowS } : prev;
+      openKeys.add(k);
+      ledger.push(row);
+      if (row.event === 'opened') events.push(row);
+      continue;
+    }
     const pending = delivered !== undefined && prev.event !== 'open' && !delivered.has(`${prev.incident_id}|${prev.event}`);
     if (!pending && (prev.event === 'resolved' || prev.event === 'expired')) continue;
     const k = keyOf(kind, prev);
@@ -108,12 +138,18 @@ export function step(prevLedger: LedgerRow[], entities: LedgerEntity[], nowS: nu
     if (openKeys.has(k)) continue;
     openKeys.add(k);
     if (!(isMissing(e) && e.eligible)) continue;
-    const row = newRow(kind, e, nowS, 'opened');
+    const row = newRow(kind, e, nowS, quietS > 0 && quiet(k) ? 'held' : 'opened');
     ledger.push(row);
-    events.push(row);
+    if (row.event === 'opened') events.push(row);
   }
 
-  return { ledger, events };
+  if (quietS === 0) return { ledger, events };
+  // lastOpened out: an `opened` row sets its sender's time to its notified_at; the other senders keep theirs. Only the
+  // senders still in the snapshot and still inside the quiet period are kept.
+  const out = new Map(last);
+  for (const r of ledger) if (r.event === 'opened') out.set(keyOf(kind, r), { worker_group: r.worker_group, input: r.input, asset: r.asset, last_opened_at: r.notified_at });
+  const lastOpened = [...out.entries()].filter(([k, x]) => ents.has(k) && nowS - x.last_opened_at < quietS).map(([, x]) => x);
+  return { ledger, events, lastOpened };
 }
 
 /** Ledger for an install: already-missing eligible entities are written as `open`, with no event. */

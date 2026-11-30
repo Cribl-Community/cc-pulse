@@ -1,6 +1,20 @@
 /* The one reader of the platform globals. Everything is read on each call, never cached in a module constant.
    The app never defines or assigns these globals; the platform does. */
-declare global { interface Window { CRIBL_API_URL?: string; CRIBL_BASE_PATH?: string } }
+declare global {
+  interface Window {
+    CRIBL_API_URL?: string; CRIBL_BASE_PATH?: string;
+    /** The signed-in Cribl user (platform-provided, memoized). Absent in plain `npm run dev` and the demo. */
+    getCriblUser?: () => Promise<{ id: string; username: string; email?: string; firstName?: string; lastName?: string; initials?: string }>;
+  }
+}
+
+/** Spec 058 D1: the signed-in user's address from `window.getCriblUser()`, or '' when the platform has none. Never throws. */
+export async function getCriblUserEmail(): Promise<string> {
+  try {
+    if (typeof window === 'undefined' || typeof window.getCriblUser !== 'function') return '';
+    return (await window.getCriblUser())?.email?.trim() ?? '';
+  } catch { return ''; }
+}
 
 export type HostMode = 'live' | 'demo' | 'unwired';
 

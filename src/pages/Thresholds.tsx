@@ -73,29 +73,29 @@ export function Thresholds() {
         <Slider label="K × learned gap" value={rule.K} min={1} max={10} step={0.5} live={live.K} fmt={(v) => `${v} ×`} onChange={(K) => setRule({ ...rule, K })} />
         <Slider label="Minimum tolerance" value={rule.MIN_GAP} min={60} max={3600} step={60} live={live.MIN_GAP} fmt={fmtDur} log onChange={(MIN_GAP) => setRule({ ...rule, MIN_GAP: Math.min(MIN_GAP, rule.MAX_GAP) })} />
         <Slider label="Maximum tolerance" value={rule.MAX_GAP} min={900} max={172800} step={900} live={live.MAX_GAP} fmt={fmtDur} log onChange={(MAX_GAP) => setRule({ ...rule, MAX_GAP: Math.max(MAX_GAP, rule.MIN_GAP) })} />
-        <div className="formula"><Text variant="body-xs-normal" color="subtle">tolerance = clamp(K × learned gap, min, max) · late at 60 % · per-asset overrides win</Text></div>
+        <div className="formula"><Text variant="body-xs-normal" color="subtle">tolerance = clamp(K × learned gap, min, max) · late at 60 % · per-sender overrides win</Text></div>
         <SelectField label="Show" value={scope} onChange={(v) => setScope(String(v ?? '*'))}
-          items={[{ id: '*', label: 'All assets' }, { id: 'p1', label: 'Critical (P1) only' }, ...groups.map((g) => ({ id: g, label: `Group ${g}` }))]} />
+          items={[{ id: '*', label: 'All senders' }, { id: 'p1', label: 'Critical (P1) only' }, ...groups.map((g) => ({ id: g, label: `Group ${g}` }))]} />
       </div></Section>
 
-      <Section span={6} title="Every asset against the rule" error={error} onRetry={refresh} description="log scales · above the red line = missing · click a dot to replay it" action={<div className="legend"><span><i className="d-missing" />missing</span><span><i className="d-late" />late</span><span><i className="d-ok" />ok</span><span><i className="lg-live" />live rule</span></div>}>{loading && !updatedAt ? <Skeleton /> : points.length
+      <Section span={6} title="Every sender against the rule" error={error} onRetry={refresh} description="log scales · above the red line = missing · click a dot to replay it" action={<div className="legend"><span><i className="d-missing" />missing</span><span><i className="d-late" />late</span><span><i className="d-ok" />ok</span><span><i className="lg-live" />live rule</span></div>}>{loading && !updatedAt ? <Skeleton /> : points.length
           ? <ToleranceScatter points={points} rule={rule} live={live} selected={sel?.e.key} onSelect={(k) => setParams({ asset: k })} />
-          : <EmptyState title="Nothing to tune yet" description="Assets appear here once they leave the learning phase." size="md" />}</Section>
+          : <EmptyState title="Nothing to tune yet" description="Senders appear here once they leave the learning phase." size="md" />}</Section>
 
       <div className="span-3 stack"><Section title="Impact vs live"><div className="impact">
         <div><Text variant="body-xs-normal" color="subtle">Missing now</Text><div className="impact-val">{count('missing', 'next')} {delta(count('missing', 'next'), count('missing', 'now'))}</div></div>
         <div><Text variant="body-xs-normal" color="subtle">Late now</Text><div className="impact-val">{count('late', 'next')} {delta(count('late', 'next'), count('late', 'now'))}</div></div>
         <div><Text variant="body-xs-normal" color="subtle">{`Alerts ${phrase} (replayed)`}</Text>
-          {replayed.length ? <div className="impact-val">{alertsNew} {delta(alertsNew, alertsLive)}<Text variant="body-xs-normal" color="subtle"> on {replayed.length}/{points.length} assets</Text></div> : <div className="impact-val muted">—</div>}
+          {replayed.length ? <div className="impact-val">{alertsNew} {delta(alertsNew, alertsLive)}<Text variant="body-xs-normal" color="subtle"> on {replayed.length}/{points.length} senders</Text></div> : <div className="impact-val muted">—</div>}
           {replayed.length < points.length && <Button size="sm" variant="tertiary" pending={!!replayAll && replayAll.done < replayAll.total} onClick={() => void replayEverything()}>
-            {replayAll && replayAll.done < replayAll.total ? `Replaying ${replayAll.done}/${replayAll.total}…` : 'Replay all assets'}</Button>}</div>
+            {replayAll && replayAll.done < replayAll.total ? `Replaying ${replayAll.done}/${replayAll.total}…` : 'Replay all senders'}</Button>}</div>
       </div></Section>
         <Section title="Changes state">
           {changed.length ? <div className="changes">{changed.map((p) => <div key={p.e.key} className="change"><AssetLink e={p.e} /><span className="row"><StateTag state={p.now} />→<StateTag state={p.next} /></span></div>)}</div>
-            : <Text color="subtle">{dirty ? 'No asset changes state right now.' : 'Move a slider to preview.'}</Text>}</Section></div>
+            : <Text color="subtle">{dirty ? 'No sender changes state right now.' : 'Move a slider to preview.'}</Text>}</Section></div>
 
       {sel && <Section span={12} title={`Replay · ${sel.e.asset}`} description={`every silence longer than 2 min ${phrase} — bar width = how long, height = log scale`} action={<>{selGaps && <Text>would alert <b>{alertsFor(selGaps, sel.tol)}×</b> <Text color="subtle">(live rule {alertsFor(selGaps, sel.liveTol)}×)</Text></Text>}</>}>{selGaps ? <GapReplay gaps={selGaps} end={seriesEnd(60)} tol={sel.tol} liveTol={sel.liveTol} /> : <Skeleton />}
-          <Text variant="body-xs-normal" color="subtle">Learned gap {fmtDur(sel.e.gap_s)} → tolerance {fmtDur(sel.tol)}{sel.e.overridden ? ' (per-asset override — the rule does not apply)' : ''}. Pick another asset by clicking its dot.</Text>
+          <Text variant="body-xs-normal" color="subtle">Learned gap {fmtDur(sel.e.gap_s)} → tolerance {fmtDur(sel.tol)}{sel.e.overridden ? ' (per-sender override — the rule does not apply)' : ''}. Pick another sender by clicking its dot.</Text>
         </Section>}
     </Page>);
 }

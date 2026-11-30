@@ -45,7 +45,7 @@ ok(apiFailure('GET', '/u', 404) === null && apiFailure('GET', '/u', 200) === nul
 {
   const src = readFileSync(join(root, 'scripts/live-check.mjs'), 'utf8');
   ok(/bundle\('src\/lib\/nav\.ts'\)\)\.SETTINGS_TABS/.test(src) && !/\/settings\/(general|thresholds|policies|alerts|deploy)\b/.test(src), 'SETTINGS_TABS bundled from src/lib/nav.ts, no tab hard-coded');
-  for (const p of ["'/'", "'/incidents'", "'/assets'", "'/groups'", '`/groups/${', "'/identity'", '`/settings/${t.key}`']) ok(src.includes(p), `page list includes ${p}`);
+  for (const p of ["'/'", "'/incidents'", "'/senders'", "'/groups'", '`/groups/${', "'/identity'", '`/settings/${t.key}`']) ok(src.includes(p), `page list includes ${p}`);
 }
 
 /* Waits on a job across the 1.5 s gaps between its status polls */
@@ -57,7 +57,7 @@ ok(apiFailure('GET', '/u', 404) === null && apiFailure('GET', '/u', 200) === nul
     for (let i = 0; i < 3; i++) { await sleep(1600); call(p, `${S}/j1/status`, 'GET', 200, { items: [{ status: 'running' }] }); }
     await sleep(1600); call(p, `${S}/j1/status`, 'GET', 200, { items: [{ status: 'completed' }] });
     await sleep(300); resultsAt = Date.now(); call(p, `${S}/j1/results?limit=1000&offset=0`, 'GET', 200, '');
-  }), B, '/assets');
+  }), B, '/senders');
   const end = Date.now();
   ok(resultsAt > 0 && end >= resultsAt, `the page is judged only after the job's results request (${end - t0} ms)`);
   ok(r.started === 1, 'browser-started job is counted');

@@ -1,4 +1,32 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { BeforeDeployCard } from '../components/BeforeDeployCard';
+import { LoadChoiceBody, LoadChoiceModal, loadBlocked, type LoadChoice } from '../components/LoadChoiceModal';
+import { firstConfirmPage } from '../lib/beforeDeploy';
+import type { RollCall } from '../lib/settings';
+import type { SearchLoad } from '../lib/cadence';
+import { useKeepInProduct } from '../components/useKeepInProduct';
+import { summaryTail } from '../lib/beforeDeploy';
+import { RECOMMENDED_LOAD } from '../lib/cadence';
+import { HealthSection } from '../components/HealthSection';
+import { healthSnapshot, rollupView, watchedHealthGroups } from '../lib/healthData';
+import { NextStepsCard } from '../components/NextStepsCard';
+import { DemoNextSteps } from '../components/DemoNextSteps';
+import { guideSources, useGuideClock, useNextSteps } from '../components/useNextSteps';
+import { AddChannelModal } from '../components/AddChannelModal';
+import { listTargets } from '../lib/channelsApi';
+import { addNotifyTarget, effectiveRollup, isLoadChosen, saveLoadChoice, setNotifyEmail } from '../lib/settings';
+import { UpgradeBanner, VersionLine } from '../components/DeployStatus';
+import { useDeployStatus } from '../components/useDeployStatus';
+import { ReviewDrawer } from '../components/ReviewDrawer';
+import { BackupsDrawer } from '../components/BackupsDrawer';
+import { DiagnosticsModal } from '../components/DiagnosticsModal';
+import { ReplaceEdits } from '../components/ReplaceEdits';
+import { useConfirmReads, useReview } from '../components/useReview';
+import { changeRows, confirmNotes, DEMO_COUNTS, keepStepId, pauses, reviewCount, withKept, withSearchNeeds } from '../lib/review';
+import { alertsPlan } from '../lib/deploy';
+import { APP_VERSION } from '../lib/appVersion';
+import { normalizeLoad } from '../lib/cadence';
+import { openReview } from '../lib/deployStatus';
 import { Alert, Button, Drawer, EmptyState, IconButton, Menu, Modal, Table, Tag, Text, TextField, ToggleButtonGroup, type Key, type TagColor } from '@capra/core';
 import { ChevronDown, EllipsisVertical, ReloadOutlined, SearchOutlined } from '@capra/icons';
 import { Deploy } from './Deploy';
@@ -14,15 +42,20 @@ import { PACK_ID, PACK_VERSION, type Deployment } from '../lib/deploy';
 import { loadFleet, type FleetData } from '../lib/setupFleet';
 import type { FleetGroup, FleetSource } from '../lib/demo';
 import {
-  buildRows, buildSummary, CPU_PER_EVS, defaultChoices, demoTargets, formatCpu, formatVolume, summaryLine, watchedSourceCount,
+  buildRows, buildSummary, CPU_PER_EVS, defaultChoices, demoTargets, formatCpu, formatVolume, summaryLine, warmupPauseRow, watchedSourceCount,
   type Choices,
 } from '../lib/setupRows';
+import { lookbackSeconds } from '../lib/kql';
 import { fleetPlan } from '../lib/fleetPlan';
 import { confirmRows } from '../lib/fleetRun';
+import { RunView } from '../components/RunView';
+import { LeaveGuard } from '../components/LeaveGuard';
+import { firstFailed, lastDeployLine, loadRunLog, type RunLog } from '../lib/runLog';
 import { packInputKey, packReachInfo, streamPackForward, type PackRoute } from '../lib/packSources';
 import { defaultSourceMode } from '../lib/routeFilter';
 import { useChanged } from '../lib/changed';
 import { cols, vis } from '../lib/table';
+import { useTimeScope } from '../scopeContext';
 import { usePulse } from '../state';
 
 type Reach = 'yes' | 'maybe' | 'no';
@@ -36,7 +69,9 @@ const DASH = '\u2014';
 const PACK_READ_ERR = 'Could not read pack sources';
 const groupsReadErr = (e: unknown) => `Could not read the worker groups: ${String(e)}`;
 const COLS = ['group', 'workers', 'pulse', 'sources', 'volume', 'cpu', 'does', 'actions'];
-const REDEPLOY = 'Dataset and full re-deploy\u2026';
+const EDITED_KEPT = 'pack kept (edited)';
+const REPLACE_EDITS = 'Replace edits and upgrade the pack…';
+const REDEPLOY ='Dataset and full re-deploy\u2026';
 const NO_WORKERS = 'no workers — nothing to deploy to';
 /** Only these two deploy lines are subtle text. Every other action, including "up to date", is a Tag. */
 const SUBTLE_DEPLOY = new Set(['not in this deploy', NO_WORKERS]);
@@ -234,7 +269,34 @@ function liveDrawerGroup(g: GroupRow, extra: Src[], fleet: { group: string; inpu
 }
 
 export function Setup() {
-  const { settings, fleet, refresh } = usePulse();
+  const { settings, fleet, refresh, deployments, setup: setupState, newestDeployment, setSettings, stateSource, stateReason, rollupVerdict, rollupOldestS, loading: pulseLoading,
+    rollupReadyAtS, rollupReady, stateReadsRollup, stateRollupOk } = usePulse();
+  const { scope } = useTimeScope();
+  // Spec 063: the deployed mode (what pulse_state reads), its rollup_ok and the warm-up end, from data already loaded.
+  const rv = rollupView({ setting: effectiveRollup(settings), stateReadsRollup, stateRollupOk, verdict: rollupVerdict, readyAtS: rollupReadyAtS, ready: rollupReady });
+  /** Spec 044 §4: the snapshot the Overview reads, for lake.fresh, search.rollup and identity.sources (no request). */
+  // Spec 063: in rollup mode, rollupOk is pulse_state's own rollup_ok (rollupView), not only the newest bucket.
+  const healthSnap = useMemo(() => {
+    const snap = healthSnapshot({ fleet, stateSource, stateReason, rollupVerdict });
+    return snap && rv.rollupOk !== undefined ? { ...snap, rollupOk: rv.rollupOk } : snap;
+  }, [fleet, stateSource, stateReason, rollupVerdict, rv.rollupOk]);
+  // Spec 044 §2: the Next steps card; "Add a channel" opens AddChannelModal here so `choices` survives.
+  const [channelIds, setChannelIds] = useState<string[] | null>(null);
+  // Spec 058 D2: Email me… opens the same modal on its Email choice.
+  const [channelInitial, setChannelInitial] = useState<'email' | undefined>();
+  // §2: the nudge's minutes follow the page's refresh, with no timer of their own: Refresh (reloadAll), the end of
+  // a refresh cycle (pulseLoading, a new fleet) and a deploy (a newer deployedAt) each move the clock to now.
+  const [guideNow, bumpGuideNow] = useGuideClock([pulseLoading, fleet, newestDeployment?.at]);
+  const guideSrc = useMemo(() => guideSources(fleet), [fleet]);
+  const steps = useNextSteps({ setup: setupState, deployedAt: newestDeployment?.at, nowMs: guideNow, targets: settings.notify?.targets ?? [],
+    email: settings.notify?.email ?? '', routeTargets: (settings.notify?.routes ?? []).flatMap((r) => r.targets), sources: guideSrc,
+    rollup: { setting: effectiveRollup(settings), deployedMode: rv.deployedMode, ready: rollupReady } });
+  const openAddChannel = async (initial?: 'email') => {
+    let ids: string[] = [];
+    try { ids = (await listTargets()).map((x) => x.id); } catch { /* the modal still opens; a clash is caught by Cribl */ }
+    setChannelInitial(initial);
+    setChannelIds(ids);
+  };
   const [rows, setRows] = useState<GroupRow[] | null>(null);
   const [groupsErr, setGroupsErr] = useState('');
   const [err, setErr] = useState('');
@@ -257,10 +319,18 @@ export function Setup() {
   const [searchInfo, setSearchInfo] = useState<FleetData['search'] | null>(null);
   const [demoChoices, setDemoChoices] = useState<Choices | null>(null);
   const [showPlan, setShowPlan] = useState(false);
+  // Spec 062 D1/D3: the run view opens on the live plan (or run), or on the kept last run (runs/last), at a step.
+  const [planSource, setPlanSource] = useState<'live' | 'last'>('live');
+  const [planFocus, setPlanFocus] = useState<string | undefined>(undefined);
+  const [lastRun, setLastRun] = useState<RunLog | null>(null);
+  const openRun = (source: 'live' | 'last', focus?: string) => { setPlanSource(source); setPlanFocus(focus); setShowPlan(true); };
   const [sortDir, setSortDir] = useState<'ascending' | 'descending'>('ascending');
   // Drawer "Sources on <group>" (demo and live): the group it is open on, and a counter so each open mounts fresh ticks.
   const [drawer, setDrawer] = useState<{ id: string; n: number } | null>(null);
   const [deployDrawer, setDeployDrawer] = useState<string | null>(null);
+  const [showBackups, setShowBackups] = useState(false);
+  const [showDiag, setShowDiag] = useState(false);
+  const [replaceFor, setReplaceFor] = useState<string | null>(null);
   // Start the reads once, after mount (useMountedLoad runs them in useEffect). A result that lands after
   // unmount is dropped: alive() is false then. Selection is derived during render (useChanged), not in an effect.
   const isMounted = useMountedLoad((alive) => {
@@ -278,7 +348,28 @@ export function Setup() {
     // A failure here only leaves that line hidden: the rows above report their own read error.
     // groups: false — loadRows() above already reads every group; only the Search status is needed here.
     void loadFleet({ groups: false }).then((f) => { if (alive()) setSearchInfo(f.search); }, () => undefined);
+    // Spec 062 D3: the last run's outcome (app KV runs/last), shown under the summary bar.
+    void loadRunLog().then((l) => { if (alive()) setLastRun((cur) => cur ?? l); }, () => undefined);
   });
+
+  // Spec 043 §1/§5: the version line, two loads running, the upgrade banner. Reads only (GET): on mount, and again
+  // after every run or Retry (FleetRunner's onDone, before its onSettle), a restore, Replace edits and Refresh, so
+  // what was just deployed no longer shows as waiting.
+  const [statusReads, setStatusReads] = useState(0);
+  const rereadStatus = () => setStatusReads((n) => n + 1);
+  const statusGroups = useMemo(() => (demo ? demoFleet?.groups : rows)?.map((g) => ({ id: g.id, pack: g.pulse ?? null })) ?? null, [demo, demoFleet, rows]);
+  const deployStatus = useDeployStatus({ settings, records: deployments, groups: statusGroups, reads: statusReads });
+  // Spec 043 §4: the review Drawer (Review changes, the banners, the confirmation). Keep mine is page state only.
+  const review = useReview({ demo, status: deployStatus, settings, groups: statusGroups });
+  const installed = deployStatus?.review.installed ?? null;
+  // Spec 044 §3 (D5/D6): both choices open in place; the Modals render below, so `choices` is never re-initialised.
+  const [loadOpen, setLoadOpen] = useState(false);
+  // D7: the confirmation's first page (the load choice) is a page of the same Modal, never a second one.
+  const [pickLoad, setPickLoad] = useState<SearchLoad>(RECOMMENDED_LOAD);
+  const [pickRc, setPickRc] = useState<RollCall | null>(null);
+  const [pickAck, setPickAck] = useState(false); // spec 046 D8 step 5: the tick for every 5 minutes, never stored
+  const [kept, keepInProduct] = useKeepInProduct(demo);
+  const saveLoad = async (c: LoadChoice) => { setSettings(await saveLoadChoice(settings, c)); setLoadOpen(false); };
 
   const sig = rows ? rows.map(recSig).join('|') : '';
   const sigChanged = useChanged(sig);
@@ -297,11 +388,21 @@ export function Setup() {
     return { group: g.id, mode: c.mode, inputs: c.mode === 'all' ? [] : c.picked, prev: g.prev, installed: g.pulse };
   });
   const targets = demo ? (demoFleet && demoChoices ? demoTargets(demoFleet, demoChoices) : []) : liveTargets;
-  const plan = fleetPlan(targets, settings, {
+  const planLink = { origin: hostOrigin(), base: window.CRIBL_BASE_PATH };
+  // No backup, no write (§7): the Search steps get back the needs fleetPlan replaces (search/backup among them).
+  const fullPlan = withSearchNeeds(fleetPlan(targets, settings, {
     alerts: alertsOn,
     enabled: schedulesOn,
-    link: { origin: hostOrigin(), base: window.CRIBL_BASE_PATH },
-  });
+    link: planLink,
+  }), alertsOn ? alertsPlan(settings, schedulesOn, undefined, [], planLink) : []);
+  // Keep mine (§4): alertsPlan(…, { keep }) decides which Search steps go; the fleet plan drops exactly those.
+  const keepIds = review.model.edited.filter((r) => review.keep.has(r.id)).map(keepStepId);
+  // The kept plan's steps themselves, not only their ids: a kept notification has no step of its own, so the Search
+  // lane runs the kept plan's code, which skips that write.
+  const plan = alertsOn && keepIds.length
+    ? withKept(fullPlan, alertsPlan(settings, schedulesOn, undefined, [], planLink).map((st) => st.id),
+      alertsPlan(settings, schedulesOn, undefined, [], planLink, { keep: keepIds }))
+    : fullPlan;
   const blocked = plan.invalid.length > 0 || (!alertsOn && targets.length === 0);
   // Every ticked group is up to date and Search is not in this deploy: there is nothing to run.
   const upToDate = !blocked && plan.steps.length === 0;
@@ -447,7 +548,17 @@ export function Setup() {
   const demoShown = demo && demoFleet && demoChoices
     ? filterGroups(demoViews(demoFleet, { ...demoChoices, newDefault: fresh === 'all' ? 'all' : 'pick' }, settings), q, (v) => v.id)
     : [];
-  const items = (demo ? demoShown : liveViews)
+  // Spec 043 §9: a group whose pack is edited keeps it ("pack kept (edited)") and can replace the edits on purpose.
+  // Live only: the demo fixture's edits belong to the Review Drawer sample, not to the demo rows.
+  const editsOf = (id: string) => (demo ? [] : review.model.packEdits.filter((e) => e.group === id));
+  const markEdited = (v: View): View => {
+    const n = editsOf(v.id).length;
+    if (!n || v.isDisabled) return v;
+    const installed = v.pulse.replace(/^Pulse /, '').replace(/ · .*$/, '');
+    return { ...v, pulse: `Pulse ${installed} · edited on the group`, tone: 'warning',
+      does: v.does.replace(/upgrade pack[^,]*/, EDITED_KEPT), actions: v.actions.map((a) => (/^(upgrade pack|pack$)/.test(a) ? EDITED_KEPT : a)) };
+  };
+  const items = (demo ? demoShown : liveViews).map(markEdited)
     .sort((a, b) => (sortDir === 'ascending' ? 1 : -1) * a.id.localeCompare(b.id));
   const groupCount = demo ? demoFleet?.groups.length ?? 0 : rows?.length ?? 0;
   const loading = demo ? demoFleet === null && !err : rows === null && !groupsErr;
@@ -515,6 +626,8 @@ export function Setup() {
    * pack inputs wait until a group's sources are opened (031) — the proxy allows 100 requests/minute.
    */
   function reloadAll() {
+    rereadStatus();
+    bumpGuideNow(); // the nudge's "Deployed N min ago" refreshes with the page (spec 044 §2)
     setErr('');
     setGroupsErr('');
     packCache.current.clear();
@@ -527,8 +640,27 @@ export function Setup() {
     if (!demo) void loadRows().then((r) => { if (isMounted()) { setRows(r); setGroupsErr(''); } }).catch((e: unknown) => { if (isMounted()) setGroupsErr(groupsReadErr(e)); });
   }
 
-  const modalRows = confirmRows(plan.lanes, targets, settings.destination);
+  // Spec 043 §4: the plan's rows, then the review's: `<old load> → <new load>` (LOAD_LABEL), `pulse_state: query changed (Pulse x)`.
+  const searchInPlan = plan.lanes.some((l) => l.id === 'search' && l.steps.length > 0);
+  // Spec 063 D4: say it before it happens when the deploy would publish rollup mode over a rollup still filling.
+  const pauseRow = demo ? null : warmupPauseRow({ search: searchInPlan, setting: effectiveRollup(settings), recordedMode: deployStatus?.recordedMode,
+    verdict: rollupVerdict, ready: rollupReady, readyAtS: rollupReadyAtS, nowS: guideNow / 1000, lookbackS: lookbackSeconds(settings.learning.LOOKBACK) });
+  const modalRows = [...confirmRows(plan.lanes, targets, settings.destination), ...(pauseRow ? [pauseRow] : []),
+    ...changeRows(searchInPlan ? review.model : { ...review.model, upgrade: null, edited: [] }, review.keep, APP_VERSION)];
+  const groupLanes = plan.lanes.filter((l) => l.id !== 'search' && l.id !== 'shared' && l.steps.length > 0).map((l) => l.id);
+  // What the confirmation reads when it opens (GET / one search, never a write): the commits, the open incidents.
+  const confirmRead = useConfirmReads(ask && !demo, groupLanes,
+    searchInPlan && pauses(deployStatus?.review.installed ?? null, normalizeLoad(settings.searchLoad)));
+  const confirmLines = confirmNotes({
+    search: searchInPlan,
+    counts: demo ? DEMO_COUNTS : deployStatus?.review.counts ?? null,
+    groups: groupLanes.map((group) => ({ group, commit: confirmRead?.commits.find((c) => c.group === group)?.commit ?? null })),
+    installed: demo ? 'standard' : deployStatus?.review.installed ?? null,
+    target: normalizeLoad(settings.searchLoad),
+    open: confirmRead?.open ?? 0,
+  });
   // Summary bar: demo reads the pure setupRows summary; live counts the ticked groups the same way.
+  const liveCounts = { groups: 0, sources: 0 };
   const liveSummary = (() => {
     if (!rows) return '';
     const ticked = rows.filter((g) => g.workerCount > 0 && choice[g.id]?.on);
@@ -547,17 +679,33 @@ export function Setup() {
       const keys = c.mode === 'all' ? listed(g, packExtra).filter((s) => s.tickable).map((s) => s.key) : c.picked;
       cpu += evPerSec(fleet, g.id, keys) * CPU_PER_EVS;
     }
+    liveCounts.groups = ticked.length;
+    liveCounts.sources = sources;
     return summaryLine({ groups: ticked.length, sources, alerts: alertsOn, cpu });
   })();
-  const summaryText = demo
-    ? (demoFleet && demoChoices ? buildSummary(demoFleet, { ...demoChoices, search: alertsOn }, settings).text : '')
-    : liveSummary;
+  const demoSummary = demo && demoFleet && demoChoices ? buildSummary(demoFleet, { ...demoChoices, search: alertsOn }, settings) : null;
+  const watched = demoSummary ? { groups: demoSummary.groups, sources: demoSummary.sources } : liveCounts;
+  const baseSummary = demo ? demoSummary?.text ?? '' : liveSummary;
+  // Spec 044 §3: the summary bar repeats the two choices (load, alert destinations).
+  const loadChosen = isLoadChosen(settings, installed);
+  const summaryText = baseSummary ? `${baseSummary} · ${summaryTail(settings.searchLoad, loadChosen, settings.notify?.targets ?? [], settings.notify?.email ?? '')}` : '';
   const planLanes = plan.lanes.filter((l) => l.steps.length > 0);
   return (
     <Page crumbs={[{ label: 'Setup' }]} sub="One plan for the whole fleet">
-      <FleetRunner demo={demo} lanes={plan.lanes} steps={plan.steps} rows={modalRows} open={ask}
-        onClose={() => setAsk(false)} onDone={() => { void refresh(); }} onSettle={reloadRows}>
-        {(views, { busy }) => {
+      <FleetRunner demo={demo} lanes={plan.lanes} steps={plan.steps} rows={modalRows} open={ask} onStart={() => openRun('live')}
+        intro={firstConfirmPage(loadChosen) === 'load' ? {
+          title: 'How often should Pulse check?',
+          body: <LoadChoiceBody value={pickLoad} onChange={setPickLoad} rollCall={pickRc ?? settings.rollCall} onRollCallChange={setPickRc}
+            groups={watched.groups} sources={watched.sources} current={settings.searchLoad} ack={pickAck} onAckChange={setPickAck} />,
+          nextDisabled: loadBlocked(pickLoad, pickAck),
+          onNext: async () => {
+            await saveLoad({ searchLoad: pickLoad, searchLoadChosenAt: new Date().toISOString(), rollCall: pickRc ?? settings.rollCall });
+          },
+        } : undefined}
+        notes={confirmLines} onReviewAll={() => { setAsk(false); review.show(); }}
+        onClose={() => setAsk(false)} onDone={() => { rereadStatus(); void refresh(); }} onSettle={reloadRows}
+        onDetails={(id) => openRun('live', id)} onRunLog={setLastRun}>
+        {(views, { busy, log: runLog, retryFrom, skipStep, failure }) => {
           const phase = (id: string) => {
             const p = views.find((v) => v.id === id)?.phase;
             return p === 'done' || p === 'running' || p === 'failed' || p === 'skipped' ? p : '';
@@ -570,6 +718,42 @@ export function Setup() {
         <Text as="h2" variant="heading-sm">Set up Pulse</Text>
         <Button variant="secondary" leadingIcon={ReloadOutlined} onClick={reloadAll}>Refresh</Button>
       </div>
+      {/* Demo: the setup state is 'demo' (no nudges), so a scenario picker shows each nudge in its waiting or ready state. */}
+      {demo ? <DemoNextSteps onAction={(n) => { if (n.id === 'wait-heartbeats') { reloadAll(); return true; } }} />
+        : <NextStepsCard items={steps.list} onDismiss={steps.onDismiss}
+        onAction={(n) => { if (n.id === 'add-channel') { void openAddChannel(); return true; } if (n.id === 'wait-heartbeats') { reloadAll(); return true; } }} />}
+      {/* Spec 044 §4: the Health check (#health), once deployed; GETs only, never a search job. */}
+      {newestDeployment && !demo && rows && <HealthSection args={{
+        groups: watchedHealthGroups(rows.map((g) => g.id), deployments),
+        packs: Object.fromEntries(rows.map((g) => [g.id, g.pulse ?? null])), bundledPackVersion: PACK_VERSION, snapshot: healthSnap,
+        load: settings.searchLoad, rollCall: settings.rollCall, rollupMode: rv.rollupMode, rollupReadyAtMs: rv.rollupReadyAtMs, targets: settings.notify?.targets ?? [],
+        routeTargets: (settings.notify?.routes ?? []).flatMap((r) => r.targets), email: settings.notify?.email ?? '', rollup: settings.rollup, rollupOldestS,
+        lookback: settings.learning.LOOKBACK, tz: scope.tz, settings, link: planLink }} />}
+      {channelIds && <AddChannelModal existingIds={channelIds} onClose={() => setChannelIds(null)} initial={channelInitial}
+        onCreated={async (id) => { setSettings(await addNotifyTarget(settings, id)); }}
+        email={settings.notify?.email ?? ''} onEmail={async (recipients) => { setSettings(await setNotifyEmail(settings, recipients)); }} />}
+      {/* Spec 044 §3: the Before you deploy card (no navigation; both Modals are rendered by this page). */}
+      <BeforeDeployCard load={settings.searchLoad} chosen={loadChosen} installed={installed} targets={settings.notify?.targets ?? []} email={settings.notify?.email ?? ''}
+        routes={settings.notify?.routes?.length ?? 0} kept={kept} deployed={!!newestDeployment} groups={watched.groups} sources={watched.sources}
+        rollCall={settings.rollCall} onChoose={() => setLoadOpen(true)}
+        onUseRecommended={() => { void saveLoad({ searchLoad: RECOMMENDED_LOAD, searchLoadChosenAt: new Date().toISOString(), rollCall: settings.rollCall }); }}
+        onAddChannel={() => { void openAddChannel(); }} onEmail={() => { void openAddChannel('email'); }} onKeep={() => { void keepInProduct(); }} />
+      {loadOpen && <LoadChoiceModal current={settings.searchLoad} chosen={loadChosen} rollCall={settings.rollCall}
+        groups={watched.groups} sources={watched.sources} onSave={saveLoad} onClose={() => setLoadOpen(false)} />}
+      {/* The version line: Running Pulse <APP_VERSION> · deployed: … · Search: … (+ Review changes when anything waits). */}
+      <div className="span-12"><VersionLine status={deployStatus} onReview={openReview} /></div>
+      {deployStatus?.mixed && <div className="span-12">
+        <Alert appearance="danger" title="Two search loads are running">
+          {`Two search loads are running (${deployStatus.mixed[0]} and ${deployStatus.mixed[1]}): Search runs both. Deploy to finish the switch.`}
+        </Alert>
+      </div>}
+      <UpgradeBanner status={deployStatus} onReview={openReview} />
+      {/* Demo reads nothing, so the version line has nothing waiting: the sample review opens from here. */}
+      {demo && reviewCount(review.model) > 0 && <div className="span-12 row">
+        <Text variant="body-sm-normal" color="subtle">{`Demo data · ${reviewCount(review.model)} changes waiting`}</Text>
+        <Button variant="secondary" size="sm" onClick={review.show}>Review changes</Button>
+      </div>}
+      <ReviewDrawer open={review.open} model={review.model} keep={review.keep} onKeep={review.setKeep} onClose={review.hide} />
       <Section span={12} title={<span className="setup-groups-title">Worker groups<Text variant="body-sm-normal" color="subtle">{`tick every group Pulse should watch \u00b7 ${groupCount} groups`}</Text></span>}
         action={<div className="setup-groups-toolbar">
           <div className="setup-groups-filter">
@@ -622,9 +806,17 @@ export function Setup() {
           { id: 'actions', label: '', render: (_v: string, r: View) => (
             <Menu trigger={<IconButton icon={EllipsisVertical} aria-label={`More actions for ${r.id}`} variant="tertiary" size="sm" disabled={r.isDisabled} />}>
               <Menu.Item as="button" label={REDEPLOY} disabled={r.isDisabled} onPress={() => setDeployDrawer(r.id)} />
+              {editsOf(r.id).length > 0 && <Menu.Item as="button" label={REPLACE_EDITS} onPress={() => setReplaceFor(r.id)} />}
             </Menu>) },
         ])} />}
       </Section>
+      {/* Demo: the Health check runs on the demo groups' local input (demoHealthInput), with no request. It sits
+          under the worker groups so the demo table stays the page's first table. */}
+      {demo && <HealthSection args={{ groups: [] }} />}
+      {showDiag && <DiagnosticsModal onClose={() => setShowDiag(false)} rollupReadyAtS={rollupReadyAtS} />}
+      {showBackups && <BackupsDrawer demo={demo} searchLoad={settings.searchLoad} onClose={() => setShowBackups(false)} onDone={() => { rereadStatus(); void refresh(); }} />}
+      {replaceFor && <ReplaceEdits key={replaceFor} group={replaceFor} edits={editsOf(replaceFor)} demo={demo} searchLoad={settings.searchLoad}
+        onClose={() => setReplaceFor(null)} onDone={reloadAll} />}
       {deployDrawer && <Drawer isOpen title={`${deployDrawer} \u00b7 dataset and re-deploy`} onClose={() => setDeployDrawer(null)} width={720}>
         <Deploy key={deployDrawer} group={deployDrawer} embedded />
       </Drawer>}
@@ -635,26 +827,41 @@ export function Setup() {
         onCopy={copySources} dropped={dropped}
         onApply={applyDrawer} onCancel={() => setDrawer(null)} />}
       <div className="span-12 stack">
-        <SetupAlerts settings={settings} alertsOn={alertsOn} onAlertsOn={setAlertsOn} enabled={schedulesOn} onEnabled={setSchedulesOn} phase={phase('search')} info={searchInfo} />
+        <SetupAlerts settings={settings} alertsOn={alertsOn} onAlertsOn={setAlertsOn} enabled={schedulesOn} onEnabled={setSchedulesOn} phase={phase('search')} info={searchInfo} onBackups={() => setShowBackups(true)} onDiagnostics={() => setShowDiag(true)}
+          failure={failure('search')} onDetails={(id) => openRun('live', id)} />
         <div className="setup-summary-bar">
           <div className="setup-summary-row">
             <span className="nowrap">{summaryText}</span>
             <span className="sp" />
             <div className="row">
-              <Button variant="secondary" onClick={() => setShowPlan(true)}>{`Show the plan (${plan.steps.length} steps)`}</Button>
+              <Button variant="secondary" onClick={() => openRun('live')}>{`Show the plan (${plan.steps.length} steps)`}</Button>
               <Button variant="primary" disabled={blocked || upToDate || busy} onClick={() => setAsk(true)}>Deploy everything</Button>
             </div>
           </div>
           <span className="ellip muted">{upToDate ? 'Everything is up to date' : plan.invalid.map((b) => `${b.group}: ${b.reason}`).join('; ')}</span>
+          {/* Spec 062 D3: `Last deploy <time> UTC: <outcome>` from the kept run (runs/last), read on load and updated as runs start and end. */}
+          {lastRun && <div className="row">
+            <Text variant="body-sm-normal" color="subtle">{busy && !lastRun.endedAt ? 'Deploy running…' : lastDeployLine(lastRun)}</Text>
+            <Button size="sm" variant="tertiary" onClick={() => openRun('last', firstFailed(lastRun)?.id)}>Show the past run</Button>
+          </div>}
         </div>
-        <Modal isOpen={showPlan} title="The plan" size="lg" confirmButtonText="Close" cancelButtonText={null}
-          onConfirm={() => setShowPlan(false)} onClose={() => setShowPlan(false)}>
-          {planLanes.map((l) => (
-            <div key={l.id} className="stack-sm">
-              <h3>{l.title}</h3>
-              <ol>{l.steps.map((s) => <li key={s.id}>{s.title}</li>)}</ol>
-            </div>
-          ))}
+        <LeaveGuard active={busy} />
+        <Modal isOpen={showPlan} title={planSource === 'last' ? 'The past run' : busy ? 'Deploying…' : runLog?.endedAt ? 'The deploy' : 'The plan'} size="lg"
+          confirmButtonText="Close" cancelButtonText={null} onConfirm={() => setShowPlan(false)} onClose={() => setShowPlan(false)}>
+          {/* Spec 065: the live run opens on Deploy; it says not to close the tab while the steps run from this page. */}
+          {planSource === 'live' && busy && <Alert appearance="warning" title="Do not close this tab yet">
+            Pulse runs each step from this page. Closing or reloading the tab stops the deploy where it is: the steps already done stay done, and you can retry the rest. You can close this window, the deploy keeps going.
+          </Alert>}
+          {planSource === 'live' && !busy && runLog?.endedAt && (() => {
+            const failed = runLog.steps.filter((x) => x.status === 'failed');
+            return failed.length
+              ? <Alert appearance="danger" title={`The deploy failed at "${failed[0].title}"`}>{`${failed[0].msg ?? ''} Retry it from the failed row below.`}</Alert>
+              : <Alert appearance="success" title="The deploy is done">{`${runLog.steps.filter((x) => x.status === 'done').length} steps done. You can close this tab.`}</Alert>;
+          })()}
+          {planSource === 'last' && lastRun
+            ? <RunView log={lastRun} focus={planFocus} />
+            : <RunView log={runLog} lanes={planLanes.map((l) => ({ id: l.id, title: l.title }))} focus={planFocus} busy={busy}
+              onRetry={(id) => { void retryFrom(id); }} onSkip={(id) => { void skipStep(id); }} />}
         </Modal>
       </div>
       </>

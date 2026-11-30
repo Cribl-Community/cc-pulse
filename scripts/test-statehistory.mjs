@@ -13,7 +13,7 @@ ok(/previous\(w\)\.from - s\.learning\.MAX_GAP/.test(src), 'gaps earliest = prev
 ok(/20_000 \* Math\.ceil\(\(w\.to - gFrom\) \/ 86400\)/.test(src), 'gaps limit = 20000 x ceil(span/86400)');
 ok(/sparkSpan\(w\)/.test(src) && /heartbeatSpan\(w\)/.test(src), 'spans come from the window');
 ok(/scopeRef\.current\.latest === 'now'/.test(src) || /histDue\(/.test(src), 'timer re-runs history only when latest is now (inline, or via histDue per spec 025)');
-ok(/r\.length >= lim/.test(src), 'truncated flag when rows hit the limit');
+ok(/onLimit: \(h\) => \{ hit = h; \}/.test(src) && /\[k\]: hit \}/.test(src), 'truncated flag when a query\'s rows hit the limit (spec 053)');
 ok(!/export const ACT_(SPAN|BINS)/.test(src), 'ACT_SPAN/ACT_BINS are not constants');
 if (bad) process.exit(1);
 console.log('statehistory OK');

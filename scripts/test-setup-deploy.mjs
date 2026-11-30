@@ -23,13 +23,18 @@ ok(/FleetRunner/.test(setupSrc) && /confirmRows\(plan\.lanes, targets, settings\
 ok(/steps=\{plan\.steps\}/.test(setupSrc), 'confirm runs the fleet plan steps');
 ok(/onClick=\{\(\) => setAsk\(true\)\}/.test(setupCode), 'Deploy everything only opens the modal');
 ok(!/runAll|retryLane|skipLane/.test(setupCode), 'Setup does not call plan functions itself');
-ok(/onClose=\{\(\) => setAsk\(false\)\}/.test(setupCode) && /onDone=\{\(\) => \{ void refresh\(\); \}\}/.test(setupCode), 'cancel does not refresh; a settled run does');
+ok(/onClose=\{\(\) => setAsk\(false\)\}/.test(setupCode) && /onDone=\{\(\) => \{ rereadStatus\(\); void refresh\(\); \}\} onSettle=\{reloadRows\}/.test(setupCode),
+  'cancel does not refresh; a settled run does (and reads the deploy status again, R10)');
 ok(!/\buseEffect\b/.test(setupCode), 'Setup.tsx has no effect');
 ok(/phase=\{phase\('search'\)\}/.test(setupSrc) && /setup-alerts-title/.test(alertsSrc) && /\{phase \? <Text>\{`\s*\$\{phase\}`\}/.test(alertsSrc), 'the Search block shows the lane phase');
 const deploySrc = readFileSync(join(root, 'src/pages/Deploy.tsx'), 'utf8');
 ok(/PlanRunner/.test(deploySrc) && /Lake dataset \(heartbeat metrics\)/.test(deploySrc), 'Deploy still renders PlanRunner and the Lake dataset field');
-ok(diff('src/components/PlanRunner.tsx') === '', 'PlanRunner is unchanged');
-
+// Spec 043 §6 adds Skip on a skippable step (the rollup backfill) to PlanRunner, so it is no longer byte-for-byte
+// unchanged. Its spec 016 controls must all still be there, and it still runs plans through plan.ts's runSteps only.
+const prSrc = readFileSync(join(root, 'src/components/PlanRunner.tsx'), 'utf8');
+ok(['Apply plan', 'Retry step', 'Skip and continue', 'Restart plan', 'retryFrom(steps, status, failedAt, setStatus', 'skipFrom(steps, status, failedAt, setStatus',
+  'restart(steps, setStatus', 'runSteps(steps, 0, {}, setStatus', 'Plan applied'].every((x) => prSrc.includes(x))
+  && !/runAll|retryLane|skipLane/.test(prSrc), 'PlanRunner keeps its spec 016 Apply / Retry / Skip / Restart (only the spec 043 Skip on a skippable step is new)');
 const pwPath = findPlaywright();
 ok(!!pwPath, 'Playwright is available');
 if (!pwPath) process.exit(fail ? 1 : 0);
@@ -122,6 +127,7 @@ const pulse = {
   settings: {
     dataset: DS, destination: DEST, routeFilter: 'true', rollup: 'off', refresh: '5m',
     notify: { targets: ['slack_noc'], email: '', routes: [] }, learning: LEARN,
+    searchLoad: 'hourly', searchLoadChosenAt: '2026-01-01T00:00:00.000Z', // a load was chosen: the confirmation opens on the plan page (spec 044 D7)
   },
   fleet: [],
 };
@@ -201,7 +207,11 @@ try {
   const at = (prefix) => ids.findIndex((id) => id.startsWith(prefix));
   ok(at('prod-us/') >= 0 && at('dmz/') > at('prod-us/') && at('search/') > at('dmz/'), `fleet steps run in lane order (${ids.join(',')})`);
   ok(await page.evaluate(() => globalThis.__REFRESH) === 1, 'refresh() runs when runAll settles');
-  ok((await page.evaluate(() => globalThis.__WRITES)).length === 0, 'the confirmed run is the plan, not a write outside it');
+  // Spec 062 D3: the run log (app KV runs/last, Pulse's own record) is the one write outside the plan's steps.
+  const writes = await page.evaluate(() => globalThis.__WRITES);
+  const runLogPut = (w) => /^PUT \S*\/kvstore\/runs\/(last|prev)$/.test(w);
+  ok(writes.filter((w) => !runLogPut(w)).length === 0, `the confirmed run is the plan, not a write outside it (${writes.filter((w) => !runLogPut(w)).join(', ') || 'none'})`);
+  ok(writes.some((w) => /\/kvstore\/runs\/last$/.test(w)), 'the run is kept in app KV runs/last');
 
   const body = await page.locator('body').innerText();
   const prod = await row('prod-us').innerText();
@@ -209,11 +219,15 @@ try {
   const search = slice(body, 'Cribl Search alerts', 'Deploy everything');
   ok(prod.includes('failed') && !/\bdone\b/.test(prod), `prod-us cell stays failed (${prod.replace(/\n/g, ' | ')})`);
   ok(/\bdone\b/.test(dmz) && !dmz.includes('failed'), `dmz cell reaches done while prod-us is failed (${dmz.replace(/\n/g, ' | ')})`);
-  ok(/\bdone\b/.test(search) && !search.includes('failed'), 'the Search block shows done');
+  ok(/\bdone(?![a-z])/.test(search) && !search.includes('failed'), `the Search block shows done (${search.slice(0, 300).replace(/\n/g, ' | ')})`);
   ok(await page.getByRole('button', { name: 'Skip prod-us', exact: true }).count() === 1, 'failed prod-us shows Skip prod-us');
   ok(await page.getByRole('button', { name: 'Retry dmz', exact: true }).count() === 0, 'a done group has no Retry button');
   ok(await page.getByRole('button', { name: 'Retry search', exact: true }).count() === 0, 'a done search lane has no Retry search');
 
+  // Spec 065: Deploy opens the live run view; once the run ends it says how it went (prod-us failed here).
+  const runText = await dialog.innerText();
+  ok(/The deploy failed at|Deploying|Do not close this tab yet/.test(runText), `Deploy opens the run view (${runText.slice(0, 120).replace(/\n/g, ' | ')})`);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await dialog.waitFor({ state: 'hidden', timeout: 5000 });
   await deploy.click();
   await dialog.waitFor({ timeout: 5000 });
@@ -228,6 +242,10 @@ try {
   const retried = await page.evaluate(() => globalThis.__plan.calls.filter((c) => c.fn === 'retryLane'));
   ok(retried.length === 1 && retried[0].lane === 'prod-us', 'Retry prod-us calls retryLane for prod-us only');
   ok(await page.evaluate(() => globalThis.__REFRESH) === 2, 'refresh() runs when retryLane settles');
+  // Spec 065: Retry opens the live run view too; close it to use the page.
+  await dialog.waitFor({ timeout: 5000 });
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await dialog.waitFor({ state: 'hidden', timeout: 5000 });
 
   await page.getByRole('button', { name: 'Skip prod-us', exact: true }).click();
   const skipped = await page.evaluate(() => globalThis.__plan.calls.filter((c) => c.fn === 'skipLane'));

@@ -45,10 +45,10 @@ export function Incidents() {
       <Metric span={3} label={withRange('Incidents', scope)} value={ledger ? list.length : '—'} loading={busy} hint={`${list.filter((i) => i.ongoing).length} still open`}
         delta={incDelta} deltaHint={vs}
         tag={list.some((i) => i.ongoing) ? { label: `${list.filter((i) => i.ongoing).length} open`, color: 'danger' } : undefined} />
-      <Metric span={3} label="Shared causes" value={ledger ? shared : '—'} loading={busy} hint="several assets stopped within 2 min" />
-      <Metric span={3} label="Flapping assets" value={ledger ? flap.length : '—'} loading={busy} hint="3+ incidents: tolerance probably too tight"
+      <Metric span={3} label="Shared causes" value={ledger ? shared : '—'} loading={busy} hint="several senders stopped within 2 min" />
+      <Metric span={3} label="Flapping senders" value={ledger ? flap.length : '—'} loading={busy} hint="3+ incidents: tolerance probably too tight"
         tag={flap.length ? { label: `${flap.length} flapping`, color: 'warning' } : undefined} />
-      <Metric span={3} label={withRange('Availability', scope)} value={avail === undefined ? '—' : fmtPct(avail)} loading={busy} hint="share of time assets were within tolerance"
+      <Metric span={3} label={withRange('Availability', scope)} value={avail === undefined ? '—' : fmtPct(avail)} loading={busy} hint="share of time senders were within tolerance"
         delta={availDelta} deltaHint={vs}
         tag={avail !== undefined && avail >= 0.999 ? { label: 'Healthy', color: 'success' } : undefined} />
 
@@ -116,7 +116,7 @@ function Event({ i }: { i: Incident }) {
     <time>{clock(i.start)}</time>
     <span className={`feed-dot ${i.ongoing ? 'st-missing' : 'st-ok'}`} />
     <div className="feed-main">
-      <Text>{many ? <><b>{i.entities.length} assets</b> stopped together on {srcName(lead.input)}: {names}</> : <><Link className="lk" to={assetPath(lead)}>{lead.asset}</Link> {i.ongoing ? 'went silent' : `was silent for ${fmtDur(i.secs)}`}</>}</Text>
+      <Text>{many ? <><b>{i.entities.length} senders</b> stopped together on {srcName(lead.input)}: {names}</> : <><Link className="lk" to={assetPath(lead)}>{lead.asset}</Link> {i.ongoing ? 'went silent' : `was silent for ${fmtDur(i.secs)}`}</>}</Text>
       <Text variant="body-xs-normal" color="subtle">{srcName(lead.input)} on {lead.group}{i.end ? `, recovered at ${clock(i.end)}` : `, silent ${fmtDur(i.secs)} so far`}{many ? '. A shared cause is likely: deploy, network segment or forwarder' : ''}</Text>
     </div>
     {i.ongoing ? <StateTag state={lead.state} /> : <StateTag state="ok" label="Recovered" />}
@@ -138,15 +138,15 @@ function LeastAvailable({ fleet, ledger, loading, error, onRetry }: { fleet: Ent
   const rows: RankedRow[] = worst.map((w) => ({ key: w.key, name: w.asset, sub: `${srcName(w.input)} · ${w.h.incidents} incident${w.h.incidents === 1 ? '' : 's'}`, value: 1 - w.h.availability, display: fmtPct(w.h.availability) }));
 
   return (
-    <Section id="incidents-least-available" span={12} incomplete={gapsCut} title="Least available" description={`assets ranked by availability gap, ${rangePhrase(scope)}`}
-      loading={loading} error={error} onRetry={onRetry} empty={!loading && !error && !worst.length ? { title: 'No asset went past its tolerance.' } : false}>
-      <Drill rows={rows} activeKey={active?.key} onSelect={(r) => setPicked(r.key)} label="Assets by availability gap"
+    <Section id="incidents-least-available" span={12} incomplete={gapsCut} title="Least available" description={`senders ranked by availability gap, ${rangePhrase(scope)}`}
+      loading={loading} error={error} onRetry={onRetry} empty={!loading && !error && !worst.length ? { title: 'No sender went past its tolerance.' } : false}>
+      <Drill rows={rows} activeKey={active?.key} onSelect={(r) => setPicked(r.key)} label="Senders by availability gap"
         detail={active ? (<div className="stack">
           <div className="row"><Text variant="body-md-semibold">{active.asset}</Text><span className="sp" />
-            <Button size="sm" variant="tertiary" onClick={() => nav(assetPath(active))}>Open asset</Button></div>
+            <Button size="sm" variant="tertiary" onClick={() => nav(assetPath(active))}>Open sender</Button></div>
           <Text variant="body-xs-normal" color="subtle">{srcName(active.input)} on {active.group} · available {fmtPct(active.h.availability)} · {active.h.incidents} incident{active.h.incidents === 1 ? '' : 's'} · longest {fmtDur(active.h.longest_s)}</Text>
           <div className="feed">{incidents.map((i) => <Event key={i.id} i={i} />)}</div>
-        </div>) : <Text color="subtle">No asset went past its tolerance.</Text>} />
+        </div>) : <Text color="subtle">No sender went past its tolerance.</Text>} />
     </Section>);
 }
 
@@ -155,13 +155,13 @@ function Flapping({ flap, settings, loading, error, onRetry }: { flap: { e: Enti
   const nav = useNavigate(), { scope } = useTimeScope();
   return (
     <Section id="incidents-flapping" span={12} title="Flapping" description="alerts, recovers, alerts again" loading={loading} error={error} onRetry={onRetry}
-      empty={!loading && !error && !flap.length ? { title: 'No flapping asset', description: `No asset crossed its tolerance 3 or more times ${rangePhrase(scope)}.` } : false}>
+      empty={!loading && !error && !flap.length ? { title: 'No flapping sender', description: `No sender crossed its tolerance 3 or more times ${rangePhrase(scope)}.` } : false}>
       <div className="stack-sm">
         {flap.map(({ e, n }) => <div key={e.key} className="row">
           <Link className="lk" to={assetPath(e)}>{e.asset}</Link>
           <Text variant="body-xs-normal" color="subtle">{n} incidents, tolerance {fmtDur(e.tolerance_s)}</Text><span className="sp" />
           <Button size="sm" variant="tertiary" onClick={() => nav(`/settings/thresholds?asset=${encodeURIComponent(e.key)}`)}>Tune</Button></div>)}
-        <Text variant="body-xs-normal" color="subtle">The same asset crossing its tolerance again and again usually means K × {settings.learning.K} is too tight for its cadence.</Text>
+        <Text variant="body-xs-normal" color="subtle">The same sender crossing its tolerance again and again usually means K × {settings.learning.K} is too tight for its cadence.</Text>
       </div>
     </Section>);
 }

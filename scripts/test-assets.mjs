@@ -119,28 +119,28 @@ globalThis.__pulse = { fleet, inventory, loading: false, updatedAt: new Date(), 
   error: undefined, refresh: async () => {}, rawInventory: inventory, setInventory: () => {}, clusters: {}, rules: [], entities: [] };
 const at = (url) => P.renderToStaticMarkup(P.h(P.MemoryRouter, { initialEntries: [url] }, P.h(P.Assets)));
 const ASSETS = ['fw-01', 'db-02', 'web-03', 'app-04', 'lonely-05'];
-const rowsIn = (html) => ASSETS.filter((a) => html.includes(`href="/assets/${a}"`));
-const tableOf = (html) => html.slice(html.indexOf('aria-label="Assets"'));
-const toolbarOf = (html) => html.slice(html.indexOf('Filter assets'), html.indexOf('aria-label="Assets"'));
+const rowsIn = (html) => ASSETS.filter((a) => html.includes(`href="/senders/${a}"`));
+const tableOf = (html) => html.slice(html.indexOf('aria-label="Senders"'));
+const toolbarOf = (html) => html.slice(html.indexOf('Filter senders'), html.indexOf('aria-label="Senders"'));
 const drawerOf = (html) => html.slice(html.indexOf('data-placement="right"'));
 const plain = at('/assets');
 
 {
   const html = at('/assets');
   ok(eq(rowsIn(html).sort(), [...ASSETS].sort()), 'page /assets: every asset is listed');
-  ok(/placeholder="Filter assets"/.test(html), 'page: FilterToolbar has a "Filter assets" input');
+  ok(/placeholder="Filter senders"/.test(html), 'page: FilterToolbar has a "Filter senders" input');
   for (const l of ['State', 'Criticality', 'Team', 'Filters']) ok(html.includes(`>${l}<`) || html.includes(`>${l} `) || html.includes(`${l}</`), `page: ${l} control is in the toolbar`);
   ok(html.includes('Actions for fw-01') && !/>Edit<\/button>/.test(tableOf(html)), 'page: Edit sits in a row overflow menu (no inline Edit button)');
   ok(html.includes('>--<'), 'page: empty cells render EMPTY_CELL_PLACEHOLDER (--)');
   ok(html.includes('class="cell-trunc"'), 'page: owner and source cells are truncating single-line spans');
   const links = [...tableOf(html).matchAll(/<a\b[^>]*href="([^"]*)"/g)].map((m) => m[1]);
-  ok(links.length === 5 && links.every((h) => h.startsWith('/assets/')), 'page: the only links in the table are the first column (asset)');
+  ok(links.length === 5 && links.every((h) => h.startsWith('/senders/')), 'page: the only links in the table are the first column (asset)');
 }
 {
   const html = at('/assets?state=missing');
   ok(eq(rowsIn(html).sort(), ['app-04', 'fw-01']), 'page /assets?state=missing: only missing assets');
   ok(toolbarOf(html).includes('Missing') && !toolbarOf(plain).includes('Missing'), 'page ?state=missing: the State control shows "Missing" (absent without the filter)');
-  ok(html.includes('2 of 5 assets match'), 'page ?state=missing: match count shown');
+  ok(html.includes('2 of 5 senders match'), 'page ?state=missing: match count shown');
 }
 {
   const html = at('/assets?team=netops');

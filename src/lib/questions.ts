@@ -7,7 +7,7 @@ export const UNASSIGNED_TEAM = 'unassigned';
 export type LongestSilentMissing = { count: number; top?: Entity };
 
 /** "Who stopped sending?" -- missing now, top = the longest-silent P1 (criticality 1). Falls back to the
- *  longest-silent missing asset of any criticality when there is no P1 missing. */
+ *  longest-silent missing sender of any criticality when there is no P1 missing. */
 export function longestSilentMissing(fleet: Entity[], inventory: Inventory): LongestSilentMissing {
   const missing = fleet.filter((e) => e.state === 'missing');
   if (!missing.length) return { count: 0 };
@@ -33,7 +33,7 @@ export function worstSource(fleet: Entity[]): SourceGap | undefined {
 
 export type TeamGap = { team: string; count: number };
 
-/** "Who owns the gaps?" -- the team with the most open problems (missing/late/delayed). Assets without a
+/** "Who owns the gaps?" -- the team with the most open problems (missing/late/delayed). Senders without a
  *  team count toward "unassigned", so the gap is never silently dropped. */
 export function worstTeam(fleet: Entity[], inventory: Inventory): TeamGap | undefined {
   const by = new Map<string, number>();

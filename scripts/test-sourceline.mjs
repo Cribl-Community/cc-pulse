@@ -11,8 +11,8 @@ const ui = readFileSync(join(root, 'src/components/ui.tsx'), 'utf8');
 let fail = 0;
 const ok = (c, msg) => { if (!c) { fail++; console.log(`FAIL ${msg}`); } };
 
-ok(/stateSource === 'snapshot'[\s\S]{0,300}`Snapshot as of \$\{formatTs\(stateAsOf, scope\.tz\)\} · \$\{settings\.searchLoad === 'hourly' \? 'hourly' : 'every 5 min'\}`\) : 'Live'/.test(ov),
-  "snapshot → 'Snapshot as of ${formatTs(asOf, tz)} · every 5 min', otherwise 'Live'");
+ok(/stateSource === 'snapshot'[\s\S]{0,300}`Snapshot as of \$\{formatTs\(stateAsOf, scope\.tz\)\} · \$\{snapshotEvery\(normalizeLoad\(settings\.searchLoad\)\)\}, \$\{snapshotAtMost\(normalizeLoad\(settings\.searchLoad\)\)\}`\) : 'Live'/.test(ov),
+  "snapshot → 'Snapshot as of ${formatTs(asOf, tz)} · <snapshotEvery>, <snapshotAtMost>', otherwise 'Live'");
 ok(/import \{ formatTs \} from '\.\.\/lib\/timefmt'/.test(ov), 'formatTs comes from lib/timefmt');
 ok(/<Text variant="body-xs-normal" color="subtle">\{sourceText\}<\/Text>/.test(ov), 'Text variant body-xs-normal, color subtle');
 ok(/stateReason && stateSource !== 'snapshot'[\s\S]{0,40}<Tooltip title=\{reasonMessage\(stateReason\)\}/.test(ov), 'Live with a reason → Tooltip with reasonMessage(stateReason)');

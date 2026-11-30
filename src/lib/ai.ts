@@ -68,11 +68,12 @@ export function runQueryAction<R>(a: { kql: string; earliest?: string; latest?: 
 }
 
 export function systemPrompt(s: AppSettings, context: string, range?: AskRange) {
-  return `You are Pulse, an assistant inside a Cribl App that watches Cribl Stream sources for missing assets (hosts).
+  return `You are Pulse, an assistant inside a Cribl App that watches Cribl Stream sources for senders (hosts) that stop sending.
 DATA: Cribl Lake dataset "${s.dataset}" holds metric events every 60s: _metric=="pulse.heartbeat", _value=events in the minute,
-bytes, event_lag_s, dims worker_group, input (Cribl __inputId e.g. "http:in_http_hostmiss:cribl"), asset, asset_src (how the asset
-was identified: host, syslog, csv:2, kv:devname, ip, none…), worker.
-The latest computed state per asset is read with dataset="$vt_results" | where jobName == "pulse_state", with columns
+bytes, event_lag_s, dims worker_group, input (Cribl __inputId e.g. "http:in_http_hostmiss:cribl"), asset, asset_src (how the sender
+was identified: host, syslog, csv:2, kv:devname, ip, none…), worker. The ${'`asset`'} field holds the sender name; users may say
+"asset", "host", or "sender" for the same thing — always use "sender" in answers.
+The latest computed state per sender is read with dataset="$vt_results" | where jobName == "pulse_state", with columns
 worker_group,input,asset,state(ok|late|delayed|missing|acked|maintenance|learning|muted),signal(clock_skew|delayed|low_volume),silent_min,tolerance_s,expected_gap_s,active_min,last_seen_utc,computed_at.
 KQL is Cribl Search KQL (use "or"/"and", never "||"; summarize, countif, dcount, timestats span=5m, where, project, sort by, limit).
 ${range ? `CURRENT RANGE: the user is viewing "${range.label}" (earliest=${range.earliest}, latest=${range.latest}). Queries run over this range by default.\n` : ''}CURRENT STATE (summary): ${context}
@@ -82,7 +83,7 @@ Allowed actions (never invent others):
  {"type":"deploy","group":"<worker group>","inputs":["<input id prefix>",...]}   watch sources ([] = all non-internal)
  {"type":"mute","input":"..","asset":"..","days":2,"note":".."} {"type":"unmute","input":"..","asset":".."}
  {"type":"threshold","input":"..","asset":"..","max_gap_s":900}  {"type":"install_alerts","enabled":true}
- {"type":"ack","asset":"..","input":".."}   acknowledge the current silence (ends when the asset sends again)
+ {"type":"ack","asset":"..","input":".."}   acknowledge the current silence (ends when the sender sends again)
  {"type":"maintenance","scope":"*" | "g:<group>" | "i:<group>|<input>","hours":2,"reason":".."}   maintenance window starting now
 If the question can be answered from CURRENT STATE, answer directly with no actions. Change actions are only proposed — the user must confirm.`;
 }

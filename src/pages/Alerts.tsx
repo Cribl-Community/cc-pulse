@@ -1,33 +1,65 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Link as RouterLink, Link } from 'react-router-dom';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { CaretDown, CaretUp, DeleteOutlined, EditOutlined } from '@capra/icons';
 import { MAX_ROUTES, moveRoute, previewCount, whenSentence, type AlertRow, type Route, type RouteKind } from '../lib/routes';
 import { critOf } from '../lib/inventory';
-import { Alert, Button, Checkbox, Drawer, IconButton, Link as CapraLink, RadioGroup, RadioTile, SelectField, NumberField, Switch, Table, Tag, Text, TextField } from '@capra/core';
-import { installedLoad, normalizeLoad, type SearchLoad } from '../lib/cadence';
+import { Alert, Button, Checkbox, Collapse, Drawer, IconButton, RadioGroup, RadioTile, SelectField, NumberField, Switch, Table, Tag, Text, TextField } from '@capra/core';
+import { alertDelayMaxS, cadenceOf, EXPERIMENTAL_LOADS, installedLoad, LOAD_LABEL, normalizeLoad, OFFERED_LOADS, RECOMMENDED_LOAD, searchesVsRecommended, type InstalledLoad, type SearchLoad } from '../lib/cadence';
+import { experimentalGainLine, experimentalWarning } from '../lib/loadLabels';
+import { EconomyFields } from '../components/EconomyFields';
 import { channelRows } from '../lib/channels';
 import { AddChannelModal } from '../components/AddChannelModal';
 // Each channel row has a Send test action (SendTest) next to Open in Cribl.
 import { SendTest } from '../components/SendTest';
 import { Page, Section } from '../components/ui';
-import { listTargets, savedStatus, type SavedStatus } from '../lib/deploy';
+import { listSaved, listTargets, loadSearchManifest, savedStatusOf, type SavedStatus, type SearchDeployment } from '../lib/deploy';
+import { outdatedCount, savedDrift } from '../lib/outdated';
+import { pendingChanges, pendingList } from '../lib/settingsDiff';
 import { hostMode } from '../lib/host';
 import { costLine, pulseCpuHours } from '../lib/searchCost';
 import { listSearchJobs } from '../lib/searchJobs';
 import { fmtDur } from '../lib/model';
-import { defaultEvents, normalizeRemindH, saveSettings } from '../lib/settings';
+import { defaultEvents, normalizeQuietM, normalizeRemindH, saveSettings, withLoadChoice } from '../lib/settings';
+import { parseRecipients, recipientsError } from '../lib/email';
 import { cols, rowsOf, vis } from '../lib/table';
+import { lookbackSeconds } from '../lib/kql';
+import { warmupEndsS } from '../lib/rollup';
+import { formatTs } from '../lib/timefmt';
+import { useTimeScope } from '../scopeContext';
 import { usePulse } from '../state';
 
-const LOAD_NAME: Record<SearchLoad, string> = { standard: 'Standard', hourly: 'Hourly', daily: 'Economy' };
-const LOAD_TILES: { id: SearchLoad; title: string; description: string; tag?: string }[] = [
-  { id: 'standard', title: 'Standard · every 5 minutes', description: 'Alerts 5–10 min after an asset goes silent · 1,176 searches a day', tag: 'Default' },
-  { id: 'hourly', title: 'Hourly', description: 'The same alerts, within about an hour · 97 searches a day · about 1/10 of Standard' },
-  { id: 'daily', title: 'Economy · once a day', description: 'One roll call each morning: who is reporting, who is missing. No incident alerts · 1 search a day', tag: 'Pay-as-you-go Search' },
-];
-const HOUR_ITEMS = Array.from({ length: 24 }, (_, h) => ({ id: String(h), label: `${String(h).padStart(2, '0')}:00` }));
+const LOAD_NAME: Record<InstalledLoad, string> = { ...LOAD_LABEL, mixed: 'two loads (mixed)' };
+function loadDescription(load: SearchLoad, rc: { hour: number; minute: number; tz: string }): string {
+  const c = cadenceOf(load, rc);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  // Economy turns every incident alert off (SPEC table): the tile must say so.
+  if (load === 'daily') return `No incident alerts · one roll call a day at ${pad(rc.hour)}:${pad(rc.minute)} (${rc.tz}) · ${c.runsPerDay} search a day`;
+  const mins = Math.round(alertDelayMaxS(load) / 600) * 10;
+  if (EXPERIMENTAL_LOADS.includes(load)) return `Alerts within about ${mins} minutes, ${experimentalGainLine(load)} · ${c.runsPerDay.toLocaleString('en-US')} searches a day, about ${searchesVsRecommended(load)}× every 15 minutes`;
+  return `Alerts within about ${mins} minutes · ${c.runsPerDay} searches a day`;
+}
+const loadTiles = (rc: { hour: number; minute: number; tz: string }) => OFFERED_LOADS.map((id) => ({ id, title: LOAD_LABEL[id], description: loadDescription(id, rc),
+  tag: id === RECOMMENDED_LOAD ? 'Recommended' : EXPERIMENTAL_LOADS.includes(id) ? 'Experimental' : undefined, experimental: EXPERIMENTAL_LOADS.includes(id) }));
+/** The note shown while the load is every 5 minutes (D8 step 6): both numbers come from the cadences, none typed in. */
+function standardNote(): string {
+  const fewer = cadenceOf('standard').runsPerDay - cadenceOf('fast').runsPerDay;
+  const mins = Math.round((alertDelayMaxS('fast') - alertDelayMaxS('standard')) / 60);
+  return `Every 15 minutes runs ${fewer.toLocaleString('en-US')} fewer searches a day and alerts about ${mins} minutes later.`;
+}
+/** Spec 049 §3: quiet period per sender (notify.quietM, whole minutes, 0 = off), right after *Remind every*. The writer
+ *  checks it once per load cycle (everyS); Once a day has no ledger, so the field is disabled there. */
+function QuietPeriodField({ load, quietM, onChange }: { load: SearchLoad; quietM: number; onChange: (m: number) => void }) {
+  const daily = load === 'daily';
+  const everyS = cadenceOf(load).everyS;
+  const m = normalizeQuietM(quietM);
+  const help = daily ? 'Once a day sends one roll call; there is no quiet period.'
+    : m ? `After a sender alerts, a new incident for it within ${m} min waits. It alerts when the ${m} min are up if the sender is still missing, and never if it is back. Checked every ${fmtDur(everyS)}.`
+      : '0 = off: every new incident alerts at once';
+  return <NumberField label="Quiet period per sender (minutes)" value={m} min={0} step={5} disabled={daily}
+    onChange={(v) => onChange(normalizeQuietM(v))} helperText={help} />;
+}
 const ANY = '_any';
-const KIND_ITEMS = [{ id: 'missing', label: 'Missing asset' }, { id: 'source_down', label: 'Source down' }, { id: 'digest', label: 'Digest' }];
+const KIND_ITEMS = [{ id: 'missing', label: 'Missing sender' }, { id: 'source_down', label: 'Source down' }, { id: 'digest', label: 'Digest' }];
 const SEV_ITEMS = ['critical', 'error', 'warning', 'info'].map((s) => ({ id: s, label: s }));
 const CRIT_MAX_ITEMS = [{ id: ANY, label: 'Any criticality' }, ...([1, 2, 3, 4] as const).map((c) => ({ id: String(c), label: c === 1 ? 'P1 only' : `P1–P${c}` }))];
 
@@ -76,16 +108,50 @@ function RouteDrawer({ route, routes, channels, onClose, onSave }: { route: Rout
     </Drawer>);
 }
 
+/** Spec 058 D5: Email is a row like the other channels, shown even when empty, with its recipients inline. The draft is
+ *  saved on blur, as `parseRecipients(…).list.join(', ')`, and only while every address parses. */
+function EmailRow({ email, onSave }: { email: string; onSave: (email: string) => void }) {
+  // The parent keys this row by the saved email, so a save (here or from the Add channel modal) starts a fresh draft.
+  const [draft, setDraft] = useState(email);
+  const { list } = parseRecipients(draft);
+  const error = recipientsError(draft);
+  const commit = () => {
+    if (error) return;
+    const next = list.join(', ');
+    if (next !== email) onSave(next);
+    else setDraft(email);
+  };
+  const saved = parseRecipients(email).list.length;
+  return (
+    <div className="stack-sm">
+      <div className="row">
+        <Text variant="body-md-semibold">Email</Text>
+        <Tag size="sm" color={saved ? 'success' : 'default'}>{saved ? `${saved} ${saved === 1 ? 'recipient' : 'recipients'}` : 'off'}</Tag>
+      </div>
+      <TextField label="Email recipients" value={draft} onChange={setDraft} onBlur={commit}
+        appearance={error ? 'danger' : 'default'}
+        helperText={error ?? (list.length ? "Separate addresses with commas. Alerts go out through Cribl's system_email target." : 'Add recipients to send alerts by email')} />
+    </div>
+  );
+}
+
 export function Alerts() {
-  const { settings, setSettings } = usePulse();
+  const { settings, setSettings, rollupOldestS } = usePulse();
+  const { scope } = useTimeScope();
+  const [nowS, setNowS] = useState(() => Date.now() / 1000);
+  useEffect(() => { const t = setInterval(() => setNowS(Date.now() / 1000), 30_000); return () => clearInterval(t); }, []);
   const [status, setStatus] = useState<SavedStatus[]>([]);
   const [targets, setTargets] = useState<{ id: string; type: string }[]>([]); // full target objects from Cribl, fed to channelRows
   const [addOpen, setAddOpen] = useState(false);
   const [err, setErr] = useState<string>();
-  const load = () => { setErr(undefined); return savedStatus(settings).then(setStatus).catch((e: unknown) => setErr(e instanceof Error ? e.message : String(e))); };
+  const [savedAll, setSavedAll] = useState<{ id: string }[]>([]); // the saved searches as read (full bodies), for classify
+  const load = () => { setErr(undefined); return listSaved().then((all) => { setSavedAll(all); setStatus(savedStatusOf(settings, all)); }).catch((e: unknown) => setErr(e instanceof Error ? e.message : String(e))); };
   useEffect(() => { void load(); listTargets().then(setTargets).catch(() => undefined); }, []); // eslint-disable-line
-  const upd = (patch: Partial<typeof settings>) => { const s = { ...settings, ...patch }; setSettings(s); void saveSettings(s); };
-  const outdated = status.filter((r) => r.extra && r.exists).length;
+  // Picking a load here is a choice (spec 044 D7): withLoadChoice stamps searchLoadChosenAt, so Setup does not ask again.
+  // D8 step 5: choosing every 5 minutes does not save it until the box is ticked; the tick is never stored.
+  const [expPick, setExpPick] = useState<SearchLoad | null>(null);
+  const [expAck, setExpAck] = useState(false);
+  const upd = (patch: Partial<typeof settings>) => { const s = withLoadChoice(settings, patch); setSettings(s); void saveSettings(s); };
   const tgl = (id: string) => upd({ notify: { ...settings.notify, targets: settings.notify.targets.includes(id) ? settings.notify.targets.filter((t) => t !== id) : [...settings.notify.targets, id] } });
   const oldLoad = installedLoad(status);
   const [cost, setCost] = useState<string | null>(null);
@@ -99,7 +165,23 @@ export function Alerts() {
   const isOn = (id: string) => id === 'system_email' ? !!settings.notify.email.trim() : settings.notify.targets.includes(id);
   const chRows = useMemo(() => channelRows(targets).map((r) => ({ ...r, sentErr: `${r.sent ?? 0} / ${r.errors ?? 0}`, use: '', actions: '' })), [targets]);
   const chIds = ['id', 'kind', 'where', 'tone', 'sentErr', 'use', 'actions'];
-  const onlySystem = targets.length > 0 && targets.every((t) => t.id === 'system_notifications' || t.id === 'system_email');
+  // Spec 043 §2: saved settings not deployed yet, against deployments/search (undefined while it loads).
+  const navigate = useNavigate();
+  const [deployed, setDeployed] = useState<SearchDeployment | null | undefined>(undefined);
+  useEffect(() => { let live = true; loadSearchManifest().then((m) => { if (live) setDeployed(m); }).catch(() => { if (live) setDeployed(null); }); return () => { live = false; }; }, []);
+  const kinds = useMemo(() => Object.fromEntries(channelRows(targets).map((r) => [r.id, r.kind])), [targets]);
+  const pending = useMemo(() => (deployed === undefined ? undefined : pendingChanges(deployed, settings, kinds)), [deployed, settings, kinds]);
+  // Spec 043 §1: outdated = classify's upgrade, edited and missing rows (against deployments/search), not extra rows.
+  const outdated = useMemo(() => (deployed ? outdatedCount(savedDrift(settings, savedAll, deployed)) : 0), [deployed, savedAll, settings]);
+  const onlySystem =targets.length > 0 && targets.every((t) => t.id === 'system_notifications' || t.id === 'system_email');
+
+  const lookbackS = lookbackSeconds(settings.learning.LOOKBACK);
+  const warmupEnd = rollupOldestS !== undefined ? warmupEndsS(rollupOldestS, lookbackS) : undefined;
+  let warmupNotice: ReactNode = null;
+  if (settings.rollup === 'auto' && settings.searchLoad !== 'daily' && warmupEnd !== undefined && nowS < warmupEnd) {
+    // A page banner: the full width of the page grid, like the other banners (a bare grid child takes one column).
+    warmupNotice = <div className="span-12"><Alert layout="inline" appearance="info">{`Learning: alerts start at ${formatTs(warmupEnd, scope.tz)}. States are live; no incident opens until then.`}</Alert></div>;
+  }
 
   const routes = settings.notify.routes;
   const setRoutes = (next: Route[]) => upd({ notify: { ...settings.notify, routes: next } });
@@ -115,22 +197,48 @@ export function Alerts() {
     <Page crumbs={[{ label: 'Alerts' }]} sub="Scheduled detection and notifications in Cribl Search">
       <div className="span-12 stack">
         <div className="row">
-          <Text color="subtle">Changes here apply when you deploy from Setup. </Text>
-          <CapraLink as={RouterLink} to="/settings/setup">Deploy from Setup</CapraLink>
+          {pending === undefined ? null
+            : pending === null ? <Text color="subtle">Pulse can't tell what is deployed yet: the next deploy records it.</Text>
+            : pending.length === 0 ? <Text color="subtle">Everything here is deployed.</Text>
+            : <>
+              <Text color="subtle">{`${pending.length} ${pending.length === 1 ? 'change' : 'changes'} not deployed yet: ${pendingList(pending)}`}</Text>
+              <Button variant="secondary" size="sm" onClick={() => navigate('/settings/setup')}>Deploy from Setup</Button>
+            </>}
           {outdated > 0 ? <Tag size="sm" color="warning">{`${outdated} searches outdated`}</Tag> : null}
         </div>
       </div>
+      {warmupNotice}
       <Section span={12} title="Search load">
         <div className="stack">
-          <RadioGroup name="search-load" aria-label="Search load" value={settings.searchLoad} layout="vertical" onChange={(e) => upd({ searchLoad: normalizeLoad(e.target.value) })}>
-            {LOAD_TILES.map((l) => (
+          <RadioGroup name="search-load" aria-label="Search load" value={expPick ?? settings.searchLoad} layout="vertical"
+            onChange={(e) => {
+              const l = normalizeLoad(e.target.value);
+              setExpAck(false);
+              if (EXPERIMENTAL_LOADS.includes(l) && l !== settings.searchLoad) { setExpPick(l); return; }
+              setExpPick(null); upd({ searchLoad: normalizeLoad(e.target.value) });
+            }}>
+            {loadTiles(settings.rollCall).filter((l) => !l.experimental).map((l) => (
               <RadioTile key={l.id} value={l.id} description={l.description}>{l.title}{l.tag && <> <Tag size="sm" color="default">{l.tag}</Tag></>}</RadioTile>))}
+            <Collapse title="Advanced" defaultExpanded={EXPERIMENTAL_LOADS.includes(settings.searchLoad)}>
+              {loadTiles(settings.rollCall).filter((l) => l.experimental).map((l) => (
+                <RadioTile key={l.id} value={l.id} description={l.description}>{l.title}{l.tag && <> <Tag size="sm" color="warning">{l.tag}</Tag></>}</RadioTile>))}
+            </Collapse>
           </RadioGroup>
-          {settings.searchLoad === 'daily' && <>
-            <SelectField label="Send the roll call at" items={HOUR_ITEMS} value={String(settings.rollCall.hour)} helperText={`in ${settings.rollCall.tz} (your browser's time zone)`}
-              onChange={(k) => k != null && upd({ rollCall: { ...settings.rollCall, hour: Number(k) } })} />
-            <Checkbox checked={settings.rollCall.allClear} onChange={(e) => upd({ rollCall: { ...settings.rollCall, allClear: e.target.checked } })}>Also send when every asset reports</Checkbox>
-            <Text color="subtle">The roll call goes to the Notify targets below. It lists an asset until it reports again, is muted or retired, or has been silent 30 days. The Overview opens from the latest roll call and draws charts when you ask.</Text>
+          {expPick && <Alert appearance="warning" title="Experimental">
+            {experimentalWarning()}
+            <div><Button variant="secondary" size="sm" onClick={() => { setExpPick(null); setExpAck(false); upd({ searchLoad: RECOMMENDED_LOAD }); }}>Use every 15 minutes</Button></div>
+            <Checkbox checked={expAck} onChange={(e) => { setExpAck(e.target.checked); if (e.target.checked) { upd({ searchLoad: expPick }); setExpPick(null); setExpAck(false); } }}>I understand every 5 minutes is experimental</Checkbox>
+          </Alert>}
+          {EXPERIMENTAL_LOADS.includes(settings.searchLoad) && <>
+            <Text color="subtle">{`Current load: ${LOAD_LABEL.standard}`}</Text>
+            <Alert appearance="info" title="Every 5 minutes is experimental">
+              {standardNote()}
+              <div><Button variant="secondary" size="sm" onClick={() => upd({ searchLoad: 'fast' })}>Switch to every 15 minutes</Button></div></Alert>
+          </>}
+          {settings.searchLoad === 'daily' && !expPick && <>
+            <EconomyFields rollCall={settings.rollCall} onChange={(rollCall) => upd({ rollCall })} />
+            <Checkbox checked={settings.rollCall.allClear} onChange={(e) => upd({ rollCall: { ...settings.rollCall, allClear: e.target.checked } })}>Also send when every sender reports</Checkbox>
+            <Text color="subtle">The roll call goes to the Notify targets below. It lists a sender until it reports again, is muted or retired, or has been silent 30 days. The Overview opens from the latest roll call and draws charts when you ask.</Text>
           </>}
           {cost && <Text color="subtle">{cost}</Text>}
           {oldLoad && oldLoad !== settings.searchLoad && <Alert appearance="warning" title="Search load changed">
@@ -146,6 +254,7 @@ export function Alerts() {
             : <Tag size="sm" color={v ? 'success' : 'warning'}>{v ? 'on' : 'off'}</Tag>) }])} />
       </Section>
       {addOpen && <AddChannelModal existingIds={targets.map((t) => t.id)} onClose={() => setAddOpen(false)}
+        email={settings.notify.email} onEmail={(email) => upd({ notify: { ...settings.notify, email } })}
         onCreated={async (id) => {
           upd({ notify: { ...settings.notify, targets: settings.notify.targets.includes(id) ? settings.notify.targets : [...settings.notify.targets, id] } });
           await listTargets().then(setTargets).catch(() => undefined);
@@ -161,7 +270,7 @@ export function Alerts() {
             { id: 'tone', label: 'Health', render: (v) => <Tag size="sm" color={v}>{v === 'success' ? 'Green' : v === 'warning' ? 'Yellow' : v === 'danger' ? 'Red' : 'No status'}</Tag> },
             { id: 'sentErr', label: 'Sent / errors' },
             { id: 'use', label: 'Alerts use it', render: (_v, r) => <Switch aria-label={`Alerts use ${r.id}`} checked={isOn(r.id)} disabled={r.id === 'system_email'} onChange={() => tgl(r.id)} /> },
-            { id: 'actions', label: 'Actions', render: (_v, r) => <><a className="lk" href="/settings/notification-targets" target="_top" aria-label={`Open ${r.id} in Cribl`}>Open in Cribl</a> <SendTest targetId={r.id} /></> }])} />
+            { id: 'actions', label: 'Actions', render: (_v, r) => <><a className="lk" href="/search/settings/targets" target="_top" aria-label={`Open ${r.id} in Cribl`}>Open in Cribl</a> <SendTest targetId={r.id} /></> }])} />
         </div>
       </Section>
       <Section span={12} title="Routing" action={<Button variant="secondary" size="sm" disabled={routes.length >= MAX_ROUTES} onClick={() => setEditing('new')}>Add route</Button>}>
@@ -181,25 +290,26 @@ export function Alerts() {
         </div>
       </Section>
       <Section span={5} title="Notify"><div className="stack">
-        <TextField label="Email recipients (comma separated)" value={settings.notify.email} onChange={(v) => upd({ notify: { ...settings.notify, email: v } })} />
+        <EmailRow key={settings.notify.email} email={settings.notify.email} onSave={(email) => upd({ notify: { ...settings.notify, email } })} />
         <div className="row"><Switch aria-label="Send recovery notifications" checked={settings.notify.recovery !== false} onChange={(e) => upd({ notify: { ...settings.notify, recovery: e.target.checked } })} /><Text>Send recovery notifications</Text></div>
         <NumberField label="Remind every (hours)" value={settings.notify.remindH ?? 0} min={0} step={1} onChange={(v) => upd({ notify: { ...settings.notify, remindH: normalizeRemindH(v) } })}
           helperText={settings.notify.remindH ? `Send a reminder every ${settings.notify.remindH} h while an incident stays open` : '0 = off: no reminders'} />
+        <QuietPeriodField load={normalizeLoad(settings.searchLoad)} quietM={settings.notify.quietM ?? 0} onChange={(m) => upd({ notify: { ...settings.notify, quietM: m } })} />
         <div className="rule-summary"><Text variant="body-sm-semibold">Rule</Text>
           <Text color="subtle">tolerance = clamp({L.K} × learned gap, {fmtDur(L.MIN_GAP)}, {fmtDur(L.MAX_GAP)}) — <Link className="lk" to="/settings/thresholds">tune it in the threshold lab →</Link></Text></div>
         <NumberField label="Learning period (active minutes before alerting)" value={L.LEARN_MIN} min={1} onChange={(v) => upd({ learning: { ...L, LEARN_MIN: v } })} />
         <NumberField label="Grace before alerting (seconds missing)" value={L.GRACE_S} min={0} step={60} onChange={(v) => upd({ learning: { ...L, GRACE_S: v } })}
-          helperText={L.GRACE_S ? `An asset must stay missing ${fmtDur(L.GRACE_S)} past its tolerance; a blip that recovers sooner never alerts` : 'Alert as soon as the tolerance is exceeded'} />
+          helperText={L.GRACE_S ? `A sender must stay missing ${fmtDur(L.GRACE_S)} past its tolerance; a blip that recovers sooner never alerts` : 'Alert as soon as the tolerance is exceeded'} />
         <div className="row2">
           <NumberField label="Delayed when events arrive later than (s)" value={L.LAG_MAX} min={60} step={60} onChange={(v) => upd({ learning: { ...L, LAG_MAX: v } })} helperText={fmtDur(L.LAG_MAX)} />
           <NumberField label="Clock ahead by more than (s)" value={L.FUTURE_S} min={30} step={30} onChange={(v) => upd({ learning: { ...L, FUTURE_S: v } })} helperText={fmtDur(L.FUTURE_S)} />
         </div>
         <NumberField label="Low volume below (% of the usual hourly volume)" value={Math.round(L.VOL_MIN * 100)} min={1} max={99} step={5} onChange={(v) => upd({ learning: { ...L, VOL_MIN: v / 100 } })} />
         <div className="rule-summary"><Text variant="body-sm-semibold">One alert for a collective silence</Text>
-          <Text color="subtle">When at least {L.SRC_MIN} assets of a source and {Math.round(L.SRC_PCT * 100)}% of them go silent together, Pulse sends one source alert instead of one per asset.</Text>
-          <div className="row2"><NumberField label="Minimum assets" value={L.SRC_MIN} min={2} onChange={(v) => upd({ learning: { ...L, SRC_MIN: v } })} />
+          <Text color="subtle">When at least {L.SRC_MIN} senders of a source and {Math.round(L.SRC_PCT * 100)}% of them go silent together, Pulse sends one source alert instead of one per sender.</Text>
+          <div className="row2"><NumberField label="Minimum senders" value={L.SRC_MIN} min={2} onChange={(v) => upd({ learning: { ...L, SRC_MIN: v } })} />
             <NumberField label="Share silent (%)" value={Math.round(L.SRC_PCT * 100)} min={10} max={100} step={5} onChange={(v) => upd({ learning: { ...L, SRC_PCT: v / 100 } })} /></div></div>
-        <Text variant="body-xs-normal" color="subtle">Alert messages include the asset's criticality and owning team from the Assets page (lookup pulse_assets.csv).</Text>
+        <Text variant="body-xs-normal" color="subtle">Alert messages include the sender's criticality and owning team from the Senders page (lookup pulse_assets.csv).</Text>
       </div></Section>
     </Page>
   );

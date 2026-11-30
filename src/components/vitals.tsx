@@ -50,7 +50,7 @@ export function FleetHeartbeat({ points }: { points: FleetPoint[] }) {
     setHov({ i, x: Math.min(ev.clientX - r.left + 12, r.width - 200), y: ev.clientY - r.top + 12 }); };
   return (
     <div className="c-wrap" ref={ref} onPointerMove={move} onPointerLeave={() => setHov(undefined)}>
-      <svg viewBox={`0 0 ${W} ${H + B}`} width="100%" role="img" aria-label={`Events and assets reporting across the fleet, ${rangePhrase(scope)}`}>
+      <svg viewBox={`0 0 ${W} ${H + B}`} width="100%" role="img" aria-label={`Events and senders reporting across the fleet, ${rangePhrase(scope)}`}>
         {[0.33, 0.66].map((f) => <line key={f} className="c-grid" x1={0} x2={W} y1={H * f} y2={H * f} />)}
         {drops.map((d) => <rect key={d.from} className="ecg-drop" x={x(d.from)} y={0} width={Math.max(3, x(d.to + 1) - x(d.from))} height={H} />)}
         <path className="ecg-fill" d={`${line}L${W},${H}L0,${H}Z`} fill={trace} fillOpacity={0.1} />
@@ -59,14 +59,14 @@ export function FleetHeartbeat({ points }: { points: FleetPoint[] }) {
         {lastDrop && <>
           <line className="ecg-drop-line" x1={x(lastDrop.from)} x2={x(lastDrop.from)} y1={0} y2={H} />
           <text className="ecg-ann" x={x(lastDrop.from) - 6} y={13} textAnchor={x(lastDrop.from) > 160 ? 'end' : 'start'} dx={x(lastDrop.from) > 160 ? 0 : 12}>
-            {clock(points[lastDrop.from].t)} · {lastDrop.lost} fewer asset{lastDrop.lost > 1 ? 's' : ''} reporting{lastDrop.to >= last - 1 ? ', still now' : ''}</text></>}
+            {clock(points[lastDrop.from].t)} · {lastDrop.lost} fewer sender{lastDrop.lost > 1 ? 's' : ''} reporting{lastDrop.to >= last - 1 ? ', still now' : ''}</text></>}
         <circle className="ecg-now" cx={W - 3} cy={y(points[last].events)} r={4} fill={trace} />
         {[0, 0.25, 0.5, 0.75, 1].map((f) => <text key={f} className="c-axis" x={f * W} y={H + 15} textAnchor={f === 0 ? 'start' : f === 1 ? 'end' : 'middle'}>
           {f === 1 ? 'now' : clock(points[Math.round(f * last)].t)}</text>)}
         {hov && <line className="c-cross" x1={x(hov.i)} x2={x(hov.i)} y1={0} y2={H} />}
       </svg>
       {hov && <div className="c-tip" style={{ left: hov.x, top: hov.y }}>
-        <b>{clock(points[hov.i].t)}</b><br />{points[hov.i].events.toLocaleString()} events · {points[hov.i].assets} of {med} assets reporting</div>}
+        <b>{clock(points[hov.i].t)}</b><br />{points[hov.i].events.toLocaleString()} events · {points[hov.i].assets} of {med} sender{med === 1 ? '' : 's'} reporting</div>}
     </div>);
 }
 
@@ -80,7 +80,7 @@ export function TileWall({ fleet, groups }: { fleet: Entity[]; groups?: string[]
     <div className="wall c-wrap" ref={ref} onPointerLeave={() => setHov(undefined)} style={{ ['--tile' as string]: `${tile}px` }}>
       {gs.map((g) => { const inG = fleet.filter((e) => e.group === g), srcs = [...new Set(inG.map((e) => e.input))].sort();
         return (<div key={g} className="stack-sm">
-          {!groups || groups.length > 1 ? <div className="row"><Text variant="body-sm-semibold">{g}</Text><Text variant="body-xs-normal" color="subtle">{inG.length} assets</Text></div> : null}
+          {!groups || groups.length > 1 ? <div className="row"><Text variant="body-sm-semibold">{g}</Text><Text variant="body-xs-normal" color="subtle">{inG.length} sender{inG.length === 1 ? '' : 's'}</Text></div> : null}
           <div className="wall-srcs">{srcs.map((s) => { const l = inG.filter((e) => e.input === s).sort(byUrgency);
             const cols = Math.min(14, Math.max(3, Math.ceil(Math.sqrt(l.length * 2.2))));
             return (<div key={s} className="wall-src"><span className="wall-src-name" title={s}>{srcName(s)}</span>

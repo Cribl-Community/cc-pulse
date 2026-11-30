@@ -48,7 +48,8 @@ t('no system_email without recipients', JSON.stringify(defaultTargets(c3, 'pulse
 const plan = D.alertsPlan(mk(['pulse_slack_ops'], 'a@b.c'), true, undefined, known);
 const miss = plan.find((x) => x.id === 'pulse_alert_missing');
 t('detail names target and type label', miss.detail.includes('pulse_slack_ops (Slack)') && miss.detail.includes('system_email'));
-t('stop step is last', plan[plan.length - 1].id === 'stop_test');
+// Spec 043 D1: the Search lane ends with the deployments/search record; the stop step is the last write before it.
+t('stop step is last before the manifest', plan[plan.length - 2].id === 'stop_test' && plan[plan.length - 1].id === 'manifest');
 
 const on = await run(s, ['pulse_notify_test'], ['stop_test']);
 const p = on.calls.find((c) => c.method === 'PATCH');

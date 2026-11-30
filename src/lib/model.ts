@@ -95,7 +95,7 @@ export function diagnose(e: Entity, all: Entity[], L: Learning): Diagnosis {
   const peers = e.cluster ? all.filter((x) => x.cluster === e.cluster && x.key !== e.key) : [];
 
   if (e.state === 'maintenance') return { verdict: 'maintenance', headline: `In a maintenance window (${e.maintenance}). Silence is expected and no alert is sent.`, short: 'maintenance window', checks, together: [] };
-  if (e.state === 'muted') return { verdict: 'muted', headline: 'Muted — no alert is sent for this asset.', short: 'muted', checks, together: [] };
+  if (e.state === 'muted') return { verdict: 'muted', headline: 'Muted — no alert is sent for this sender.', short: 'muted', checks, together: [] };
   if (e.state === 'learning') return { verdict: 'learning', headline: `Still learning its cadence (${e.active_min} active minutes so far, needs ${L.LEARN_MIN}).`,
     short: `learning, ${e.active_min} of ${L.LEARN_MIN} min`, checks, together: [] };
 
@@ -103,8 +103,8 @@ export function diagnose(e: Entity, all: Entity[], L: Learning): Diagnosis {
     : `No events for ${fmtDur(e.silent_s)} — tolerance ${tolWhy}`;
   checks.push({ ok: isUp(e), text: silentTxt });
   const working = siblings.length - silentSib.length;
-  if (siblings.length) checks.push({ ok: working > 0, text: working > 0 ? `Source ${sn(e.input)} still receives from ${working} other asset${working > 1 ? 's' : ''}` : `No other asset on ${sn(e.input)} is sending either` });
-  if (together.length) checks.push({ ok: false, text: `${together.length} other asset${together.length > 1 ? 's' : ''} on ${sn(e.input)} stopped within 2 min of this one (${together.slice(0, 3).map((x) => x.asset).join(', ')}${together.length > 3 ? '…' : ''})` });
+  if (siblings.length) checks.push({ ok: working > 0, text: working > 0 ? `Source ${sn(e.input)} still receives from ${working} other sender${working > 1 ? 's' : ''}` : `No other sender on ${sn(e.input)} is sending either` });
+  if (together.length) checks.push({ ok: false, text: `${together.length} other sender${together.length > 1 ? 's' : ''} on ${sn(e.input)} stopped within 2 min of this one (${together.slice(0, 3).map((x) => x.asset).join(', ')}${together.length > 3 ? '…' : ''})` });
   checks.push({ ok: deadSources.length <= 1, text: deadSources.length > 1 ? `${deadSources.length} sources in ${e.group} have gone fully silent — group-wide` : `Other sources in ${e.group} are sending` });
   if (peers.length) { const up = peers.filter(isUp).length; checks.push({ ok: up > 0, text: `HA cluster ${e.cluster}: ${up} of ${peers.length} other member${peers.length > 1 ? 's' : ''} sending` }); }
   if (e.max_lag_s > 0 || e.lag_now_s > 0) checks.push({ ok: e.lag_now_s <= L.LAG_MAX, text: e.lag_now_s <= L.LAG_MAX ? `Event lag normal (now ${fmtDur(e.lag_now_s)}, worst ${fmtDur(e.max_lag_s)} in the loaded window)` : `Events arrive ${fmtDur(e.lag_now_s)} after they happened — data is late, not lost` });
@@ -114,7 +114,7 @@ export function diagnose(e: Entity, all: Entity[], L: Learning): Diagnosis {
   if (e.state === 'covered') return { verdict: 'covered', short: `covered by ${e.cluster}`, checks, together,
     headline: `Silent, but its HA cluster ${e.cluster} still has enough members sending, so no alert is sent. It alerts if the cluster drops below its minimum.` };
   if (e.state === 'acked') return { verdict: 'acked', short: 'acknowledged', checks, together,
-    headline: 'Acknowledged. The acknowledgement ends by itself as soon as the asset sends again, so the next silence alerts normally.' };
+    headline: 'Acknowledged. The acknowledgement ends by itself as soon as the sender sends again, so the next silence alerts normally.' };
   if (e.state === 'delayed') return { verdict: 'delayed', short: `arriving ${fmtDur(e.lag_now_s)} late`, checks, together,
     headline: `Data is arriving, but ${fmtDur(e.lag_now_s)} after it was produced. Look at a backlog upstream (forwarder queue, collector schedule, clock) rather than a dead host.` };
   if (isUp(e) && e.state === 'ok') return { verdict: 'healthy', headline: e.signal ? `Reporting, with a signal: ${SIGNAL_LABEL[e.signal as Exclude<Signal, ''>]}.` : 'Reporting normally.', short: 'reporting', checks, together: [] };
@@ -125,9 +125,9 @@ export function diagnose(e: Entity, all: Entity[], L: Learning): Diagnosis {
     headline: `Nothing on ${sn(e.input)} is arriving. The Cribl source itself (port, TLS, token, upstream forwarder) is the likely cause, not this host.`, checks, together };
   if (together.length) return { verdict: 'shared', short: `stopped with ${together.length} other${together.length > 1 ? 's' : ''} on ${sn(e.input)}`,
     headline: `Stopped together with ${together.map((x) => x.asset).slice(0, 3).join(', ')}${together.length > 3 ? '…' : ''}; the rest of ${sn(e.input)} is fine. Look for a shared cause — a deploy, a network segment, a common forwarder.`, checks, together };
-  return { verdict: 'host', short: e.state === 'late' ? `${pct}% of tolerance, alerts at ${fmtDur(e.tolerance_s)}` : 'only this asset is silent',
+  return { verdict: 'host', short: e.state === 'late' ? `${pct}% of tolerance, alerts at ${fmtDur(e.tolerance_s)}` : 'only this sender is silent',
     headline: e.state === 'late' ? `Quieter than usual: ${pct}% of its tolerance. It alerts if still silent at ${fmtDur(e.tolerance_s)}.`
-      : `Only this asset stopped; ${sn(e.input)} is receiving from the others. Look at the host — agent, service, local config, disk.`, checks, together };
+      : `Only this sender stopped; ${sn(e.input)} is receiving from the others. Look at the host — agent, service, local config, disk.`, checks, together };
 }
 
 export const HISTORY_INCOMPLETE = 'History incomplete for this range — narrow it';

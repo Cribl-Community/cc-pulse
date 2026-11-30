@@ -46,12 +46,12 @@ export function Groups() {
 
       <Section id="groups-list" span={12} title="Worker groups" description="Every group sending Pulse heartbeats — open one to see who went silent and when"
         loading={busy} error={error} onRetry={refresh}
-        empty={!busy && !error && !groups.length ? gap ?? { title: 'No worker group yet', description: 'Deploy Pulse to a worker group to start learning its assets.', cta: setup === 'not-deployed' ? <SetupPulseButton /> : undefined } : false}>
+        empty={!busy && !error && !groups.length ? gap ?? { title: 'No worker group yet', description: 'Deploy Pulse to a worker group to start learning its senders.', cta: setup === 'not-deployed' ? <SetupPulseButton /> : undefined } : false}>
         <Table density="compact" appearance="flat" items={rowsOf(groups, ['id', 'health', 'assets', 'sources', 'missing', 'late', 'mix'])} visibleColumns={vis(['id', 'health', 'assets', 'sources', 'missing', 'late', 'mix'])}
           columns={cols([
             { id: 'id', label: 'Worker group', render: (v) => <Link className="lk" to={groupPath(v)}>{v}</Link> },
             { id: 'health', label: 'Health', render: (_, g) => { const gc = countStates(g.list); return gc.missing ? <StateTag state="missing" label="degraded" /> : gc.late ? <StateTag state="late" /> : <StateTag state="ok" label="healthy" />; } },
-            { id: 'assets', label: 'Assets', render: (_, g) => <span className="num">{g.list.length}</span> },
+            { id: 'assets', label: 'Senders', render: (_, g) => <span className="num">{g.list.length}</span> },
             { id: 'sources', label: 'Sources', render: (_, g) => <span className="num">{new Set(g.list.map((e: Entity) => e.input)).size}</span> },
             { id: 'missing', label: 'Missing', render: (_, g) => <span className="num">{countStates(g.list).missing}</span> },
             { id: 'late', label: 'Late', render: (_, g) => <span className="num">{countStates(g.list).late}</span> },
@@ -65,7 +65,7 @@ export function Groups() {
     </Page>);
 }
 
-const TABS = [{ key: 'sources', name: 'Sources' }, { key: 'assets', name: 'Assets' }];
+const TABS = [{ key: 'sources', name: 'Sources' }, { key: 'assets', name: 'Senders' }];
 const TAB_KEYS = TABS.map((t) => t.key);
 
 /** Per-source detail: this source's tile wall (spec 013 §6 — the Drill detail) and its asset table. */
@@ -73,11 +73,11 @@ function SourceDetail({ group, row, inventory }: { group: string; row: RankedSrc
   const rows = [...row.list].sort((a, b) => a.asset.localeCompare(b.asset)).map((e) => ({ ...e, id: e.key }));
   return (<div className="stack">
     <div className="row"><Text variant="body-md-semibold">{srcName(row.input)}</Text><span className="sp" />
-      <Text variant="body-xs-normal" color="subtle">{row.list.length} asset{row.list.length === 1 ? '' : 's'} in {group} · {row.missing} missing ({fmtPct(row.share)})</Text></div>
+      <Text variant="body-xs-normal" color="subtle">{row.list.length} sender{row.list.length === 1 ? '' : 's'} in {group} · {row.missing} missing ({fmtPct(row.share)})</Text></div>
     <TileWall fleet={row.list} groups={[group]} />
     <Table density="compact" appearance="flat" items={rowsOf(rows, ['asset', 'crit', 'state', 'team'])} visibleColumns={vis(['asset', 'crit', 'state', 'team'])}
       columns={cols([
-        { id: 'asset', label: 'Asset', render: (v, e) => <Link className="lk" to={assetPath(e)}>{v}</Link> },
+        { id: 'asset', label: 'Sender', render: (v, e) => <Link className="lk" to={assetPath(e)}>{v}</Link> },
         { id: 'crit', label: 'Crit', render: (_, e) => <CritTag info={inventory[e.asset]} /> },
         { id: 'state', label: 'State', render: (v) => <StateTag state={v} /> },
         { id: 'team', label: 'Owner', render: (_, e) => inventory[e.asset]?.team ?? <Text color="subtle">—</Text> }])} />
@@ -90,7 +90,7 @@ function SourcesTab({ group, ranked, inventory, source, loading, error, onRetry 
   { group: string; ranked: RankedSrc[]; inventory: Inventory; source?: string } & SectionIO) {
   const [picked, setPicked] = useState<string | undefined>(source);
   const active = ranked.find((r) => r.input === picked) ?? ranked[0];
-  const rows: RankedRow[] = ranked.map((r) => ({ key: r.input, name: srcName(r.input), sub: `${r.list.length} asset${r.list.length === 1 ? '' : 's'} · ${r.missing} missing`, value: r.share, display: fmtPct(r.share) }));
+  const rows: RankedRow[] = ranked.map((r) => ({ key: r.input, name: srcName(r.input), sub: `${r.list.length} sender${r.list.length === 1 ? '' : 's'} · ${r.missing} missing`, value: r.share, display: fmtPct(r.share) }));
   return (
     <Section id="group-sources" span={12} title="Sources" description="ranked by missing share, worst first"
       loading={loading} error={error} onRetry={onRetry} empty={!loading && !error && !rows.length ? { title: 'No source in this group' } : false}>
@@ -104,11 +104,11 @@ function AssetsTab({ group, all, inventory, loading, error, onRetry }:
   { group: string; all: Entity[]; inventory: Inventory } & SectionIO) {
   const rows = useMemo(() => [...all].sort((a, b) => a.asset.localeCompare(b.asset)).map((e) => ({ ...e, id: e.key })), [all]);
   return (
-    <Section id="group-assets" span={12} title={`Assets in ${group}`} description={`${all.length} asset${all.length === 1 ? '' : 's'} across every source`}
-      loading={loading} error={error} onRetry={onRetry} empty={!loading && !error && !all.length ? { title: 'No asset in this group' } : false}>
+    <Section id="group-assets" span={12} title={`Senders in ${group}`} description={`${all.length} sender${all.length === 1 ? '' : 's'} across every source`}
+      loading={loading} error={error} onRetry={onRetry} empty={!loading && !error && !all.length ? { title: 'No sender in this group' } : false}>
       <Table density="compact" appearance="flat" items={rowsOf(rows, ['asset', 'crit', 'state', 'source', 'team'])} visibleColumns={vis(['asset', 'crit', 'state', 'source', 'team'])}
         columns={cols([
-          { id: 'asset', label: 'Asset', render: (v, e) => <Link className="lk" to={assetPath(e)}>{v}</Link> },
+          { id: 'asset', label: 'Sender', render: (v, e) => <Link className="lk" to={assetPath(e)}>{v}</Link> },
           { id: 'crit', label: 'Crit', render: (_, e) => <CritTag info={inventory[e.asset]} /> },
           { id: 'state', label: 'State', render: (v) => <StateTag state={v} /> },
           { id: 'source', label: 'Source', render: (_, e) => srcName(e.input) },
@@ -144,9 +144,9 @@ export function GroupDetail() {
 
   return (
     <Page timed crumbs={[{ label: 'Worker groups', to: '/groups' }, { label: group }]}
-      description={`${all.length} asset${all.length === 1 ? '' : 's'} across ${sourceCount} source${sourceCount === 1 ? '' : 's'}`}
+      description={`${all.length} sender${all.length === 1 ? '' : 's'} across ${sourceCount} source${sourceCount === 1 ? '' : 's'}`}
       tabs={TABS} defaultTab="sources" updatedAt={updatedAt} onRefresh={refresh} refreshing={loading && !!updatedAt}>
-      <Metric span={3} label="Assets" value={all.length} loading={busy} hint={`${c.learning} learning · ${c.muted} muted`} />
+      <Metric span={3} label="Senders" value={all.length} loading={busy} hint={`${c.learning} learning · ${c.muted} muted`} />
       <Metric span={3} label="Missing" value={c.missing} loading={busy} hint={p1 ? `${p1} critical (P1), now` : 'now'} tag={c.missing ? { label: `${c.missing} missing`, color: 'danger' } : undefined} />
       <Metric span={3} label="Late" value={c.late} loading={busy} hint="now" tag={c.late ? { label: `${c.late} late`, color: 'warning' } : undefined} />
       <Metric span={3} label="Reporting now" value={<>{c.ok + c.late}<span className="metric-of"> / {c.ok + c.late + c.missing}</span></>} loading={busy} hint="now" />

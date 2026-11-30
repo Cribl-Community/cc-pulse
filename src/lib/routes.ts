@@ -1,5 +1,7 @@
 // Alert routing core (spec 029). Pure: no fetch, no DOM, no React, no state.
 
+type RouteLoad = 'standard' | 'fast' | 'hourly' | 'daily';
+
 /** Per specs/029-alert-routing/t0.md: each route reads its parent's results through $vt_results. */
 export const routingMode: 'condition' | 'vt_results' = 'vt_results';
 
@@ -130,51 +132,63 @@ export const san = (x: string, n: number) => String.raw`substring(replace_regex(
 const nextList = (col: string, n: number, cap: number) =>
   `substring(replace_regex(strcat_delim(", ", ${Array.from({ length: n }, (_, i) => `next(${col}, ${i + 1}, "")`).join(', ')}), @'(, )+$', ""), 0, ${cap})`;
 
-const SUMMARY_ORDER: Record<RouteKind, string> = {
-  missing: 'criticality asc, asset asc',
-  source_down: 'crit_min asc, s_missing desc, input asc',
-  digest: 'crit_min asc, missing desc, input asc',
-};
+// Digest order (no slots). Alert kinds use the slot order below: the order of `SLOT_ORDER` is the order of the `next()` lists too.
+const DIGEST_ORDER = 'crit_min asc, missing desc, input asc, worker_group asc';
 
 /** The KQL tail that (re)computes the run summary over the rows so far. `again`: the rows come from a parent that
  *  already carries a summary (a route or default search), so its columns are dropped first. */
 export const ALERT_SLOTS = 5;
 
 /** Spec 030 §3: order the kept rows (opened / reminder before resolved / expired, then criticality, then incident_id),
- *  number them `slot` 0, 1, 2 … and keep `slot < ALERT_SLOTS`. Runs after the run summary, which counts the whole run. */
-const slotTail = (kind: RouteKind) => kind === 'digest' ? '' : `
-| extend ev_rank = iff(event in ("opened", "reminder"), 0, 1)
-| sort by ev_rank asc, ${kind === 'missing' ? 'criticality' : 'crit_min'} asc, incident_id asc
-| extend slot = row_number(0)
-| where slot < ${ALERT_SLOTS}`;
+ *  number them `slot` 0, 1, 2 … and keep `slot < ALERT_SLOTS`. Spec 056: this is the one `sort` of the search, and the run
+ *  summary reads the same order for its `next()` lists. */
+const SLOT_ORDER = (kind: RouteKind) => `ev_rank asc, ${kind === 'missing' ? 'criticality' : 'crit_min'} asc, incident_id asc`;
+const EV_RANK = '\n| extend ev_rank = iff(event in ("opened", "reminder"), 0, 1)';
 
-/** Cribl Search's next() crashes on an empty stream: after a `where` that kept no row it fails the job
- *  ("Cannot set properties of undefined (setting '__windowHeadFlush_…')", probed on the org 2026-11-22), so every quiet
- *  run of an alert search ended `failed`. One padding row (`print`) always reaches next(): it is not counted, sorts last
- *  (so the last real row's next() still reads ""), and is dropped before the slots are numbered. */
-const PAD_IN = (col: string) => `
-| union (print __pad = 1, ${col} = "")
+/** Cribl Search's next() crashes on a short stream: when the rows it sees number between 2 and n (its look-ahead), the job
+ *  fails ("Cannot set properties of undefined (setting '__windowHeadFlush_…')"). An empty stream failed the same way
+ *  (probed on the org 2026-11-22: every quiet run of an alert search ended `failed`); the first fix padded one row. The
+ *  perf runs on 2026-11-27 (0f3g, hu2c) showed the rest: with the ledgers writing again, an alert search with 1 to 8 real
+ *  rows failed (1 + 8 pads = 9 rows passes, 8 fails; the probe is scripts/probe-055.mjs), so an alert whose run had
+ *  fewer than nine incidents was never sent. The padding is therefore `n` rows, n being the look-ahead of the `next()`
+ *  list that follows (9 for the asset alert, 5 for the sender and digest ones): the stream is never shorter than n.
+ *  The pad rows are not counted, sort last (so the last real row's next() still reads ""), and are dropped before the
+ *  slots are numbered. */
+const PAD_IN = (col: string, n: number) => `
+| union (print __pad = 1, ${col} = "", k = split("${Array(n).fill(1).join(',')}", ",") | mv-expand k | project __pad, ${col})
 | extend __pad = iff(isnull(__pad), 0, __pad)`;
 const PAD_OUT = `
 | where __pad == 0
 | project-away __pad`;
 
-export function runSummary(kind: RouteKind, again = false): string {
+/** The run summary: the run's row count, the look-ahead lists, `more_s` and (alerts) the slot cut.
+ *  Spec 056: on the org a notified search ends `failed` ("Signal event received in notify pipeline function, which cannot
+ *  handle previews") when it holds two blocking stages (two `sort`s, or an `eventstats` and a `sort`, in either order; one
+ *  `sort`, one `eventstats`, a `join` or a `summarize` inside a join subquery is fine; probed 2026-11-27). A failed job
+ *  keeps no results, so the ledger never saw an alert as delivered and sent it again every cycle (perf run 2tk9). The
+ *  search therefore has ONE sort, and the row count is a one-row `summarize count()` over `base` (the pipeline so far),
+ *  joined on a constant. `base` is the text before this tail, so the caller passes what it has built. */
+export function runSummary(kind: RouteKind, again = false, base = ''): string {
   const drop = kind === 'digest' ? '' : ', ev_rank, slot';
+  const n = kind === 'missing' ? 9 : 5;
+  const col = kind === 'missing' ? 'asset_s' : 'input_s';
+  const cnt = kind === 'missing' ? 'n_alerts' : 'n_rows';
+  const sum = `\n| extend one = 1\n| join kind=inner (${base} | summarize ${cnt} = count() | extend one = 1) on one\n| project-away one`;
+  const sortBy = kind === 'digest' ? DIGEST_ORDER : SLOT_ORDER(kind);
+  const lead = `${again ? `\n| project-away ${kind === 'missing' ? 'n_alerts, others_s, more_s' : 'n_rows, more_s'}${drop}` : ''}${sum}${kind === 'digest' ? '' : EV_RANK}${PAD_IN(col, n)}
+| sort by __pad asc, ${sortBy}`;
+  const slot = kind === 'digest' ? '' : '\n| extend slot = row_number(0)';
+  const cut = kind === 'digest' ? '' : `\n| where slot < ${ALERT_SLOTS}`;
+  // The look-ahead lists read the already sanitized columns (asset_s, input_s), so the lists need no second san().
   if (kind === 'missing') {
-    return `${again ? `\n| project-away n_alerts, others, others_s, more_s${drop}` : ''}${PAD_IN('asset')}
-| eventstats n_alerts = countif(__pad == 0)
-| sort by __pad asc, ${SUMMARY_ORDER.missing}
-| extend others = ${nextList('asset', 9, 160)}
-| extend others_s = ${san('others', 160)}
-| extend more_s = iff(n_alerts > 1, ${san('strcat("(+", tostring(n_alerts - 1), " more: ", others, ")")', 200)}, "")${PAD_OUT}${slotTail('missing')}`;
+    return `${lead}${slot}
+| extend others_s = ${nextList('asset_s', 9, 160)}
+| extend more_s = iff(n_alerts > 1, substring(strcat("(+", tostring(n_alerts - 1), " more: ", others_s, ")"), 0, 200), "")${PAD_OUT}${cut}`;
   }
-  return `${again ? `\n| project-away n_rows, more_s${drop}` : ''}${PAD_IN('input')}
-| eventstats n_rows = countif(__pad == 0)
-| sort by __pad asc, ${SUMMARY_ORDER[kind]}
-| extend more_in = ${nextList('input', 5, 100)}
-| extend more_s = iff(n_rows > 1, ${san('strcat("(+", tostring(n_rows - 1), " more: ", more_in, ")")', 120)}, "")
-| project-away more_in${PAD_OUT}${slotTail(kind)}`;
+  // more_in is its own column: the org answers HTTP 500 to a strcat() that holds the whole next() list expression (probed 2026-11-28).
+  return `${lead}${slot}
+| extend more_in = ${nextList('input_s', 5, 100)}
+| extend more_s = iff(n_rows > 1, substring(strcat("(+", tostring(n_rows - 1), " more: ", more_in, ")"), 0, 120), "")\n| where __pad == 0\n| project-away __pad, more_in${cut}`;
 }
 
 const ph = (row: number, col: string) => `{{resultSet[${row}].${col}}}`;
@@ -214,7 +228,7 @@ function parts(kind: RouteKind, row: number): Parts {
       incident: `input=${c('input_u')}`,
     };
   }
-  const where = `${c('input_s')} (${c('worker_group_s')}) has ${c('current')}/${c('expected')} assets reporting, ${c('missing')} missing, ${c('signals')} with signals`;
+  const where = `${c('input_s')} (${c('worker_group_s')}) has ${c('current')}/${c('expected')} senders reporting, ${c('missing')} missing, ${c('signals')} with signals`;
   return {
     event: { asset: '', criticality: c('crit_min'), team: c('teams_s'), silent_min: null, tolerance_s: null, n_alerts: c('missing'), others: c('missing_s') },
     summary: `Digest P${c('crit_min')} ${c('teams_s')}: ${c('input_s')} (${c('worker_group_s')}) ${c('current')}/${c('expected')} reporting, ${c('missing')} missing, ${c('signals')} signals`,
@@ -260,7 +274,9 @@ export function alertEvent(row: number, kind: RouteKind): string {
   return '{' + fields.map(([k, v]) => `"${k}":${v}`).join(',') + '}';
 }
 
-export type MessageOpts = { origin?: string; base?: string; row?: number };
+/** `ownLink`: the target adds its own results link (email: Cribl's "Search results:" footer; in-product: "Go to search"),
+ *  so the text drops Pulse's long `Results: {{searchResultsUrl}}` (spec 067: email shows plain text, no link text). */
+export type MessageOpts = { origin?: string; base?: string; row?: number; ownLink?: boolean };
 
 function incidentUrl(kind: RouteKind, opts: MessageOpts): string | undefined {
   if (!opts.origin) return undefined;
@@ -281,7 +297,7 @@ export function textMessage(kind: RouteKind, opts: MessageOpts = {}): string {
   const row = opts.row ?? 0;
   const p = parts(kind, row);
   const inc = incidentUrl(kind, opts);
-  return `${p.text} ${ph(row, 'more_s')} Results: ${RESULTS_URL}` + (inc ? ` Incident: ${inc}` : '');
+  return `${p.text} ${ph(row, 'more_s')}${opts.ownLink ? '' : ` Results: ${RESULTS_URL}`}` + (inc ? ` Incident: ${inc}` : '');
 }
 
 /** "47 min" under an hour, else hours ("4 h", "1.5 h"). */
@@ -331,7 +347,7 @@ export function lifecycleColumns(kind: 'missing' | 'source_down', windowH: numbe
   const silentS = a ? 'iff(event == "reminder", todouble(silent_min) * 60, now() - todouble(opened_at))' : 'now() - todouble(opened_at)';
   const opened = a
     ? 'strcat(asset_s, " stopped sending to ", input_s, " (", worker_group_s, ")")'
-    : 'strcat(input_s, " (", worker_group_s, ") lost ", tostring(s_missing), " of ", tostring(s_live), " assets at once (", tostring(pct), "%)")';
+    : 'strcat(input_s, " (", worker_group_s, ") lost ", tostring(s_missing), " of ", tostring(s_live), " senders at once (", tostring(pct), "%)")';
   const detail = a
     ? 'strcat(". Silent ", tostring(silent_min), " min (tolerance ", tostring(tolerance_s), " s).")'
     : 'strcat(". Check the source, its forwarder or the network before the hosts. Missing: ", missing_s, ".")';
@@ -423,7 +439,7 @@ export function notificationsFor(
   const kind = searchKind(search.id);
   const evs = defaults.events ?? DEFAULT_EVENTS; // settings-derived default (Send recovery notifications off → no resolved/expired)
   const email = defaults.email?.trim() ? defaults.email : '';
-  const typeOf = (t: string) => ctx.targetTypes[t] ?? (t === 'system_email' ? 'smtp' : 'unknown');
+  const typeOf = (t: string) => ctx.targetTypes[t] ?? (t === 'system_email' ? 'smtp' : t === 'system_notifications' ? 'bulletin_message' : 'unknown');
   const targetConfigs = (targets: string[]) => targets.map((t) => ({
     id: t,
     conf: t === 'system_email'
@@ -435,7 +451,9 @@ export function notificationsFor(
   const pdOnly = kind !== 'digest';
   const pdTarget = (t: string) => pdOnly && isPd(t);
   const slots = kind === 'digest' ? 1 : ALERT_SLOTS;
-  const message = (f: Format) => f === 'text' ? textMessage(kind, ctx) : f === 'slack' ? slackMessage(kind, ctx) : alertEvent(0, kind);
+  // Spec 067: email and in-product notifications carry Cribl's own results link, so their text drops Pulse's copy.
+  const OWN_LINK = new Set(['smtp', 'bulletin_message']);
+  const message = (f: Format, type?: string) => f === 'text' ? textMessage(kind, { ...ctx, ownLink: !!type && OWN_LINK.has(type) }) : f === 'slack' ? slackMessage(kind, ctx) : alertEvent(0, kind);
   const sid = (i: number) => (i === 0 ? '' : `_s${i}`);
   const noteConf = (cond: string): Record<string, unknown> => {
     if (kind === 'digest') {
@@ -464,7 +482,7 @@ export function notificationsFor(
         disabled: false, condition: 'search', group: 'default_search', targets: [t],
         metadata: sev ? [{ name: '__severity', value: r.severity! }] : [],
         targetConfigs: targetConfigs([t]),
-        conf: { ...noteConf(cond === 'true' ? '' : cond), savedQueryId: search.id, message: message(formatFor(typeOf(t))) },
+        conf: { ...noteConf(cond === 'true' ? '' : cond), savedQueryId: search.id, message: message(formatFor(typeOf(t)), typeOf(t)) },
       });
     }
   }
@@ -479,7 +497,7 @@ export function notificationsFor(
       id: `${search.id}_notification${idx === 0 ? '' : `__${t}`}${sid(i)}`,
       disabled: false, condition: 'search', group: 'default_search', targets: [t], metadata: [],
       targetConfigs: targetConfigs([t]),
-      conf: { ...noteConf(dCond), savedQueryId: search.id, message: message(formatFor(typeOf(t))) },
+      conf: { ...noteConf(dCond), savedQueryId: search.id, message: message(formatFor(typeOf(t)), typeOf(t)) },
     });
   });
   return out;
@@ -532,9 +550,23 @@ export const isRouteNotification = (id: string, searchId: string, rid: string) =
 /** routingMode 'vt_results' (fallback F1): the saved search that reads a route's rows from its parent. */
 export const routeSearchId = (rid: string, kind: RouteKind) => `pulse_route_${rid}_${kind}`;
 
+/** Spec 051 (fast and hourly, lifecycle parents): a routing search catches up on alert runs it has not routed yet.
+ *  The scheduler starts searches minutes late and out of order, so an alert run can finish after its route search
+ *  ran. Keeping only the parent's latest run lost that run: the next route run saw a newer one. Here the range
+ *  (routeWindowS) still holds it, and the search drops the (incident_id, event, alerted_at) rows it already returned,
+ *  like the alert searches drop the pairs they sent, so a row goes out once. `oldest`: a slot search sends
+ *  resultSet[0] only, so it keeps the oldest pending run (after its own filter, or a run with no matching row would
+ *  block it). The next run sends the newer one. Standard and the digest are unchanged (D1). */
+export const routeCatchUp = (load: RouteLoad, parent: string, self: string, oldest = false): string =>
+  (load === 'fast' || load === 'hourly') && searchKind(parent) !== 'digest'
+    ? `\n| join kind=leftanti (dataset="$vt_results" | where jobName == ${kqlString(self)} | project incident_id, event, alerted_at) on incident_id, event, alerted_at${
+      oldest ? '\n| eventstats mn = min(alerted_at) | where alerted_at == mn | project-away mn' : ''}` : '';
+
 /** The route's rows of `parent` (its own matchers, none of the finals above it), with the run summary recomputed. */
-export const routeSearchQuery = (parent: string, r: Route, routes: Route[], defaults: AlertEvent[] = DEFAULT_EVENTS) =>
-  `dataset="$vt_results" | where jobName == ${kqlString(parent)} | where ${effectiveCondition(r, routes, parent, defaults)}${runSummary(searchKind(parent), true)}`;
+export const routeSearchQuery = (parent: string, r: Route, routes: Route[], defaults: AlertEvent[] = DEFAULT_EVENTS, load: RouteLoad = 'standard') => {
+  const base = `dataset="$vt_results" | where jobName == ${kqlString(parent)} | where ${effectiveCondition(r, routes, parent, defaults)}${routeCatchUp(load, parent, routeSearchId(r.id, searchKind(parent)))}`;
+  return `${base}${runSummary(searchKind(parent), true, base)}`;
+};
 
 /** Minutes a supported cron minute field fires on. Unsupported forms return undefined so shiftCron leaves them. */
 function cronMinutes(field: string): number[] | undefined {
@@ -627,10 +659,31 @@ const slotSearchId = (base: string, ci: number, slot: number) => {
   return slot === 0 ? stem : `${stem}_s${slot}`;
 };
 
+/** Spec 057: a notification's `{{resultSet[N].<col>}}` only sees the first RESULTSET_COLUMNS columns of a row. Later
+ *  columns render empty, and a row whose template columns come late renders the whole message empty (probed on the
+ *  org 2026-11-29: 20 columns render, 26 do not; it is a column count, not a byte limit). */
+export const RESULTSET_COLUMNS = 20;
+/** Columns a slot search's own catch-up join reads back from its earlier runs (routeCatchUp). */
+export const CATCH_UP_COLUMNS = ['incident_id', 'event', 'alerted_at'];
+const PH_RE = /resultSet\[\d+\]\.(\w+)/g;
+/** Every `{{resultSet[N].<col>}}` column the notifications reference, in first-use order (message, target bodies). */
+export function templateColumns(ns: NotificationBody[]): string[] {
+  const out: string[] = [];
+  for (const n of ns) for (const m of JSON.stringify(n).matchAll(PH_RE)) if (!out.includes(m[1])) out.push(m[1]);
+  return out;
+}
+/** Spec 057: the last stage of a notified derived search: its template columns first, then `keep` (what its own readers
+ *  need), nothing else. '' when the notifications reference no column (a literal message keeps every column). */
+export function notifyHead(ns: NotificationBody[], keep: string[] = CATCH_UP_COLUMNS): string {
+  const cols = templateColumns(ns);
+  if (!cols.length) return '';
+  return `\n| project ${[...cols, ...keep.filter((k) => !cols.includes(k))].join(', ')}`;
+}
+
 /** routingMode 'vt_results': one derived search per (route condition, slot) for lifecycle alerts; digest keeps one
  *  search per condition with no `slot ==`. A slot search only filters. It does not recompute the run summary: the
  *  parent row already has n_alerts, others, others_s, and more_s from before the slot cut. */
-export function vtSearches(parent: string, id: string, ns: NotificationBody[]): { searches: { id: string; query: string }[]; notes: NotificationBody[] } {
+export function vtSearches(parent: string, id: string, ns: NotificationBody[], load: RouteLoad = 'standard'): { searches: { id: string; query: string }[]; notes: NotificationBody[] } {
   const kind = searchKind(parent);
   if (kind === 'digest') {
     const conds: string[] = [];
@@ -640,7 +693,8 @@ export function vtSearches(parent: string, id: string, ns: NotificationBody[]): 
     }
     const sid = (i: number) => condStem(id, i);
     return {
-      searches: conds.map((c, i) => ({ id: sid(i), query: `dataset="$vt_results" | where jobName == ${kqlString(parent)} | where ${c}${runSummary(kind, true)}` })),
+      // Spec 057: nothing reads a digest route search back, so its head keeps only the template columns.
+      searches: conds.map((c, i) => ({ id: sid(i), query: ((base) => `${base}${runSummary(kind, true, base)}${notifyHead(ns.filter((n) => noteCondition(n) === c), [])}`)(`dataset="$vt_results" | where jobName == ${kqlString(parent)} | where ${c}`) })),
       notes: ns.map((n) => {
         const c = noteCondition(n);
         return c ? onRouteSearch(n, sid(conds.indexOf(c))) : n;
@@ -654,21 +708,26 @@ export function vtSearches(parent: string, id: string, ns: NotificationBody[]): 
     if (!conds.includes(c)) conds.push(c);
     return conds.indexOf(c);
   };
-  const slotQuery = (slot: number, cond: string) => {
+  const slotQuery = (slot: number, cond: string, sid: string) => {
     const slotPart = `slot == ${slot}`;
     const where = cond ? `${slotPart} and (${cond})` : slotPart;
     // Do not append runSummary(..., true). That project-aways n_alerts / others / others_s / more_s and
     // eventstats-counts this one row, so every notice claims it was the only incident in the run.
-    return `dataset="$vt_results" | where jobName == ${kqlString(parent)} | where ${where}`;
+    return `dataset="$vt_results" | where jobName == ${kqlString(parent)} | where ${where}${routeCatchUp(load, parent, sid, true)}`;
   };
+  const groups = new Map<string, NotificationBody[]>();
   for (const n of ns) {
     const slot = slotOf(n);
     const c = noteCondition(n);
     const ci = condIndex(c);
     const sid = slotSearchId(id, ci, slot);
     const k = key(c, slot);
-    if (!seen.has(k)) seen.set(k, { id: sid, query: slotQuery(slot, c) });
+    if (!seen.has(k)) seen.set(k, { id: sid, query: slotQuery(slot, c, sid) });
+    groups.set(k, [...(groups.get(k) ?? []), n]);
   }
+  // Spec 057: end each slot search on its notifications' template columns (resultSet[0] sees the first 20 only).
+  // The catch-up columns are kept only where the search reads its own runs back (fast and hourly).
+  for (const [k, v] of seen) v.query += notifyHead(groups.get(k) ?? [], routeCatchUp(load, parent, v.id, true) ? CATCH_UP_COLUMNS : []);
   return {
     searches: [...seen.values()],
     notes: ns.map((n) => {
@@ -680,11 +739,12 @@ export function vtSearches(parent: string, id: string, ns: NotificationBody[]): 
   };
 }
 
-export function defaultSearchQuery(parent: string, routes: Route[], defaults: AlertEvent[] = DEFAULT_EVENTS): string | undefined {
+export function defaultSearchQuery(parent: string, routes: Route[], defaults: AlertEvent[] = DEFAULT_EVENTS, load: RouteLoad = 'standard'): string | undefined {
   const kind = searchKind(parent);
   const cond = defaultCondition(routes, kind, defaults);
   if (!cond) return undefined;
-  return `dataset="$vt_results" | where jobName == ${kqlString(parent)} | where ${cond}${runSummary(kind, true)}`;
+  const base = `dataset="$vt_results" | where jobName == ${kqlString(parent)} | where ${cond}${routeCatchUp(load, parent, defaultSearchId(kind))}`;
+  return `${base}${runSummary(kind, true, base)}`;
 }
 
 /** In vt_results mode a route/default notification is `resultsCount > 0` on its derived search: the search already

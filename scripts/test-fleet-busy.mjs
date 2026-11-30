@@ -142,7 +142,7 @@ const fixture = {
   kv: { 'deployments/prod-us': { group: 'prod-us', inputs: ['syslog:a'], filter: '', at: '2026-11-01T00:00:00Z', pack: '1.3.0', dataset: DS, destination: DEST } },
 };
 const pulse = {
-  settings: { dataset: DS, destination: DEST, routeFilter: 'true', rollup: 'off', refresh: '5m', notify: { targets: ['slack_noc'], email: '', routes: [] }, learning: LEARN },
+  settings: { dataset: DS, destination: DEST, routeFilter: 'true', rollup: 'off', refresh: '5m', notify: { targets: ['slack_noc'], email: '', routes: [] }, learning: LEARN, searchLoad: 'hourly', searchLoadChosenAt: '2026-01-01T00:00:00.000Z' },
   fleet: [],
 };
 writeFileSync(join(dir, 'setup.html'), `<!doctype html><html><body><div id="root"></div>

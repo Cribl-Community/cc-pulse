@@ -33,8 +33,10 @@ t('standard windows', () => s.runEvery === 360 && s.snapshotMaxAgeS === 900 && s
 
 const h = C.cadenceOf('hourly', { hour: 6, tz: 'Europe/Paris' });
 t('hourly crons', () => eq(h.crons, {
-  pulse_rollup: '3 * * * *', pulse_state: '5 * * * *', pulse_ledger_asset: '7 * * * *', pulse_ledger_source: '7 * * * *',
-  pulse_alert_missing: '9 * * * *', pulse_alert_source_down: '9 * * * *', pulse_source_digest: '7 6 * * *', pulse_roll_call: null }));
+  pulse_rollup: '3 * * * *', pulse_state: '5 * * * *', pulse_ledger_asset: '15 * * * *', pulse_ledger_source: '15 * * * *',
+  pulse_alert_missing: '25 * * * *', pulse_alert_source_down: '25 * * * *', pulse_source_digest: '15 6 * * *', pulse_roll_call: null }));
+t('hourly digest follows the roll-call hour', () => C.cadenceOf('hourly', { hour: 9, tz: 'UTC' }).crons.pulse_source_digest === '15 9 * * *'
+  && C.cadenceOf('hourly').crons.pulse_source_digest === '15 6 * * *');
 t('hourly windows', () => h.runEvery === 3660 && h.snapshotMaxAgeS === 4200 && h.runsPerDay === 145 && h.snapshotEarliest === '-2h'
   && eq(h.rollup, { earliest: '-130m', maxLagS: 4800, tailS: 5100 }) && h.tz === 'Europe/Paris');
 
@@ -54,9 +56,13 @@ for (const [name, c] of [['standard', s], ['hourly', h], ['daily', d]])
   t(`runsPerDay derived (${name})`, () => Object.values(c.crons).reduce((a, x) => a + perDay(x), 0) === c.runsPerDay);
 
 t('normalizeLoad', () => ['standard', 'hourly', 'daily'].every((l) => C.normalizeLoad(l) === l)
-  && C.normalizeLoad(undefined) === 'standard' && C.normalizeLoad('') === 'standard' && C.normalizeLoad('fast') === 'standard');
+  && C.normalizeLoad(undefined) === 'standard' && C.normalizeLoad('') === 'standard' && C.normalizeLoad('fast') === 'fast' && C.normalizeLoad('bogus') === 'standard');
 t('readerCron', () => C.readerCron('*/5 * * * *') === '2-59/5 * * * *' && C.readerCron('5 * * * *') === '7 * * * *'
-  && C.readerCron('2-59/5 * * * *') === '4-59/5 * * * *');
+  && C.readerCron('2-59/5 * * * *') === '4-59/5 * * * *'
+  && C.readerCron('*/15 * * * *', 4) === '4-59/15 * * * *' && C.readerCron('5 * * * *', 10) === '15 * * * *');
+t('chainStepS and freshS', () => C.chainStepS('standard') === 120 && C.chainStepS('fast') === 240 && C.chainStepS('hourly') === 600 && C.chainStepS('daily') === 120
+  && C.freshS('standard') === 300 && C.freshS('fast') === 900 && C.freshS('hourly') === 1800 && C.freshS('daily') === 300);
+t('alertDelayMaxS', () => C.alertDelayMaxS('standard') === 660 && C.alertDelayMaxS('fast') === 1620 && C.alertDelayMaxS('hourly') === 5400 && C.alertDelayMaxS('daily') === 86760);
 
 if (fail) { console.log(`${fail} failed`); process.exit(1); }
 console.log('cadence ok');

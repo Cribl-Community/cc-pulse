@@ -24,6 +24,36 @@ export function binSeries(rows: Row[], span: number, bins: number, keyOf: (r: Ro
 export type HistKindMerge = 'activity' | 'heartbeat' | 'gaps';
 const secs = (v: unknown) => (typeof v === 'number' ? v : typeof v === 'string' && v !== '' && !Number.isNaN(Number(v)) ? Number(v) : Date.parse(String(v)) / 1000);
 const ekey = (r: Row) => `${r.worker_group}|${r.input}|${r.asset}`;
+const present = (v: unknown) => v !== undefined && v !== null && v !== '';
+const gapRow = (r: Row, start: number, end: number): Row => ({
+  worker_group: r.worker_group, input: r.input, asset: r.asset, gap_start: start, gap_end: end, gap_s: end - start,
+});
+
+/** Spec 053: the rows of gapsQuery / gapsParts (run edges, adjacent-bucket gaps, inner gaps) as gap rows. Each sender's
+ *  run `end` pairs with its next `start`; a silence longer than 2 min is a gap, like the old `minute - pm > 120`. The
+ *  edges of one part are paired within that part only: the gap across the rollup cut comes from joinCutGaps. Pure. */
+export function gapEdgeRows(rows: Row[]): Row[] {
+  const out: Row[] = [];
+  const edges = new Map<string, { r: Row; t: number; start: boolean }[]>();
+  for (const r of rows) {
+    if (present(r.gap_start) && present(r.gap_end)) out.push(gapRow(r, secs(r.gap_start), secs(r.gap_end)));
+    if (present(r.igs) && present(r.ige)) out.push(gapRow(r, secs(r.igs), secs(r.ige)));
+    if ((r.edge === 'start' || r.edge === 'end') && present(r.t)) {
+      const t = secs(r.t);
+      if (Number.isFinite(t)) (edges.get(ekey(r)) ?? edges.set(ekey(r), []).get(ekey(r))!).push({ r, t, start: r.edge === 'start' });
+    }
+  }
+  for (const list of edges.values()) {
+    list.sort((a, b) => a.t - b.t || Number(b.start) - Number(a.start)); // a one-minute run starts and ends at the same t
+    let end: number | undefined;
+    for (const e of list) {
+      if (!e.start) { end = e.t; continue; }
+      if (end !== undefined && e.t - end > 120) out.push(gapRow(e.r, end, e.t));
+      end = undefined;
+    }
+  }
+  return out;
+}
 
 /** The gap that straddles the cut: an entity's last minute before the cut (`before`, rows with last_min) joined to
  *  its first minute at or after it (`after`, rows with first_min). Emitted when the silence is longer than 2 min,
@@ -56,7 +86,7 @@ export function mergeHistory(kind: HistKindMerge, rollup: Row[], tail: Row[], ed
     }
     return [...by.values()].sort((x, y) => x.b - y.b);
   }
-  if (kind === 'gaps') return [...rollup, ...tail, ...(edges ? joinCutGaps(edges.before, edges.after) : [])];
+  if (kind === 'gaps') return [...gapEdgeRows(rollup), ...gapEdgeRows(tail), ...(edges ? joinCutGaps(edges.before, edges.after) : [])];
   return [...rollup, ...tail];
 }
 
@@ -67,9 +97,16 @@ export const mergedActivity = (rollup: Row[], tail: Row[], span: number, bins: n
 /** Runs a history job from its parts (kql.ts *Parts): the raw query alone, the rollup alone, or the rollup, the raw
  *  tail (and for gaps, the two cut edges) in parallel, merged by mergeHistory. */
 export async function runHistoryParts(kind: HistKindMerge, p: HistoryParts, edges: { rollup: string; raw: string } | undefined,
-  earliest: string, latest: string, ms: number, lim: number, opts?: { signal?: AbortSignal }): Promise<Row[]> {
-  const go = (q: string) => runSearch(q, earliest, latest, ms, lim, opts);
-  if (p.mode === 'raw') return go(p.raw!);
+  earliest: string, latest: string, ms: number, lim: number, opts?: { signal?: AbortSignal; onLimit?: (hit: boolean) => void }): Promise<Row[]> {
+  let hit = false;
+  const go = (q: string) => runSearch(q, earliest, latest, ms, lim, opts).then((r) => { if (r.length >= lim) hit = true; return r; });
+  const out = await runParts(kind, p, edges, go);
+  opts?.onLimit?.(hit);
+  return out;
+}
+
+async function runParts(kind: HistKindMerge, p: HistoryParts, edges: { rollup: string; raw: string } | undefined, go: (q: string) => Promise<Row[]>) {
+  if (p.mode === 'raw') return kind === 'gaps' ? gapEdgeRows(await go(p.raw!)) : go(p.raw!);
   if (p.mode === 'rollup') return mergeHistory(kind, await go(p.rollup!), []);
   const withEdges = kind === 'gaps' && edges;
   const [r, t, b, a] = await Promise.all([go(p.rollup!), go(p.raw!), withEdges ? go(edges.rollup) : [], withEdges ? go(edges.raw) : []]);

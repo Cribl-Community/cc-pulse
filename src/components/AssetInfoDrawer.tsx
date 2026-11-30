@@ -27,7 +27,7 @@ export function AssetInfoDrawer({ asset, isOpen, onClose }: { asset: string; isO
   }
 
   return (
-    <Drawer isOpen={isOpen} onClose={onClose} title={`Asset info · ${asset}`} width={480}
+    <Drawer isOpen={isOpen} onClose={onClose} title={`Sender info · ${asset}`} width={480}
       footer={<div className="row"><Button variant="secondary" onClick={onClose}>Cancel</Button><Button variant="primary" pending={busy} onClick={() => void save()}>Save</Button></div>}>
       <div className="stack">
         <Text color="subtle">Facts that rarely change. They rank the Overview, appear on every page and are added to alert messages ("Pulse [P1 · Payments] …").</Text>
@@ -40,7 +40,7 @@ export function AssetInfoDrawer({ asset, isOpen, onClose }: { asset: string; isO
         <TextArea label="Description" value={f.description ?? ''} onChange={set('description')} autoSize={{ minRows: 2, maxRows: 5 }} />
         <TextField label="Runbook URL" value={f.runbook ?? ''} onChange={set('runbook')} placeholder="https://…" />
         <TextField label="Tags" value={f.tags ?? ''} onChange={set('tags')} placeholder="pci, k8s" />
-        <TextField label="HA cluster" value={f.cluster ?? ''} onChange={set('cluster')} placeholder="fw-par-edge" helperText={Object.keys(clusters).length ? `Existing: ${Object.keys(clusters).slice(0, 5).join(', ')}. A silent member is covered while enough of its cluster sends.` : 'Assets that back each other up. A silent member is covered while enough of its cluster sends.'} />
+        <TextField label="HA cluster" value={f.cluster ?? ''} onChange={set('cluster')} placeholder="fw-par-edge" helperText={Object.keys(clusters).length ? `Existing: ${Object.keys(clusters).slice(0, 5).join(', ')}. A silent member is covered while enough of its cluster sends.` : 'Senders that back each other up. A silent member is covered while enough of its cluster sends.'} />
         {err && <Alert appearance="warning" title="Not fully saved">{err}</Alert>}
         {f.updatedAt && <Text variant="body-xs-normal" color="subtle">Last updated {new Date(f.updatedAt).toLocaleString()}</Text>}
       </div>

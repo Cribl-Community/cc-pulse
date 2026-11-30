@@ -35,6 +35,9 @@ try {
     if (/\bnext\s*\(/.test(q)) {
       const pad = q.indexOf('union (print __pad = 1'), first = q.search(/\bnext\s*\(/);
       t(`${name}: next() only after the padding row`, pad >= 0 && pad < first);
+      // The org's next() fails a stream of 2..n rows (n = its look-ahead; probed 2026-11-27, spec 055): pad n rows.
+      const padN = (q.match(/union \(print __pad = 1[^\n]*split\("([\d,]+)"/) ?? [])[1]?.split(',').length ?? 0, ahead = (q.match(/\bnext\(/g) ?? []).length;
+      t(`${name}: the padding is as many rows as next() looks ahead (${padN} / ${ahead})`, padN === ahead && ahead > 0);
       t(`${name}: the padding row is dropped`, /\| where __pad == 0\n\| project-away __pad/.test(q));
     }
   }

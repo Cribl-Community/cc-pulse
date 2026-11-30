@@ -1,4 +1,5 @@
 import { kvGet, kvPut, publishLookup } from './api';
+import { lookupCsv } from './lookupCsv';
 
 /* Asset inventory — slow-changing facts a person enters once (owner, criticality, runbook, HA cluster…).
    Keyed by asset name, not by source: a host sending to syslog AND windows events is one asset with one owner.
@@ -51,12 +52,19 @@ export function resolveInventory(inv: Inventory, rules: ClassRule[], seen: { ass
   return out;
 }
 
-export async function publishInventory(inv: Inventory, clusters: Clusters = {}, rules: ClassRule[] = [], seen: { asset: string; input: string }[] = []) {
+/** The header and rows of pulse_assets.csv. Pure (spec 043 §3 compares it with the lookup in Cribl). */
+export function inventoryTable(inv: Inventory, clusters: Clusters = {}, rules: ClassRule[] = [], seen: { asset: string; input: string }[] = []): { header: string[]; rows: unknown[][] } {
   const all = resolveInventory(inv, rules, seen);
   const rows = Object.entries(all).filter(([, i]) => i.criticality || i.team || i.contact || i.environment || i.cluster)
     .map(([a, i]) => [a, i.criticality ?? '', i.team, i.contact, i.environment, i.cluster, i.cluster ? (clusters[i.cluster]?.min_pct ?? 50) : '']);
-  await publishLookup('pulse_assets.csv', ['asset', 'criticality', 'team', 'contact', 'environment', 'cluster', 'cluster_min'],
-    [['__example__', 4, 'template', '', '', '', ''], ...rows], 'Pulse asset inventory (managed by the Pulse app)');
+  const header = ['asset', 'criticality', 'team', 'contact', 'environment', 'cluster', 'cluster_min'];
+  return { header, rows: [['__example__', 4, 'template', '', '', '', ''], ...rows] };
+}
+
+export async function publishInventory(inv: Inventory, clusters: Clusters = {}, rules: ClassRule[] = [], seen: { asset: string; input: string }[] = []) {
+  const { header, rows: body } = inventoryTable(inv, clusters, rules, seen);
+  await publishLookup('pulse_assets.csv', header, body, 'Pulse sender inventory (managed by the Pulse app)');
+  return lookupCsv(header, body); // the CSV text that was uploaded (spec 043 manifest)
 }
 
 export type InvCtx = { clusters: Clusters; rules: ClassRule[]; seen: { asset: string; input: string }[] };

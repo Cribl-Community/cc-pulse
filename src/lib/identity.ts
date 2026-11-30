@@ -84,13 +84,13 @@ const looksWrong = (a: string) => /\s|@/.test(a) || a.length > 80;
 
 export function sourceIdentity(assets: { asset: string; key_src?: string }[]): { health: IdHealth; why: string } {
   const n = assets.length, srcs = new Set(assets.map((a) => a.key_src || '?'));
-  if (!n) return { health: 'source', why: 'No asset seen yet.' };
+  if (!n) return { health: 'source', why: 'No sender seen yet.' };
   if (assets.every((a) => a.asset === SOURCE_LABEL || a.key_src === 'none')) return { health: 'source', why: 'No rule found a sender name, so the source is watched as one entity.' };
   const bad = assets.filter((a) => DEFAULT_WEAK.includes(a.asset.toLowerCase()) || looksWrong(a.asset));
-  if (bad.length) return { health: 'weak', why: `${bad.length === n ? 'Every' : bad.length} asset name${bad.length > 1 && bad.length !== n ? 's' : ''} look${bad.length > 1 || bad.length === n ? '' : 's'} like a placeholder or free text (“${bad[0].asset.slice(0, 40)}”). Pick a key that names the sender.` };
-  if (srcs.size === 1 && srcs.has('ip')) return { health: 'fallback', why: 'Assets are identified by source IP only. Relays, NAT and load balancers can hide or merge senders.' };
-  if (n === 1 && !srcs.has('host')) return { health: 'weak', why: 'A single asset on this source — check that it really is the sender and not a relay.' };
-  return { health: 'strong', why: `Assets come from ${[...srcs].map(describeRule).join(' and ')}.` };
+  if (bad.length) return { health: 'weak', why: `${bad.length === n ? 'Every' : bad.length} sender name${bad.length > 1 && bad.length !== n ? 's' : ''} look${bad.length > 1 || bad.length === n ? '' : 's'} like a placeholder or free text (“${bad[0].asset.slice(0, 40)}”). Pick a key that names the sender.` };
+  if (srcs.size === 1 && srcs.has('ip')) return { health: 'fallback', why: 'Senders are identified by source IP only. Relays, NAT and load balancers can hide or merge senders.' };
+  if (n === 1 && !srcs.has('host')) return { health: 'weak', why: 'A single sender on this source — check that it really is the sender and not a relay.' };
+  return { health: 'strong', why: `Senders come from ${[...srcs].map(describeRule).join(' and ')}.` };
 }
 
 /* ---------- Key Advisor: rank candidate specs on real samples ---------- */
@@ -140,6 +140,6 @@ export const PRESETS: { spec: string; label: string; hint: string }[] = [
   { spec: 'kv:dvchost | ip', label: 'CEF dvchost', hint: 'ArcSight CEF extension' },
   { spec: 'field:Computer | field:ComputerName', label: 'Windows Computer', hint: 'Windows event logs' },
   { spec: 'field:host.name | field:agent.hostname', label: 'Elastic / Beats host.name', hint: 'ECS documents' },
-  { spec: 'ip', label: 'Source IP', hint: 'one asset per sending address' },
+  { spec: 'ip', label: 'Source IP', hint: 'one sender per sending address' },
   { spec: 'none', label: 'Whole source', hint: 'no per-sender identity; watch the source as one entity (volume and silence)' },
 ];

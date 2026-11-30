@@ -51,9 +51,9 @@ export function Identity() {
             columns={cols([
               { id: 'input', label: 'Source', render: (_, s: Src) => <div className="cell2"><Link className="lk" to={groupPath(s.group, s.input)}>{srcName(s.input)}</Link><Text variant="body-xs-normal" color="subtle">{s.group}</Text></div> },
               { id: 'health', label: 'Identity', render: (_, s: Src) => <span title={s.health.why}><IdTag health={s.health.health} /></span> },
-              { id: 'assets', label: 'Assets', render: (_, s: Src) => <span className="num">{s.list.length}</span> },
+              { id: 'assets', label: 'Senders', render: (_, s: Src) => <span className="num">{s.list.length}</span> },
               { id: 'how', label: 'Found by', render: (_, s: Src) => <span className="why-cell">{s.how}</span> },
-              { id: 'examples', label: 'Asset names', render: (_, s: Src) => <span className="why-cell mono">{s.list.slice(0, 3).map((e) => e.asset).join(', ')}{s.list.length > 3 ? '…' : ''}</span> },
+              { id: 'examples', label: 'Sender names', render: (_, s: Src) => <span className="why-cell mono">{s.list.slice(0, 3).map((e) => e.asset).join(', ')}{s.list.length > 3 ? '…' : ''}</span> },
               { id: 'key', label: 'Key rule', render: (_, s: Src) => <span className="why-cell">{describeSpec(keyFor(keys[s.group] ?? {}, s.input))}</span> },
               { id: 'act', label: '', render: (_, s: Src) => <Button size="sm" variant={s.health.health === 'strong' ? 'tertiary' : 'secondary'} onClick={() => setParams({ source: s.id })}>{s.health.health === 'strong' ? 'Change' : 'Choose key'}</Button> }])} />}
       </Section>
@@ -69,7 +69,7 @@ export function Identity() {
             <li><Text>Nothing found: the source is watched as one entity, so it still alerts when it goes quiet</Text></li>
           </ol>
           <div className="stack-sm"><Text>A key rule per source replaces this order: a CSV column (Palo Alto serial), a key=value field, a JSON path, a field, a regular expression, or a chain such as <span className="mono">kv:devname | ip</span>.</Text>
-            <Text color="subtle">Every heartbeat records which rule matched (asset_src), so this page shows how each asset was found. The Key Advisor tests rules on samples the pack sends every 15 minutes (3 events per source, truncated).</Text></div>
+            <Text color="subtle">Every heartbeat records which rule matched (<code>asset_src</code>), so this page shows how each sender was found. The Key Advisor tests rules on samples the pack sends every 15 minutes (3 events per source, truncated).</Text></div>
         </div>
       </Section>
 
@@ -96,9 +96,9 @@ function KeyAdvisor({ src, current, onClose, onSaved }: { src: Src; current: Rec
   const changed = spec !== keyFor(current, src.input);
 
   return (
-    <Drawer isOpen onClose={onClose} title={`Asset key · ${srcName(src.input)}`} width={620}>
+    <Drawer isOpen onClose={onClose} title={`Sender key · ${srcName(src.input)}`} width={620}>
       <div className="stack">
-        <Alert appearance={src.health.health === 'strong' ? 'success' : 'warning'} title={src.health.health === 'strong' ? 'Assets are identified' : 'Asset names are not reliable'}>{src.health.why}</Alert>
+        <Alert appearance={src.health.health === 'strong' ? 'success' : 'warning'} title={src.health.health === 'strong' ? 'Senders are identified' : 'Sender names are not reliable'}>{src.health.why}</Alert>
         <Text variant="heading-xs">Suggested from {samples ? `${samples.length} samples` : 'samples'}</Text>
         {!samples ? <Skeleton /> : err ? <Alert appearance="warning" title="Samples not available">{err}</Alert>
           : !samples.length ? <Text color="subtle">No samples yet. Samples come from pack cribl-pulse 1.2 or later: upgrade it on the Deploy page, then wait about 15 minutes.</Text>
@@ -115,13 +115,13 @@ function KeyAdvisor({ src, current, onClose, onSaved }: { src: Src; current: Rec
         <TextField label="Key rule" value={spec} onChange={setSpec} helperText={`${describeSpec(spec)}. Chain fallbacks with " | ".`} />
 
         {preview.length > 0 && <div className="stack-sm"><Text variant="heading-xs">Preview on samples</Text>
-          <Text variant="body-xs-normal" color="subtle">{distinct} distinct asset{distinct === 1 ? '' : 's'} in {preview.length} samples</Text>
+          <Text variant="body-xs-normal" color="subtle">{distinct} distinct sender{distinct === 1 ? '' : 's'} in {preview.length} samples</Text>
           {preview.slice(0, 4).map(({ s, r }, i) => <div key={i} className="stack-sm" style={{ gap: 4 }}>
             <div className="row"><Text variant="body-sm-semibold">{r.asset}</Text><Text variant="body-xs-normal" color="subtle">via {describeRule(r.src)}</Text></div>
             <div className="sample mono">{highlight(s.raw.slice(0, 400), r.asset)}</div></div>)}</div>}
 
         <PlanRunner title="Apply to the worker group" steps={changed ? steps : []} onDone={() => { onSaved(nextKeys(current, src.input, spec)); void refresh(); }} />
-        <Text variant="body-xs-normal" color="subtle">Existing assets on this source keep their history under the old names; new heartbeats use the new key within a minute of the deploy.</Text>
+        <Text variant="body-xs-normal" color="subtle">Existing senders on this source keep their history under the old names; new heartbeats use the new key within a minute of the deploy.</Text>
       </div>
     </Drawer>);
 }

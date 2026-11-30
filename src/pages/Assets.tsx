@@ -71,9 +71,9 @@ export function Assets() {
   const anyFilter = activeCount(f) > 0 || !!f.q.trim();
 
   const table = !rows.length && !booting ? null
-    : <div className="assets-table"><Table density="compact" appearance="flat" aria-label="Assets" items={rowsOf(shown, COLS)} isLoading={booting} visibleColumns={vis(COLS)}
+    : <div className="assets-table"><Table density="compact" appearance="flat" aria-label="Senders" items={rowsOf(shown, COLS)} isLoading={booting} visibleColumns={vis(COLS)}
       columns={cols([
-        { id: 'asset', label: 'Asset', render: (_, r: AssetRow) => <Link className="lk lk-cell" to={`/assets/${enc(r.asset)}`}>{r.asset}</Link> },
+        { id: 'asset', label: 'Sender', render: (_, r: AssetRow) => <Link className="lk lk-cell" to={`/senders/${enc(r.asset)}`}>{r.asset}</Link> },
         { id: 'crit', label: 'Crit', render: (_, r: AssetRow) => <CritTag info={inventory[r.asset]} showUnset /> },
         { id: 'state', label: 'State', render: (_, r: AssetRow) => <StateTag state={r.worst.state} /> },
         { id: 'team', label: 'Team', render: (_, r: AssetRow) => <Truncated text={inventory[r.asset]?.team} /> },
@@ -101,16 +101,16 @@ export function Assets() {
     </Drawer>);
 
   return (
-    <Page timed title="Assets">
-      <Metric label="Assets" value={rows.length} loading={booting} />
-      <Metric label="Critical (P1)" value={count({ crit: ['1'] })} to="/assets?crit=1" hint={`${count({ crit: ['1'], state: ['missing'] })} missing now`} />
-      <Metric label="Without owner" value={count({ owner: [NONE] })} to="/assets?owner=none" hint="alerts say “unassigned”" />
-      <Metric label="Not classified" value={count({ crit: [NONE] })} to="/assets?crit=none" hint="ranked as P3 until set" />
+    <Page timed title="Senders">
+      <Metric label="Senders" value={rows.length} loading={booting} />
+      <Metric label="Critical (P1)" value={count({ crit: ['1'] })} to="/senders?crit=1" hint={`${count({ crit: ['1'], state: ['missing'] })} missing now`} />
+      <Metric label="Without owner" value={count({ owner: [NONE] })} to="/senders?owner=none" hint="alerts say “unassigned”" />
+      <Metric label="Not classified" value={count({ crit: [NONE] })} to="/senders?crit=none" hint="ranked as P3 until set" />
       <Section span={12} className="assets-section" error={rows.length ? undefined : error} onRetry={() => void refresh()}
-        empty={gap ?? (!rows.length && !booting ? { title: 'No assets yet', description: 'Assets appear once a deployed source receives events.', cta: setup === 'not-deployed' ? <SetupPulseButton /> : undefined } : undefined)}>
+        empty={gap ?? (!rows.length && !booting ? { title: 'No senders yet', description: 'Senders appear once a deployed source receives events.', cta: setup === 'not-deployed' ? <SetupPulseButton /> : undefined } : undefined)}>
         <Drawer.InlineLayout drawer={filtersDrawer}>
           <div className="stack">
-            <FilterToolbar selectedKeys={new Set()} filterInputProps={{ 'aria-label': 'Filter assets', placeholder: 'Filter assets', value: f.q, onChange: (v: string) => set('q', v) }}
+            <FilterToolbar selectedKeys={new Set()} filterInputProps={{ 'aria-label': 'Filter senders', placeholder: 'Filter senders', value: f.q, onChange: (v: string) => set('q', v) }}
               renderActions={() => <div className="row filter-pillters">
                 {pillter('state', 'State', stateOpts)}
                 {pillter('crit', 'Criticality', critOpts)}
@@ -118,7 +118,7 @@ export function Assets() {
                 <Button variant="secondary" size="sm" leadingIcon={FilterOutlined} aria-expanded={drawer} onClick={() => setDrawer(!drawer)}>{drawerCount ? `Filters (${drawerCount})` : 'Filters'}</Button>
                 {anyFilter && <Button variant="tertiary" size="sm" onClick={() => setFilters(emptyFilters())}>Clear all</Button>}
               </div>} />
-            {anyFilter && <Text variant="body-xs-normal" color="subtle">{`${shown.length} of ${rows.length} assets match`}</Text>}
+            {anyFilter && <Text variant="body-xs-normal" color="subtle">{`${shown.length} of ${rows.length} senders match`}</Text>}
             {table}
           </div>
         </Drawer.InlineLayout>
@@ -126,10 +126,10 @@ export function Assets() {
       <Section title="Gone quiet for longer than the detection window" description={`seen in the last 7 days but not in the last ${settings.learning.LOOKBACK.replace('-', '')}: alerted once, now out of sight`}
         action={<Button size="sm" variant="secondary" pending={retBusy} onClick={() => void loadRetired()}>{retired ? 'Refresh' : 'Look back 7 days'}</Button>}
         error={retErr} onRetry={() => void loadRetired()}>
-        {!retired ? <Text color="subtle">Assets silent for more than a day drop out of the live view. Run a 7-day search to list them before you decide to retire or chase them.</Text>
+        {!retired ? <Text color="subtle">Senders silent for more than a day drop out of the live view. Run a 7-day search to list them before you decide to retire or chase them.</Text>
           : !retired.length ? <Text color="subtle">Nothing went quiet for longer than a day.</Text>
-          : <div className="assets-table"><Table density="compact" appearance="flat" aria-label="Assets gone quiet" items={rowsOf(retired.map((r, i) => ({ id: i, ...r })), RETIRED_COLS)} visibleColumns={vis(RETIRED_COLS)}
-            columns={cols([{ id: 'asset', label: 'Asset' }, { id: 'input', label: 'Source', render: (v) => <Truncated text={sourceOf(String(v))} /> }, { id: 'worker_group', label: 'Worker group' },
+          : <div className="assets-table"><Table density="compact" appearance="flat" aria-label="Senders gone quiet" items={rowsOf(retired.map((r, i) => ({ id: i, ...r })), RETIRED_COLS)} visibleColumns={vis(RETIRED_COLS)}
+            columns={cols([{ id: 'asset', label: 'Sender' }, { id: 'input', label: 'Source', render: (v) => <Truncated text={sourceOf(String(v))} /> }, { id: 'worker_group', label: 'Worker group' },
               { id: 'last', label: 'Last seen', render: (_, r) => `${fmtDur(Date.now() / 1000 - Number(r.last_seen))} ago` }])} /></div>}
       </Section>
       <AssetInfoDrawer asset={edit ?? ''} isOpen={!!edit} onClose={() => setEdit(undefined)} />

@@ -1,22 +1,38 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Modal, PasswordField, Radio, RadioGroup, SelectField, Text, TextField } from '@capra/core';
 import { SendTest } from './SendTest';
 import { createTarget } from '../lib/channelsApi';
 import { PD_V2_HELP, confirmText, nextTargetId, validChannel, withPrefix, type ChannelForm, type Preset } from '../lib/channels';
+import { parseRecipients, recipientsError } from '../lib/email';
+import { getCriblUserEmail } from '../lib/host';
 
 const LABELS: Record<Preset, string> = { slack: 'Slack', teams: 'Microsoft Teams', pagerduty: 'PagerDuty', pagerduty_v2: 'PagerDuty (Events v2, auto-resolve)', webhook: 'Webhook' };
 const SEVERITY = ['critical', 'error', 'warning', 'info'].map((id) => ({ id, label: id }));
 const AUTH = ['none', 'bearer', 'basic'].map((id) => ({ id, label: id }));
 const SNS = 'sns';
+/** Spec 058 D1: email is not a target Pulse creates. It reuses the org's preconfigured system_email target and only
+ *  sets settings.notify.email (through onEmail): never a POST to /notification-targets. */
+const EMAIL = 'email';
+const EMAIL_TARGET = 'system_email';
 
 // Local state only: unmounting the modal (the parent renders it while open) drops every field, secrets included.
-export function AddChannelModal({ existingIds, onClose, onCreated }: { existingIds: string[]; onClose: () => void; onCreated: (id: string) => Promise<void> | void }) {
-  const [choice, setChoice] = useState<string>('slack');
+export function AddChannelModal({ existingIds, onClose, onCreated, onEmail, email = '', initial }: {
+  existingIds: string[]; onClose: () => void; onCreated: (id: string) => Promise<void> | void;
+  /** Saves the parsed recipients (`list.join(', ')`) to settings.notify.email. Without it, Email is not offered. */
+  onEmail?: (recipients: string) => Promise<void> | void;
+  /** The current settings.notify.email, shown for editing. */
+  email?: string;
+  /** 'email' opens on the Email choice (Setup's Email me…). */
+  initial?: 'email';
+}) {
+  const hasEmailTarget = existingIds.includes(EMAIL_TARGET);
+  // Email is listed first: it is the starting choice when it can be picked and is not set yet, or when asked for.
+  const [choice, setChoice] = useState<string>(onEmail && hasEmailTarget && (initial === EMAIL || !email.trim()) ? EMAIL : 'slack');
   const [preset, setPreset] = useState<Preset>();
   const [form, setForm] = useState<ChannelForm>({ id: '' });
   const set = (patch: Partial<ChannelForm>) => setForm((f) => ({ ...f, ...patch }));
   const next = () => {
-    if (choice === SNS) return;
+    if (choice === SNS || choice === EMAIL) return;
     setPreset(choice as Preset);
     setForm({ id: nextTargetId(choice as Preset, existingIds), severity: 'error', auth: 'none' });
   };
@@ -28,6 +44,25 @@ export function AddChannelModal({ existingIds, onClose, onCreated }: { existingI
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string>();
   const [created, setCreated] = useState<string>();
+  // The Email recipients: the saved value, else the signed-in user's address once getCriblUser answers (unless typed in).
+  const [recipients, setRecipients] = useState(email);
+  const typed = useRef(false);
+  useEffect(() => {
+    if (email.trim()) return;
+    let live = true;
+    void getCriblUserEmail().then((me) => { if (live && me && !typed.current) setRecipients(me); });
+    return () => { live = false; };
+  }, [email]);
+  const parsed = parseRecipients(recipients);
+  const emailErr = recipientsError(recipients);
+  const emailBad = parsed.bad.length > 0 || parsed.list.length === 0;
+  const saveEmail = async () => {
+    if (!onEmail || emailBad) return;
+    setBusy(true); setFailure(undefined);
+    try { await onEmail(parsed.list.join(', ')); onClose(); }
+    catch (e) { setFailure(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  };
   const create = async () => {
     if (!preset) return;
     setBusy(true); setFailure(undefined);
@@ -69,6 +104,7 @@ export function AddChannelModal({ existingIds, onClose, onCreated }: { existingI
     <>
       <Button variant="secondary" onClick={onClose}>Cancel</Button>
       {preset ? <Button disabled={bad} onClick={() => setConfirming(true)}>Create</Button>
+        : choice === EMAIL ? <Button disabled={emailBad || busy} onClick={() => { void saveEmail(); }}>Save</Button>
         : <Button disabled={choice === SNS} onClick={next}>Next</Button>}
     </>
   );
@@ -77,12 +113,21 @@ export function AddChannelModal({ existingIds, onClose, onCreated }: { existingI
     <Modal isOpen size="md" title="Add channel" onClose={onClose} footer={footer}>
       {!preset ? (
         <div className="stack">
+          {failure && choice === EMAIL && <Alert appearance="danger" title="Couldn't save the email">{failure}</Alert>}
           <RadioGroup name="channel-preset" aria-label="Channel type" value={choice} layout="vertical" onChange={(e) => setChoice(e.target.value)}>
+            {onEmail && <Radio value={EMAIL} disabled={!hasEmailTarget}>Email</Radio>}
             {(Object.keys(LABELS) as Preset[]).map((p) => <Radio key={p} value={p}>{LABELS[p]}</Radio>)}
             <Radio value={SNS}>AWS SNS → create in Cribl</Radio>
           </RadioGroup>
+          {onEmail && !hasEmailTarget && <Text color="subtle">This Cribl plan has no email target, so Email can't be picked. <a href="/search/settings/targets" target="_top">Open notification targets in Cribl</a></Text>}
+          {choice === EMAIL && (
+            <TextField label="Email recipients" value={recipients}
+              onChange={(v) => { typed.current = true; setRecipients(v); }}
+              appearance={emailErr ? 'danger' : 'default'}
+              helperText={emailErr ?? "Separate addresses with commas. Alerts go out through Cribl's system_email target."} />
+          )}
           {choice === 'pagerduty_v2' && <Text>{PD_V2_HELP}</Text>}
-          {choice === SNS &&<Text>Pulse can't create SNS targets. <a href="/settings/notification-targets" target="_top">Create one in Cribl</a>, then it shows up here.</Text>}
+          {choice === SNS &&<Text>Pulse can't create SNS targets. <a href="/search/settings/targets" target="_top">Create one in Cribl</a>, then it shows up here.</Text>}
         </div>
       ) : (
         <div className="stack">

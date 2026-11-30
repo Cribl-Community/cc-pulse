@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { hostMode } from './lib/host';
 import { api, items, kvGet, kvKeys, kvPut, runSearch, type Row } from './lib/api';
-import { SNAPSHOT_CAP, readsRollup, rejectedRows, snapshotAge, snapshotQuery, snapshotVerdict, snapshotWins, type RowsOrigin, type SavedSearchLike, type SnapshotReason } from './lib/snapshot';
+import { SNAPSHOT_CAP, latestRollupOk, readsRollup, rejectedRows, snapshotAge, snapshotQuery, snapshotVerdict, snapshotWins, type RowsOrigin, type SavedSearchLike, type SnapshotReason } from './lib/snapshot';
 import { DEFAULT_SCOPE, fromParams, heartbeatSpan, previous, resolve, sparkSpan, type TimeScope, type Win } from './lib/timescope';
 import { persistScope, resolveInitialScope, SCOPE_KEY } from './lib/scopeLoad';
 import { putUrl, TimeScopeCtx } from './scopeContext';
@@ -9,7 +9,7 @@ import { computeNow as computeEntities } from './lib/computeNow';
 import { activityParts, fleetParts, gapsCutEdges, gapsParts, lookbackSeconds, type HistoryParts, type HistoryWindow } from './lib/kql';
 import { fetchRollupCheck, loadOverrides, type Override } from './lib/deploy';
 import { applyOverride as overrideRows, applyWindows as windowRows, reapplyPending, type OverrideChange, type PendingChange } from './lib/overrideApply';
-import { rollupMaxLagS, rollupVerdict as computeRollupVerdict, type RollupVerdict } from './lib/rollup';
+import { rollupMaxLagS, rollupReadiness, rollupVerdict as computeRollupVerdict, warmupOldestS, type RollupVerdict } from './lib/rollup';
 import { sourcesOf } from './lib/sources';
 import { loadClusters, loadInventory, loadRules, resolveInventory, type ClassRule, type Clusters, type Inventory } from './lib/inventory';
 import { loadWindows, type Window } from './lib/maintenance';
@@ -61,9 +61,20 @@ type Ctx = {
   applyWindows: (windows: Window[]) => Promise<void>;
   /** Spec 026: whether the rollup dataset can be read (undefined until the first check lands). */
   rollupVerdict?: RollupVerdict;
+  /** Spec 050: oldest bucket (epoch s) rollup_ok measures, for the warm-up notice. Set only while the deployed
+   *  pulse_state reads the rollup: on raw, nothing holds the alerts. */
+  rollupOldestS?: number;
+  /** Spec 063: when the rollup is (or gets) a lookback old, i.e. pulse_state's rollup_ok holds (epoch s), and whether
+   *  it already is. Set whatever the deployed mode (the rollup-ready nudge needs it on raw). Undefined = not known. */
+  rollupReadyAtS?: number; rollupReady?: boolean;
+  /** Spec 063: whether the deployed pulse_state reads the rollup, and the rollup_ok of its latest run (from the
+   *  snapshot rows; undefined when it reads raw or the rows do not say). */
+  stateReadsRollup?: boolean; stateRollupOk?: boolean;
   refresh: () => Promise<void>;
   /** Spec 019: first-run setup state, the newest deployment record (if any), and a reload of the KV deployment list. */
   setup: SetupState; newestDeployment: DeploymentRecord | null; reloadSetup: () => Promise<void>;
+  /** Spec 043: the deployments/<group> records (undefined until read, or when the list failed). */
+  deployments?: DeploymentRecord[];
 };
 const PulseCtx = createContext<Ctx | null>(null);
 export const usePulse = () => useContext(PulseCtx)!;
@@ -139,6 +150,12 @@ export function PulseProvider({ children }: { children: ReactNode }) {
   /** When the last live entity result landed (ms): an older snapshot never replaces it. */
   const liveAt = useRef<number | undefined>(undefined);
   const [rollupVerdict, setRollupVerdict] = useState<RollupVerdict>();
+  const [rollupOldestS, setRollupOldestS] = useState<number>();
+  /** Spec 050: whether the deployed pulse_state reads the rollup (from the snapshot read). Only then does rollup_ok
+   *  hold the alerts, so only then is the Learning notice true. Undefined until read, or on the daily load. */
+  const [stateReadsRollup, setStateReadsRollup] = useState<boolean>();
+  const [stateRollupOk, setStateRollupOk] = useState<boolean>();
+  const [readiness, setReadiness] = useState<{ ready: boolean; readyAtS?: number }>();
   /** The last verdict, with the dataset it was computed for and the oldest bucket the rollup holds. A verdict for
    *  another dataset (e.g. right after Move to Parquet) is never used: reads stay raw until the new check lands. */
   const verdictRef = useRef<{ dataset: string; v: RollupVerdict; oldestS?: number } | undefined>(undefined);
@@ -157,20 +174,29 @@ export function PulseProvider({ children }: { children: ReactNode }) {
     if (DEMO || effectiveRollup(s) !== 'auto') return;
     const seq = ++rollupSeq.current;
     const lookbackS = lookbackSeconds(s.learning.LOOKBACK);
-    const { rows, saved } = await fetchRollupCheck(s);
+    const { rows, saved, failed } = await fetchRollupCheck(s);
     if (seq !== rollupSeq.current) return; // superseded by a newer check
+    // Spec 062 D5: a failed or timed-out check says nothing about the rollup: the last verdict for this dataset stays.
+    if (failed !== undefined && verdictRef.current?.dataset === s.dataset) return;
     const num = (v: unknown) => { const x = Number(v); return v === null || v === undefined || !Number.isFinite(x) ? undefined : x > 1e11 ? x / 1000 : x; };
     const oldestS = num(rows[0]?.oldest);
+    const now = nowS();
     // Spec 033: the lag limit follows the search load (Hourly 4800 s), not Standard's 1500 s.
-    const v = computeRollupVerdict({ saved, dataset: s.dataset, newestBucket: num(rows[0]?.newest), oldestBucket: oldestS, nowS: nowS(), lookbackS,
+    const v = computeRollupVerdict({ saved, dataset: s.dataset, newestBucket: num(rows[0]?.newest), oldestBucket: oldestS, nowS: now, lookbackS,
       maxLagS: rollupMaxLagS(s.searchLoad) });
-    verdictRef.current = { dataset: s.dataset, v, oldestS }; setRollupVerdict(v);
+    // History coverage keeps the 101 h min. The Learning notice uses the LOOKBACK min rollup_ok measures.
+    const warmupOldest = warmupOldestS({ historyOldest: oldestS, lookbackOldest: num(rows[0]?.lookback_oldest), nowS: now, lookbackS });
+    // Learning only on a fresh rollup (use) or an empty one (just primed, no closed bucket yet: the whole lookback is
+    // still to learn, counted from now). A behind or unusable rollup is not warming up: no Learning time.
+    const learningOldest = v.use ? warmupOldest : v.reason === 'empty' ? now : undefined;
+    verdictRef.current = { dataset: s.dataset, v, oldestS }; setRollupVerdict(v); setRollupOldestS(learningOldest);
+    setReadiness(rollupReadiness({ verdict: v, lookbackOldest: num(rows[0]?.lookback_oldest), historyOldest: oldestS, nowS: now, lookbackS }));
   }, [DEMO]);
   /** Starts a check now and records it, so the reads that need the verdict can wait for it. Never throws. */
   const startRollupCheck = useCallback((s: AppSettings) => {
-    if (effectiveRollup(s) !== 'auto') { setRollupVerdict(undefined); return Promise.resolve(); }
+    if (effectiveRollup(s) !== 'auto') { setRollupVerdict(undefined); setRollupOldestS(undefined); setReadiness(undefined); return Promise.resolve(); }
     rollupCheckKey.current = `${s.dataset}|${s.learning.LOOKBACK}`;
-    if (verdictRef.current?.dataset !== s.dataset) setRollupVerdict(undefined); // the Overview line follows the dataset
+    if (verdictRef.current?.dataset !== s.dataset) { setRollupVerdict(undefined); setRollupOldestS(undefined); setReadiness(undefined); } // the Overview line follows the dataset
     const p = checkRollup(s).catch(() => undefined);
     rollupCheck.current = p;
     return p;
@@ -179,6 +205,13 @@ export function PulseProvider({ children }: { children: ReactNode }) {
   const rollupUse = (s: AppSettings) => {
     const r = verdictRef.current;
     return effectiveRollup(s) === 'auto' && r?.dataset === s.dataset && r.v.use === true ? r : undefined;
+  };
+  /** Spec 050: the rollup for this dataset holds no bucket yet (a fresh install right after the prime). The deploy
+   *  publishes rollup mode then, and pulse_state's states come from the raw tail, so its snapshot is live and usable:
+   *  there is no rollup to have fallen behind. */
+  const rollupWarming = (s: AppSettings) => {
+    const r = verdictRef.current;
+    return effectiveRollup(s) === 'auto' && r?.dataset === s.dataset && r.v.use === false && r.v.reason === 'empty';
   };
 
   const sc = useContext(TimeScopeCtx) ?? { scope: DEFAULT_SCOPE, ready: true }; // tests render PulseProvider alone
@@ -238,9 +271,10 @@ export function PulseProvider({ children }: { children: ReactNode }) {
         histLast.current[k] = { at: now, rangeKey };
         histBusy.current++;
         // raw: the one raw query; rollup+tail: rollup, raw tail (and for gaps the cut edges) merged by mergeHistory
-        return runHistoryParts(k, p, k === 'gaps' ? gapsCutEdges(hs) : undefined, e(from), e(w.to), ms, lim, { signal: ctl.signal }).then((r) => {
+        let hit = false; // a query (not the merged rows) reached the row limit
+        return runHistoryParts(k, p, k === 'gaps' ? gapsCutEdges(hs) : undefined, e(from), e(w.to), ms, lim, { signal: ctl.signal, onLimit: (h) => { hit = h; } }).then((r) => {
           if (seq !== histSeq.current[k]) return;
-          f(r); setTruncated((t) => ({ ...t, [k]: r.length >= lim }));
+          f(r); setTruncated((t) => ({ ...t, [k]: hit }));
         }).catch((err) => {
           if ((err instanceof Error && err.name === 'AbortError') || ctl.signal.aborted) return; // superseded, not a user error
           if (seq !== histSeq.current[k]) return;
@@ -277,8 +311,12 @@ export function PulseProvider({ children }: { children: ReactNode }) {
           api<{ items?: SavedSearchLike[] }>(`/m/default_search/search/saved/${cad.snapshotJob}`).then((r) => items(r)[0] ?? null).catch(() => null),
         ]);
         // A rollup-mode pulse_state is used only while the rollup is in use: only then does this read wait for the check.
-        if (readsRollup(saved?.query, s.dataset)) await rollupCheck.current;
-        const v = snapshotVerdict({ saved, dataset: s.dataset, rows, nowS: nowS(), rollupOk: !!rollupUse(s), maxAgeS: cad.snapshotMaxAgeS });
+        const viaRollup = readsRollup(saved?.query, s.dataset);
+        setStateReadsRollup(cad.snapshotJob === 'pulse_state' && saved ? viaRollup : undefined);
+        if (viaRollup) await rollupCheck.current;
+        const v = snapshotVerdict({ saved, dataset: s.dataset, rows, nowS: nowS(), rollupOk: !!rollupUse(s) || rollupWarming(s), maxAgeS: cad.snapshotMaxAgeS });
+        // Spec 063 D3: the rollup_ok of the latest pulse_state run (one flag for the whole run), whatever the verdict.
+        setStateRollupOk(cad.snapshotJob === 'pulse_state' && viaRollup ? latestRollupOk(rows) : undefined);
         if (v.use) {
           // Entities and their source fields change together, so stateSource/stateAsOf always describe what is shown.
           // A snapshot older than the last live result is skipped and the live fields stay as they are.
@@ -315,7 +353,8 @@ export function PulseProvider({ children }: { children: ReactNode }) {
   const reloadSetup = useCallback(async () => {
     if (DEMO) return;
     try {
-      const keys = await kvKeys('deployments/');
+      // deployments/search (spec 043) is the Search record, not a worker group's.
+      const keys = (await kvKeys('deployments/')).filter((k) => k !== 'deployments/search');
       const recs = await Promise.all(keys.map((k) => kvGet<DeploymentRecord | null>(k, null)));
       setDeployments(recs.filter((r): r is DeploymentRecord => !!r)); setKvListFailed(false);
     } catch { setDeployments(undefined); setKvListFailed(true); }
@@ -368,6 +407,7 @@ export function PulseProvider({ children }: { children: ReactNode }) {
   useEffect(() => { (async () => {
     if (DEMO) {
       const d = await import('./lib/demo');
+      setSettings(d.demoSettings());
       setInventory(d.inventory()); setClusters(d.clusters()); setRules(d.rules()); setWindows(d.windows());
       setEntities(d.entities());
       lastRefresh.current = Date.now();
@@ -440,8 +480,11 @@ export function PulseProvider({ children }: { children: ReactNode }) {
   return <PulseCtx.Provider value={{ settings, setSettings, ai, setAi, entities, sources, fleet, activity, heartbeat, ledger,
     win, prevWin, actSpan, actBins, ...hist, truncated, histLoading, historyLoaded, loadCharts,
     rawInventory, inventory, setInventory, clusters, setClusters, rules, setRules, windows, setWindows,
-    loading, error, updatedAt, demo: DEMO, refresh: () => refresh(), stateSource, stateAsOf, stateReason, stateAge, computeNow, computing, applyOverride, applyWindows, rollupVerdict: effectiveRollup(settings) === 'auto' ? rollupVerdict : undefined,
-    setup, newestDeployment: newest, reloadSetup }}>{children}</PulseCtx.Provider>;
+    loading, error, updatedAt, demo: DEMO, refresh: () => refresh(), stateSource, stateAsOf, stateReason, stateAge, computeNow, computing, applyOverride, applyWindows,
+    rollupVerdict: effectiveRollup(settings) === 'auto' ? rollupVerdict : undefined, rollupOldestS: effectiveRollup(settings) === 'auto' && stateReadsRollup ? rollupOldestS : undefined,
+    rollupReadyAtS: effectiveRollup(settings) === 'auto' ? readiness?.readyAtS : undefined, rollupReady: effectiveRollup(settings) === 'auto' ? readiness?.ready : undefined,
+    stateReadsRollup, stateRollupOk: stateReadsRollup ? stateRollupOk : undefined,
+    setup, newestDeployment: newest, reloadSetup, deployments: kvListFailed ? undefined : deployments }}>{children}</PulseCtx.Provider>;
 }
 
 export const STATE_COLOR = { missing: 'danger', late: 'warning', delayed: 'warning', covered: 'info', acked: 'info', ok: 'success', learning: 'info', maintenance: 'default', muted: 'default' } as const;

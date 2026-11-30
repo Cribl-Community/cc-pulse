@@ -74,7 +74,8 @@ t('the default excludes P1 through pulse_route_default_missing', defLine.include
   && def?.conf.triggerType === 'resultsCount' && def.conf.triggerComparator === '>' && def.conf.triggerCount === 0
   && !String(def.conf.customValue ?? '').includes('slot ==') && def.conf.savedQueryId === 'pulse_route_default_missing');
 t('the default does not exclude the non-final network route', !/network/.test(dsq?.query ?? ''));
-t('the default text message carries counts and links', def?.conf.message.includes('{{searchResultsUrl}}') && def.conf.message.includes('n_alerts') && def.conf.message.includes('/incidents?asset='));
+// Spec 067: email and in-product add Cribl's own results link, so their text keeps only the incident link.
+t('the default text message carries counts and the incident link (067: no Results URL on email / in-product)', !def?.conf.message.includes('{{searchResultsUrl}}') && def.conf.message.includes('n_alerts') && def.conf.message.includes('/incidents?asset='));
 t('PagerDuty route carries __severity critical', JSON.stringify(r1?.metadata) === JSON.stringify([{ name: '__severity', value: 'critical' }]));
 t('Slack route carries the Slack message with the incident link', /^\*P\{\{resultSet\[0\]\.criticality\}\}/.test(r2?.conf.message ?? '') && r2.conf.message.includes('https://org.cribl.cloud/app-ui/pulse/incidents?asset='));
 t('every write is a POST or PATCH, no DELETE', calls.every((c) => c.method !== 'DELETE'));
@@ -92,7 +93,7 @@ t('writes pulse_route_<rid>_<kind> for each route and kind', !!rs1 && !!rs2 && [
 const rs1Line = rs1?.query.split('\n')[0] ?? '';
 t('route search query reads the parent through $vt_results', rs1Line === 'dataset="$vt_results" | where jobName == "pulse_alert_missing" | where slot == 0 and (toint(criticality) <= 1 and event in ("opened", "reminder"))');
 t('slot searches keep the parent summary (no one-row recount)', ['pulse_route_r1_missing', 'pulse_route_r1_missing_s2', 'pulse_route_default_missing_s4', 'pulse_route_r2_source_down', 'pulse_route_r2_source_down_s3'].every((id) => {
-  const q = saved(id)?.query ?? '';
+  const q = (saved(id)?.query ?? '').replace(/\n\| project [^\n|]+$/, ''); // spec 057: the template-column head
   return q.length > 0 && q.split('\n').length === 1 && !/project-away|eventstats/.test(q);
 }));
 t('the route below the final P1 route excludes P1 (Final stops later routes)', rs2?.query.split('\n')[0] === 'dataset="$vt_results" | where jobName == "pulse_alert_missing" | where slot == 0 and (team == "network" and not ((toint(criticality) <= 1)))');

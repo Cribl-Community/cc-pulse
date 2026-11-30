@@ -87,16 +87,16 @@ const REASON_MESSAGE: Record<SnapshotReason, string> = {
   disabled: 'The Pulse snapshot search is not scheduled: re-apply Settings → Alerts',
   exports: 'The Pulse snapshot search still exports to a lookup: re-apply Settings → Alerts',
   'other-dataset': 'The Pulse snapshot reads another dataset: re-apply Settings → Alerts',
-  rollup: "The Pulse snapshot reads the rollup, which is not in use right now, so it can't be used. Compute now runs the asset search once.",
-  empty: "The Pulse snapshot has no results yet, so it can't be used. Compute now runs the asset search once.",
-  truncated: "The Pulse snapshot hit its row limit, so it can't be used. Compute now runs the asset search once.",
-  stale: "The Pulse snapshot is older than 15 minutes, so it can't be used. Compute now runs the asset search once.",
+  rollup: "The Pulse snapshot reads the rollup, which is not in use right now, so it can't be used. Compute now runs the sender search once.",
+  empty: "The Pulse snapshot has no results yet, so it can't be used. Compute now runs the sender search once.",
+  truncated: "The Pulse snapshot hit its row limit, so it can't be used. Compute now runs the sender search once.",
+  stale: "The Pulse snapshot is older than 15 minutes, so it can't be used. Compute now runs the sender search once.",
 };
 
 /** Human message for why the snapshot was not used (the Overview's Snapshot not used Alert and Live tooltip).
- *  Nothing reads live data on its own (spec 034 §4): only Compute now runs the asset search, once. */
+ *  Nothing reads live data on its own (spec 034 §4): only Compute now runs the sender search, once. */
 export function reasonMessage(reason: SnapshotReason): string {
-  return REASON_MESSAGE[reason] ?? "The Pulse snapshot can't be used. Compute now runs the asset search once.";
+  return REASON_MESSAGE[reason] ?? "The Pulse snapshot can't be used. Compute now runs the sender search once.";
 }
 
 /** Where the entities on screen came from: the settings dataset they were loaded for and their as-of time (s). */
@@ -112,13 +112,29 @@ export function rejectedRows(rows: RowsOrigin | null | undefined, dataset: strin
 }
 
 /** R1: title of the empty state every page shows instead of "no assets" / "not deployed" during a snapshot gap. */
-export const SNAPSHOT_GAP_TITLE = 'Asset state not loaded';
+export const SNAPSHOT_GAP_TITLE = 'Sender state not loaded';
 
 /** R1: the snapshot was rejected and no rows are on screen (rejectedRows cleared them). An empty fleet then says
  *  nothing about the assets or the deployment, so pages must not show "No assets yet", "not deployed" or
  *  "has not sent anything": they show the reason and Compute now instead. Stale rows on screen are not a gap. */
 export function snapshotGap(a: { demo?: boolean; stateReason?: SnapshotReason; stateSource?: string; fleetCount: number }): boolean {
   return !a.demo && !!a.stateReason && a.stateSource !== 'snapshot' && (a.fleetCount ?? 0) === 0;
+}
+
+/** Spec 063 D3: `rollup_ok` of the newest run in the snapshot rows (one flag per pulse_state run, true when any row of
+ *  that run says so), or undefined when no row of it carries the column (raw mode, or no rows). */
+export function latestRollupOk(rows: ReadonlyArray<Record<string, unknown>> | null | undefined): boolean | undefined {
+  let asOf = -Infinity;
+  for (const r of rows ?? []) { const t = parseTs(r?.computed_at); if (Number.isFinite(t) && t > asOf) asOf = t; }
+  if (asOf === -Infinity) return undefined;
+  let seen: boolean | undefined;
+  for (const r of rows ?? []) {
+    if (parseTs(r?.computed_at) !== asOf || r?.rollup_ok === undefined || r?.rollup_ok === null) continue;
+    const v = r.rollup_ok === true || r.rollup_ok === 1 || String(r.rollup_ok).toLowerCase() === 'true';
+    if (v) return true;
+    seen = false;
+  }
+  return seen;
 }
 
 /** Age (s) of the newest row of the last snapshot read, or undefined when there is none. */

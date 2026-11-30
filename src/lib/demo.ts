@@ -4,6 +4,13 @@ import type { Row } from './api';
 import type { ClassRule, Clusters, Inventory } from './inventory';
 import type { Window } from './maintenance';
 import type { Win } from './timescope';
+import { DEFAULT_SETTINGS, type AppSettings } from './settings';
+import { cadenceOf } from './cadence';
+import type { GuidanceInput, NudgeId } from './guidance';
+import type { HealthInput } from './health';
+
+/** The demo install's settings: stored on the experimental `standard` load (every 5 minutes), so its Alert and Switch show in demo mode. */
+export const demoSettings = (): AppSettings => ({ ...DEFAULT_SETTINGS, searchLoad: 'standard' });
 
 type R = [group: string, input: string, asset: string, state: string, gap: number, silent: number, lag: number, key: string, signal?: string];
 const A: R[] = [
@@ -36,7 +43,7 @@ const A: R[] = [
   ['edge-paris', 'syslog:in_syslog_edge:udp', 'ap-par-wifi-01', 'ok', 120, 60, 1, 'ip'],
   ['edge-paris', 'http:in_iot:cribl', '(source)', 'ok', 30, 8, 1, 'none'],
 ];
-// A realistic estate around the named assets: switches and k8s pods that are mostly fine.
+// A realistic estate around the named senders: switches and k8s pods that are mostly fine.
 let seed = 11; const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
 for (const [g, i, p, count, gap] of [['prod-eu', 'syslog:in_syslog:tcp', 'sw-par-acc-', 34, 120], ['prod-eu', 'http:in_splunk_hec:cribl', 'app-k8s-', 22, 30], ['edge-paris', 'wef:in_windows_events', 'WKS-PAR-0', 26, 600]] as const)
   for (let k = 0; k < count; k++) A.push([g, i, `${p}${100 + k}`, rnd() < 0.05 ? 'late' : 'ok', gap, rnd() * gap * 1.4, 1 + Math.round(rnd() * 8), i.startsWith('wef') ? 'field:Computer' : 'host']);
@@ -75,7 +82,7 @@ export function series(asset: string, gap: number, silent: number, state: string
     return span <= 60 && gap > 60 ? (r() < 60 / gap ? 1 : 0) : Math.max(0, Math.round(v));
   });
 }
-/** Per-asset activity over `win` in bins of `span` seconds (bins end at win.to). Assets silent now stay silent
+/** Per-sender activity over `win` in bins of `span` seconds (bins end at win.to). Senders silent now stay silent
  *  only for the part of their silence that falls inside the window. */
 export function activity(win: Win, span: number): Record<string, number[]> {
   const bins = Math.max(1, Math.ceil((win.to - win.from) / span)), behind = Math.max(0, now() - win.to);
@@ -101,7 +108,7 @@ export function fleet(win: Win, span: number): Row[] {
   });
 }
 
-/* Gap fixture: [asset, where the silence ends as a fraction of the window back from its end, length in s, also in the previous period]. */
+/* Gap fixture: [sender name (`asset` field), where the silence ends as a fraction of the window back from its end, length in s, also in the previous period]. */
 const GAPS: [string, number, number, boolean][] = [
   ['fw-par-edge-01', 0.583, 480, true], ['lab-host-c', 0.0625, 1080, false], ['sw-lyon-core-03', 0.25, 900, true], ['sw-lyon-core-03', 0.5, 840, true],
   ['sw-lyon-core-03', 0.75, 780, false], ['vpn-gw-02', 0.347, 2400, true], ['DC-PAR-02', 0.833, 600, false], ['app-k8s-104', 0.104, 400, true], ['app-k8s-111', 0.105, 420, true],
@@ -164,7 +171,9 @@ export type FleetGroup = {
   id: string; workers: number; pulse?: string; mode: 'all' | 'selected'; selected: boolean;
   sources: FleetSource[]; packSources: FleetSource[];
 };
-export type FleetSearch = { dataset: string; targets: string[]; schedules: boolean; saved: number; lookups: number; outdated: number };
+export type FleetSearch = { dataset: string; targets: string[]; schedules: boolean; saved: number; lookups: number; outdated: number;
+  /** Spec 043 §1: who wrote the Search side ("Pulse 0.2.13", "an earlier Pulse") and when (deployments/search `at`). */
+  deployedBy?: string; deployedAt?: string };
 export type FleetData = { groups: FleetGroup[]; search: FleetSearch };
 
 const fsrc = (id: string, type: string, evs: number, picked: boolean, isNew?: boolean): FleetSource =>
@@ -185,5 +194,75 @@ export function setupFleet(): FleetData {
       { id: 'lab', workers: 0, mode: 'all', selected: false, sources: [], packSources: [] },
     ],
     search: { dataset: 'pulse_metrics', targets: ['system_notifications'], schedules: true, saved: 7, lookups: 3, outdated: 2 },
+  };
+}
+
+/* ---------- Health check and Next steps (spec 044 T6) ---------- */
+/** The pack version bundled in the demo app: prod-eu still runs 1.2.0, so its pack row warns. */
+export const DEMO_BUNDLED_PACK = '1.3.0';
+
+/**
+ * The health check's input for the five demo groups, built locally (no request). It yields every status:
+ * ok (edge-paris, the Lake, the saved searches), warn (prod-eu's old pack, 04-2025's route not first,
+ * in-product alerts only), fail (prod-us has a deployment record but no pack, route or destination;
+ * the iot and Mist sources have unreliable names) and unknown (lab is deployed, but its routes and destination
+ * answer 403; an undeployed group would not be checked for routes or destinations at all).
+ */
+export function demoHealthInput(nowMs: number): HealthInput {
+  const load = demoSettings().searchLoad;
+  const cad = cadenceOf(load);
+  const first = [{ id: 'pulse_observer', final: false }, { id: 'main', final: true }];
+  const forbidden = (path: string) => ({ forbidden: path });
+  const bySource = [...new Set(A.map((x) => `${x[0]} / ${x[1]}`))].map((name) => ({
+    name, assets: A.filter((x) => `${x[0]} / ${x[1]}` === name).map((x) => ({ asset: x[2], key_src: x[7] })),
+  }));
+  return {
+    nowMs,
+    groups: [{ id: 'prod-eu', deployed: true }, { id: 'prod-us', deployed: true }, { id: 'edge-paris', deployed: true },
+      { id: '04-2025', deployed: true }, { id: 'lab', deployed: true }],
+    bundledPackVersion: DEMO_BUNDLED_PACK,
+    packs: { data: { 'prod-eu': '1.2.0', 'prod-us': null, 'edge-paris': DEMO_BUNDLED_PACK, '04-2025': DEMO_BUNDLED_PACK, lab: DEMO_BUNDLED_PACK } },
+    routes: {
+      'prod-eu': { data: first }, 'prod-us': { data: [{ id: 'main', final: true }] }, 'edge-paris': { data: first },
+      '04-2025': { data: [{ id: 'lab_drop', final: false }, ...first] }, lab: forbidden('/m/lab/routes/default'),
+    },
+    dests: {
+      'prod-eu': { data: { dataset: 'pulse_metrics' } }, 'prod-us': { data: null }, 'edge-paris': { data: { dataset: 'pulse_metrics' } },
+      '04-2025': { data: { dataset: 'pulse_metrics' } }, lab: forbidden('/m/lab/system/outputs/pulse_lake'),
+    },
+    datasets: { data: ['pulse_metrics', 'pulse_metrics_5m'] },
+    rollupMode: false,
+    snapshot: { newestHeartbeatMs: nowMs - 3 * 60000, sources: bySource },
+    load,
+    saved: { data: Object.entries(cad.crons).filter(([, c]) => !!c).map(([id, cron]) => ({ id, enabled: true, cron: cron as string })) },
+    jobs: { data: [{ correlationId: cad.snapshotJob, status: 'completed', timeCreated: nowMs - 2 * 60000 }] },
+    targets: ['system_notifications'],
+    routeTargets: [],
+    existingTargets: { data: ['system_notifications'] },
+  };
+}
+
+/** The nudges the demo picker shows (spec 063's rollup-ready needs a deployed rollup, which the demo has not). */
+export type DemoNudgeId = Exclude<NudgeId, 'rollup-ready'>;
+/** The four demo Next steps scenarios, one per nudge, each in the setup state that nudge belongs to. */
+export const DEMO_NUDGE_SCENARIOS: { id: DemoNudgeId; label: string }[] = [
+  { id: 'wait-heartbeats', label: 'Just deployed' },
+  { id: 'wait-overdue', label: 'No heartbeats yet' },
+  { id: 'add-channel', label: 'In-product alerts only' },
+  { id: 'check-identity', label: 'Unreliable names' },
+];
+
+/** The input that nudges() turns into exactly that nudge. Never the 'demo' setup state (spec 019: no guessing). */
+export function demoNudgeScenarios(nowMs: number): Record<DemoNudgeId, Omit<GuidanceInput, 'dismissed'>> {
+  const ago = (min: number) => new Date(nowMs - min * 60000).toISOString();
+  const slack = ['slack_netops'];
+  const good = [{ group: 'prod-eu', input: 'syslog:in_syslog:tcp', health: 'strong' as const }];
+  return {
+    'wait-heartbeats': { setup: 'waiting', deployedAt: ago(6), nowMs, targets: slack, sources: [] },
+    'wait-overdue': { setup: 'waiting', deployedAt: ago(42), nowMs, targets: slack, sources: [] },
+    'add-channel': { setup: 'ready', deployedAt: ago(300), nowMs, targets: ['system_notifications'], sources: good },
+    'check-identity': { setup: 'ready', deployedAt: ago(300), nowMs, targets: slack, sources: [...good,
+      { group: 'edge-paris', input: 'http:in_iot:cribl', health: 'source' },
+      { group: '04-2025', input: 'collection:cribl-mist-rest-io_1-0-0.in_mist', health: 'weak' }] },
   };
 }

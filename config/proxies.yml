@@ -2,6 +2,11 @@
 api.anthropic.com:
   paths: { allowlist: ['/v1/messages'] }
   headers: { inject: { x-api-key: "kv['secrets/anthropicApiKey']" } }
+# Update popup (spec 043 §8): the anonymous Marketplace catalog, one path, nothing injected.
+marketplace.cribl.io:
+  timeout: 15000
+  paths: { allowlist: ['/api/v1/apps/dispensary'] }
+  headers: { allowlist: [accept] }
 api.openai.com:
   paths: { allowlist: ['/v1/chat/completions'] }
   headers: { inject: { Authorization: "'Bearer ' + kv['secrets/openaiApiKey']" } }

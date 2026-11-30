@@ -38,7 +38,10 @@ for (const parent of ['pulse_alert_missing', 'pulse_alert_source_down']) {
     t(`${parent}: search ${i} id ${sid}`, !!s && line.includes(`slot == ${i}`) && !line.includes(' and ('));
     // The parent row already carries n_alerts / others / more_s. Recounting after slot == i would
     // project those away and report "Alerts this run: 1" (and drop a source-down "(+N more)" suffix).
-    t(`${parent}: search ${i} keeps the parent run summary`, s?.query === line && !/project-away|eventstats|n_alerts = count\(/.test(s?.query ?? ''));
+    const body = (s?.query ?? '').replace(/\n\| project [^\n|]+$/, '');
+    t(`${parent}: search ${i} keeps the parent run summary`, body === line && !/project-away|eventstats|n_alerts = count\(/.test(body));
+    // Spec 057: resultSet[0] sees a row's first 20 columns only, so the search ends on its template columns.
+    t(`${parent}: search ${i} ends on its template columns (spec 057)`, (s?.query ?? '').endsWith(`\n| project ${R.templateColumns(ns.filter((x) => x.id === `${parent}_notification${i ? `_s${i}` : ''}`)).join(', ')}`));
     const n = v.notes.find((x) => x.id === `${parent}_notification${i ? `_s${i}` : ''}`);
     t(`${parent}: note ${i} resultsCount, no slot in conf`, n?.conf.triggerType === 'resultsCount' && n.conf.triggerComparator === '>' && n.conf.triggerCount === 0
       && n.conf.savedQueryId === sid && !String(n.conf.customValue ?? '').includes('slot =='));
@@ -53,7 +56,7 @@ for (const parent of ['pulse_alert_missing', 'pulse_alert_source_down']) {
   const s0 = v.searches.find((x) => x.id === 'pulse_route_r1_missing');
   const line = s0?.query.split('\n')[0] ?? '';
   t('P1 slot 0 query has slot and condition in parens', line.includes('slot == 0') && line.includes(`and (${cond})`));
-  t('P1 slot 0 query does not recount n_alerts on the one row', s0?.query === line && !s0.query.includes(RS('missing', true)));
+  t('P1 slot 0 query does not recount n_alerts on the one row', (s0?.query ?? '').replace(/\n\| project [^\n|]+$/, '') === line && !s0.query.includes(RS('missing', true)));
   t('P1-only route slot 0 note → pulse_route_r1_missing', v.notes.find((n) => n.id === 'pulse_alert_missing_route_r1__pulse_pd')?.conf.savedQueryId === 'pulse_route_r1_missing');
 }
 
@@ -82,7 +85,8 @@ for (const parent of ['pulse_alert_missing', 'pulse_alert_source_down']) {
   const v1 = R.vtSearches('pulse_source_digest', 'pulse_route_default_digest', withFinal);
   t('digest with default condition: one search', v1.searches.length === 1);
   t('digest queries have no slot ==', [...v0.searches, ...v1.searches].every((s) => !s.query.includes('slot ==')));
-  t('digest search still recomputes the summary over its rows', v1.searches.length === 1 && v1.searches[0].query.endsWith(RS('digest', true)));
+  t('digest search still recomputes the summary over its rows', v1.searches.length === 1 && ((q) => q.replace(/\n\| project [^\n|]+$/, '') === q.split('\n')[0] + RS('digest', true, q.split('\n')[0]))(v1.searches[0].query));
+  t('digest route search ends on its template columns only (spec 057)', v1.searches.length === 1 && v1.searches[0].query.endsWith(`\n| project ${R.templateColumns(v1.notes.filter((n) => n.conf.savedQueryId === v1.searches[0].id)).join(', ')}`));
 }
 
 /* ── R1: a target ID may itself end in `_s1` (channels ID_RE accepts `pulse_ops_s1`). The slot is read after the

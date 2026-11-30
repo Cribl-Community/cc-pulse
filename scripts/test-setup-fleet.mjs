@@ -26,7 +26,8 @@ ok(/density="compact"/.test(src) && /appearance="flat"/.test(src), 'Table is com
 ok(/One plan for the whole fleet/.test(src) && /Deploy everything/.test(src), 'subtitle and Deploy everything stay');
 ok((src.match(/^export /gm) ?? []).length === 1 && /export function Setup\(/.test(src), 'Setup.tsx exports only Setup');
 ok(/More actions for/.test(src) && /Dataset and full re-deploy/.test(src), 'Setup row menu opens per-group dataset and re-deploy');
-ok(diff('src/lib/api.ts') === '', 'api.ts (listGroups) is unchanged');
+// spec 043 F8 rewrites setPackVar in api.ts; nothing else there may change.
+ok(diff('src/lib/api.ts').split('\n').filter((l) => /^[-+][^-+]/.test(l)).every((l) => !/listGroups/.test(l)), 'api.ts (listGroups) is unchanged');
 ok(diff('public/cribl-pulse.crbl') === '', 'pack archive is unchanged');
 
 const pwPath = findPlaywright();

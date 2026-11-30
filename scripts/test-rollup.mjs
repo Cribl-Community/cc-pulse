@@ -67,9 +67,10 @@ t('verdict wrong-target', () => is({ saved: { ...good, query: `dataset="${DS}" |
 t('verdict empty', () => is({ newestBucket: undefined }, 'empty'));
 t('verdict behind', () => is({ newestBucket: NOW - 1501 }, 'behind'));
 t('verdict lag 1500 is not behind', () => is({ newestBucket: NOW - 1500 }));
-t('verdict not-backfilled', () => is({ oldestBucket: NOW - LB + 601 }, 'not-backfilled'));
-t('verdict backfill boundary', () => is({ oldestBucket: NOW - LB + 600 }));
+t('verdict use with oldest bucket one hour old', () => is({ oldestBucket: NOW - 3600 }));
+t('verdict use with oldest at lookback boundary', () => is({ oldestBucket: NOW - LB + 600 }));
 t('verdict use', () => is({}));
+t('warmupEndsS', () => R.warmupEndsS(1000, 86400) === 86800);
 t('verdict order: disabled beats empty', () => is({ saved: { ...good, schedule: {} }, newestBucket: undefined }, 'disabled'));
 
 // F4: rollupQuery and the pulse_rollup saved search
@@ -80,10 +81,37 @@ for (const ds of ['pulse_metrics', 'my_custom_ds']) {
   const q = K.rollupQuery(st);
   t(`rollupQuery exports to ${ds}_5m`, () => q.trimEnd().endsWith(`| export to lake ${ds}_5m`));
   t(`rollupQuery closed bounds ${ds}`, () => q.includes('bin(now() - 1200, 300) + 300') && q.includes('bin(now(), 300) - 300'));
-  t(`rollupQuery reads ${ds}`, () => q.includes(`dataset="${ds}"`) && q.includes('prev(') && q.includes('written_at = now(), _time = bucket'));
+  t(`rollupQuery reads ${ds}`, () => q.includes(`dataset="${ds}"`) && !/\bsort\b|prev\(/.test(q) && q.includes('written_at = now(), _time = bucket'));
   t(`rollupQuery writes exact first_s / last_s ${ds}`, () => q.includes('t_first=min(_time), t_last=max(_time) by worker_group, input, asset, bucket, minute') && q.includes('first_s=min(t_first), last_s=max(t_last)'));
+  // Spec 052: no sort (Cribl keeps 10,000 rows) and no prev(); the bucket's active minutes are max() flags.
+  t(`rollupQuery has no sort, no prev, no topN ${ds}`, () => !/\bsort\b|prev\(|\btop\b|\blimit\b|\btake\b/.test(q));
+  t(`rollupQuery reads the five minute flags ${ds}`, () => ['m0 = iff(o == 0, 1, 0)', 'm4 = iff(o == 240, 1, 0)', 'f0=max(m0)', 'f4=max(m4)', 'active_min = f0 + f1 + f2 + f3 + f4'].every((x) => q.includes(x)));
   const p = K.savedSearches(st).find((x) => x.id === 'pulse_rollup');
   t(`pulse_rollup ${ds}`, () => p && p.cron === '3-59/5 * * * *' && p.earliest === '-20m' && p.latest === 'now' && !p.notify && p.query === q);
+}
+
+// Spec 052: the in-bucket gap, evaluated from the query's own case() text over all 32 flag patterns, equals rollupOf.
+{
+  const q = K.rollupQuery({ dataset: 'pulse_metrics', learning: { LOOKBACK: '-24h', K: 3, MIN_GAP: 120, MAX_GAP: 3600, MIN_ACTIVE: 5, GRACE: 0 } });
+  const caseArgs = (name) => { const line = q.split('\n').find((l) => l.startsWith(`| extend ${name} = case(`)); const body = line.slice(line.indexOf('case(') + 5, line.lastIndexOf(')'));
+    const out = []; let depth = 0, cur = ''; for (const ch of body) { if (ch === '(') depth++; if (ch === ')') depth--; if (ch === ',' && depth === 0) { out.push(cur.trim()); cur = ''; } else cur += ch; } out.push(cur.trim()); return out; };
+  const js = (e) => e.replace(/\band\b/g, '&&').replace(/\bor\b/g, '||').replace(/==/g, '===').replace(/\bnull\b/g, 'null');
+  const evalCase = (name) => { const a = caseArgs(name); let src = js(a[a.length - 1]); for (let i = a.length - 3; i >= 0; i -= 2) src = `(${js(a[i])}) ? (${js(a[i + 1])}) : ${src}`; return new Function('f0', 'f1', 'f2', 'f3', 'f4', 'bucket', `return ${src};`); };
+  const gs = evalCase('in_gap_start'), ge = evalCase('in_gap_end');
+  const B = 1_800_000_000 - (1_800_000_000 % 300);
+  let bad = 0, gaps = 0;
+  for (let n = 1; n < 32; n++) {
+    const f = [0, 1, 2, 3, 4].map((i) => (n >> i) & 1);
+    const rows = f.map((x, i) => (x ? { worker_group: 'g', input: 'i', asset: 'a', minute: B + 60 * i, ev: 1, bytes: 1 } : null)).filter(Boolean);
+    const ref = R.rollupOf(rows)[0], got = { s: gs(...f, B), e: ge(...f, B) };
+    if (ref.in_gap_start !== got.s || ref.in_gap_end !== got.e) bad++;
+    const m = R.bucketGap(f);
+    if ((m ? B + m.start : null) !== ref.in_gap_start || (m ? B + m.end : null) !== ref.in_gap_end) bad++;
+    if (ref.in_gap_start !== null) gaps++;
+    if (ref.active_min !== f.reduce((x, y) => x + y, 0)) bad++;
+  }
+  t('rollupQuery gap case() equals rollupOf for all 31 non-empty flag patterns', () => bad === 0 || `${bad} patterns differ`);
+  t('the 31 patterns include gap and no-gap buckets', () => gaps === 5 || `gaps ${gaps}`);
 }
 
 // F5: body() in rollup mode, the off-mode snapshot, and the rollup_ok guard
@@ -101,15 +129,16 @@ for (const ds of ['pulse_metrics', 'my_custom_ds']) {
     && head.includes('summarize events=max(events), bytes=max(bytes), active_min=max(active_min), first_min=min(first_min), last_min=max(last_min),') && /written_at=max\(written_at\)\n\s*by worker_group, input, asset, bucket/.test(head));
   t('no KQL the org rejects (arg_max, max_by, take_any(*), mv-expand of a dynamic literal; probed 2026-11-13)', () => {
     const all = [bAuto, ...K.savedSearches(auto).map((x) => x.query)].join('\n');
-    return !/arg_max|max_by|take_any\(\*\)|mv-expand/.test(all);
+    return !/arg_max|max_by|take_any\(\*\)|mv-expand (?!k\b)/.test(all);
   });
   t('body auto unions the raw tail from the cut', () => tail !== undefined && tail.startsWith('dataset="pulse_metrics" _metric=="pulse.heartbeat"') && tail.includes(`| where _time >= ${cut}`));
   const tailLeg = tail.slice(0, tail.indexOf('by worker_group, input, asset, bucket)'));
   const after = tail.slice(tail.indexOf('by worker_group, input, asset, bucket)'));
   t('body auto: dcount(minute) only inside the raw tail, per entity and bucket', () => (bAuto.match(/dcount\(/g) || []).length === 1 && tailLeg.includes('active_min=dcount(minute)'));
   t('body auto: no dcount after the union, active_min summed', () => !/dcount\(/.test(after) && /summarize[\s\S]*active_min=sum\(active_min\)[\s\S]*by worker_group, input, asset\n/.test(after));
-  t('body auto: lag_now_s from the last 15 min of the tail, events_1h from tail + rollup', () => tailLeg.includes('lag_now_s=maxif(event_lag_s, _time > now() - 900)')
+  t('body auto: lag_now_s from the last 15 min of the tail, events_1h from tail + rollup', () => tailLeg.includes('lag_recent = iff(_time > now() - 900, event_lag_s, null)') && tailLeg.includes('lag_now_s=max(lag_recent), events_1h=sum(value_1h)')
     && !head.includes('lag_now_s') && head.includes('events_1h = iff(bucket > now() - 3600, events, 0)') && after.includes('events_1h=sum(events_1h)'));
+  t('spike 048: no maxif/sumif over raw heartbeats (25x the CPU), either mode', () => !/\b(maxif|sumif|minif|avgif)\(/.test(bOff) && !/\b(maxif|sumif|minif|avgif)\(/.test(bAuto));
   t('body auto: first_seen / last_seen from the exact rollup seconds', () => head.includes('first_seen = coalesce(first_s, first_min), last_seen = coalesce(last_s, last_min)'));
   const from = (b, m) => b.slice(b.indexOf(m));
   t('text after | lookup pulse_overrides is the same in both modes', () => bOff.includes('| lookup pulse_overrides') && from(bOff, '| lookup pulse_overrides') === from(bAuto, '| lookup pulse_overrides'));
@@ -123,6 +152,16 @@ for (const ds of ['pulse_metrics', 'my_custom_ds']) {
   // Spec 034 §1: pulse_state outputs rollup_ok as a column but keeps every row (its readers filter on it).
   t('pulse_state has no rollup_ok filter', () => !/where\s+rollup_ok/.test(K.savedSearches(auto).find((x) => x.id === 'pulse_state').query));
   t('pulse_state in off mode has no rollup_ok', () => !/rollup_ok/.test(K.savedSearches(off).find((x) => x.id === 'pulse_state').query));
+  const pst = K.savedSearches(auto).find((x) => x.id === 'pulse_state').query;
+  t('pulse_state waits until the rollup is LOOKBACK − 600 s old (85800)', () => pst.includes('summarize newest_bucket=max(bucket), oldest_bucket=min(bucket)')
+    && pst.includes('now() - oldest_bucket >= 85800') && /project-away rk, newest_bucket, oldest_bucket/.test(pst));
+  const twoH = { ...auto, learning: { ...L, LOOKBACK: '-2h' } };
+  t("LOOKBACK '-2h' → rollup_ok waits 6600 s", () => K.savedSearches(twoH).find((x) => x.id === 'pulse_state').query.includes('now() - oldest_bucket >= 6600'));
+  t('pulse_state in off mode has no oldest_bucket', () => !/oldest_bucket/.test(K.savedSearches(off).find((x) => x.id === 'pulse_state').query));
+  t('daily pulse_state has no rollup_ok and no oldest_bucket', () => {
+    const q = K.savedSearches({ ...auto, searchLoad: 'daily' }).find((x) => x.id === 'pulse_state').query;
+    return !/rollup_ok|oldest_bucket/.test(q);
+  });
 }
 
 // F6: history queries in rollup mode
@@ -134,27 +173,31 @@ for (const ds of ['pulse_metrics', 'my_custom_ds']) {
   const long = { earliestS: NOW - 24 * H, latestS: cutS, nowS: NOW }; // ends at the cut
   const live = { earliestS: NOW - 24 * H, latestS: NOW, nowS: NOW };
   const short = { earliestS: NOW - H, latestS: NOW, nowS: NOW };
-  const rawOf = { gaps: K.gapsQuery(auto), act: K.activityQuery(auto, 1800), fleet: K.fleetQuery(auto, 300) };
+  // Spec 053: the raw gap query carries the window it reads (window-edge run edges are blanked).
+  const rawOf = (w) => ({ gaps: K.gapsQuery(auto, undefined, { from: w?.earliestS, to: w?.latestS }), act: K.activityQuery(auto, 1800), fleet: K.fleetQuery(auto, 300) });
   const run = (st, w, span = 300) => ({ gaps: K.gapsParts(st, undefined, w), act: K.activityParts(st, 1800, undefined, w), fleet: K.fleetParts(st, span, w) });
   for (const [name, st, w] of [['≤1h', auto, short], ['off', off, long], ['off live', off, live], ['no window', auto, undefined]]) {
     const r = run(st, w);
-    t(`${name}: exactly the raw queries`, () => ['gaps', 'act', 'fleet'].every((k) => r[k].mode === 'raw' && r[k].rollup === undefined && r[k].raw === rawOf[k]));
+    t(`${name}: exactly the raw queries`, () => ['gaps', 'act', 'fleet'].every((k) => r[k].mode === 'raw' && r[k].rollup === undefined && r[k].raw === rawOf(w)[k]));
   }
+  t('no window: the gap query blanks no edge', () => K.gapsParts(auto).raw === K.gapsQuery(auto));
   t('span < 300 stays raw', () => K.fleetParts(auto, 60, long).mode === 'raw' && K.fleetParts(auto, 60, long).raw === K.fleetQuery(auto, 60));
   const r = run(auto, long);
   t('window ending before the cut: rollup only, deduped, bounded at the cut', () => ['gaps', 'act', 'fleet'].every((k) => r[k].mode === 'rollup' && r[k].raw === undefined
-    && r[k].rollup.startsWith('dataset="pulse_metrics_5m"') && r[k].rollup.includes('| where bucket < bin(now() - 1800, ') && r[k].rollup.includes('summarize events=max(events), bytes=max(bytes), active_min=max(active_min), first_min=min(first_min), last_min=max(last_min),') && !/arg_max|mv-expand/.test(r[k].rollup)));
+    && r[k].rollup.startsWith('dataset="pulse_metrics_5m"') && r[k].rollup.includes('| where bucket < bin(now() - 1800, ') && r[k].rollup.includes('summarize events=max(events), bytes=max(bytes), active_min=max(active_min), first_min=min(first_min), last_min=max(last_min),') && !/arg_max/.test(r[k].rollup)
+    && (r[k].rollup.match(/mv-expand/g) ?? []).length === (k === 'gaps' ? 1 : 0)));
   const l = run(auto, live);
   t('window ending now: rollup part plus raw tail from the cut', () => ['gaps', 'act', 'fleet'].every((k) => l[k].mode === 'rollup+tail'
     && l[k].rollup.includes('bucket < bin(now() - 1800, ') && l[k].raw.includes('dataset="pulse_metrics"') && l[k].raw.includes('| where _time >= bin(now() - 1800, ')));
   // Review fix: a window that starts before the rollup's oldest bucket reads raw (the rollup would come back short).
   const covered = run(auto, { ...live, rollupFromS: live.earliestS }), short_ = run(auto, { ...live, rollupFromS: live.earliestS + 300 });
   t('window inside the rollup coverage: rollup + tail', () => ['gaps', 'act', 'fleet'].every((k) => covered[k].mode === 'rollup+tail'));
-  t('window starting before the oldest bucket: exactly the raw queries', () => ['gaps', 'act', 'fleet'].every((k) => short_[k].mode === 'raw' && short_[k].raw === rawOf[k]));
+  t('window starting before the oldest bucket: exactly the raw queries', () => ['gaps', 'act', 'fleet'].every((k) => short_[k].mode === 'raw' && short_[k].raw === rawOf(live)[k]));
   t('fleet assets is an exact count, not dcount', () => !/dcount/.test(l.fleet.rollup + l.fleet.raw) && l.fleet.rollup.includes('assets=count()'));
-  t('gaps rollup uses in_gap_* and first_min/last_min', () => /in_gap_start/.test(l.gaps.rollup) && /prev\(last_min\)/.test(l.gaps.rollup));
-  t('gaps rollup: the cross-bucket leg, then a union with the inner-gap leg (both deduped)', () => /\| where pk == k and first_min - pl > 120\n\| project worker_group, input, asset, gap_start=pl, gap_end=first_min/.test(l.gaps.rollup)
-    && /\| union \(dataset="pulse_metrics_5m"[\s\S]*\| where isnotnull\(in_gap_start\)/.test(l.gaps.rollup) && (l.gaps.rollup.match(/written_at=max\(written_at\)/g) || []).length === 2);
+  t('gaps rollup uses in_gap_* and first_min/last_min edges', () => /in_gap_start/.test(l.gaps.rollup)
+    && /fm=min\(fm\)/.test(l.gaps.rollup) && /pl=max\(pl\)/.test(l.gaps.rollup) && /split\("0,300", ","\)/.test(l.gaps.rollup));
+  t('gaps rollup: one scan, no global sort, prev, values or eventstats', () => !/\bsort\b|prev\(|values\(|eventstats/.test(l.gaps.rollup)
+    && /\| mv-expand sh/.test(l.gaps.rollup) && !/\| union /.test(l.gaps.rollup));
   t('entityActivity/samples/retired unchanged', () => K.entityActivityQuery(auto, 'i', 'a').startsWith('dataset="pulse_metrics" _metric=="pulse.heartbeat" input=="i"') && !/_5m/.test(K.entityActivityQuery(auto, 'i', 'a') + K.samplesQuery(auto, 'i') + K.retiredQuery(auto)));
 }
 
@@ -211,15 +254,13 @@ t('policies grant both _5m datasets', () => /datasets\/pulse_metrics_5m'/.test(p
   t('plan publishes pulse_rollup', () => ids(D.alertsPlan(base, true, ok)).includes('pulse_rollup'));
   t('plan publishes pulse_rollup without context', () => ids(D.alertsPlan(base, true)).includes('pulse_rollup'));
   t('backfill absent when an old bucket exists', () => !ids(D.alertsPlan(base, true, ok)).includes('rollup_backfill'));
-  t('backfill present when the oldest bucket is newer than now - lookback', () => {
-    const p = D.alertsPlan(base, true, { ...ok, oldestBucket: now - 3600 });
-    return ids(p).includes('rollup_backfill') && ids(p).indexOf('rollup_backfill') === ids(p).indexOf('pulse_rollup') + 1 && /Backfill the rollup/.test(p.find((x) => x.id === 'rollup_backfill').title);
-  });
+  t('backfill absent when the oldest bucket exists (e.g. one hour old)', () => !ids(D.alertsPlan(base, true, { ...ok, oldestBucket: now - 3600 })).includes('rollup_backfill'));
   t('backfill present when the rollup is empty', () => ids(D.alertsPlan(base, true, { ...ok, oldestBucket: undefined, newestBucket: undefined })).includes('rollup_backfill'));
-  t('backfill query starts at the first whole bucket of its range', () => { const q = K.rollupQuery(base, 100800);
-    return !q.includes('bin(now() - 1200') && q.includes('bucket >= bin(now() - 100800, 300) + 300 and bucket < bin(now(), 300) - 300'); });
-  t('plan has rollup_check right after the backfill, before the other searches', () => { const p = ids(D.alertsPlan(base, true, { ...ok, oldestBucket: now - 3600 }));
-    return p.indexOf('rollup_check') === p.indexOf('rollup_backfill') + 1 && p.indexOf('rollup_check') < p.indexOf('pulse_state'); });
+  t('prime query starts at the first whole bucket of the last hour', () => { const q = K.rollupQuery(base, 3600);
+    return !q.includes('bin(now() - 1200') && q.includes('bucket >= bin(now() - 3600, 300) + 300 and bucket < bin(now(), 300) - 300'); });
+  // Spec 043 §6: the prime step moved after the schedules, so the check follows it and rewrites the searches it moved.
+  t('plan has rollup_check right after the backfill when empty, after the other searches', () => { const p = ids(D.alertsPlan(base, true, { ...ok, oldestBucket: undefined, newestBucket: undefined }));
+    return p.indexOf('rollup_check') === p.indexOf('rollup_backfill') + 1 && p.indexOf('rollup_check') > p.indexOf('pulse_state'); });
   t('plan without context (AskBar) lists the backfill and the check', () => ['rollup_backfill', 'rollup_check'].every((x) => ids(D.alertsPlan(base, true)).includes(x)));
   t('plan with rollup off has neither', () => !ids(D.alertsPlan({ ...base, rollup: 'off' }, true)).some((x) => x === 'rollup_backfill' || x === 'rollup_check'));
   const m = [await modeOf(base, ok), await modeOf({ ...base, rollup: 'off' }, ok), await modeOf(base, { ...ok, newestBucket: now - 4000 }),
@@ -227,9 +268,16 @@ t('policies grant both _5m datasets', () => /datasets\/pulse_metrics_5m'/.test(p
   t('mode rollup on use:true + auto', () => m[0] === 'rollup');
   t('mode raw when rollup off', () => m[1] === 'raw');
   t('mode raw when verdict use:false (behind)', () => m[2] === 'raw');
-  t('mode raw when verdict use:false (not backfilled)', () => m[3] === 'raw');
+  // Spec 066: a rollup only an hour old is not ready (rollup_ok needs a lookback of buckets): raw, alerts keep running.
+  t('mode raw when oldest bucket is one hour old (066: not ready yet)', () => m[3] === 'raw');
   t('mode raw without context', () => m[4] === 'raw');
   t('rollupDecision', () => D.rollupDecision(base, ok).rollup === true && D.rollupDecision({ ...base, rollup: 'off' }, ok).rollup === false);
+  t('rollupDecision backfill only when oldestBucket is undefined', () => D.rollupDecision(base, { ...ok, oldestBucket: undefined, newestBucket: undefined }).backfill === true
+    && D.rollupDecision(base, { ...ok, oldestBucket: now - 3600 }).backfill === false && D.rollupDecision(base, ok).backfill === false);
+  // Spec 050 review: a rollup stalled more than a lookback ago is behind, not empty: stay on raw and don't prime.
+  t('rollupDecision: a rollup stalled past the lookback stays on raw, no prime', () => {
+    const d = D.rollupDecision(base, { ...ok, oldestBucket: now - 90 * 3600, newestBucket: now - 30 * 3600 });
+    return d.rollup === false && d.backfill === false && d.verdict?.use === false && d.verdict.reason === 'behind'; });
   const sv = await (async () => { globalThis.fetch = async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ items: [] }) }); return D.savedStatus(base); })();
   t('saved-search status includes pulse_rollup', () => sv.some((x) => x.id === 'pulse_rollup'));
 }
@@ -251,14 +299,18 @@ t('policies grant both _5m datasets', () => /datasets\/pulse_metrics_5m'/.test(p
 {
   const base = { dataset: 'pulse_metrics', destination: 'pulse_lake', rollup: 'auto', notify: { targets: [], email: '' },
     learning: { K: 3, MIN_GAP: 300, MAX_GAP: 14400, LEARN_MIN: 10, LOOKBACK: '-24h', GRACE_S: 0, LAG_MAX: 900, FUTURE_S: 300, VOL_MIN: 0.3, SRC_MIN: 3, SRC_PCT: 0.5 } };
-  const fake = (rollupReady) => {
+  const fake = (rollupReady, opts = {}) => {
     const saved = new Map(), searches = [], published = {};
     globalThis.window = { CRIBL_API_URL: 'http://x/api/v1' };
     globalThis.fetch = async (url, init = {}) => {
       const u = String(url), m = init.method ?? 'GET', b = init.body ? JSON.parse(init.body) : undefined;
       const send = (o) => ({ ok: true, status: 200, text: async () => (typeof o === 'string' ? o : JSON.stringify(o)) });
       if (/\/search\/jobs$/.test(u) && m === 'POST') { searches.push(b); return send({ items: [{ id: `j${searches.length}` }] }); }
-      if (/\/jobs\/j(\d+)\/status$/.test(u)) return send({ items: [{ status: 'completed' }] });
+      if (/\/jobs\/j(\d+)\/status$/.test(u)) {
+        const q = searches[Number(u.match(/\/jobs\/j(\d+)\//)[1]) - 1]?.query ?? '';
+        const failed = opts.failPrime && /bin\(now\(\) - 3600/.test(q);
+        return send({ items: [{ status: failed ? 'failed' : 'completed' }] });
+      }
       if (/\/jobs\/j(\d+)\/results/.test(u)) {
         const q = searches[Number(u.match(/\/jobs\/j(\d+)\//)[1]) - 1].query, nowS = Math.floor(Date.now() / 1000);
         return send(/summarize oldest=min\(_time\), newest=max\(_time\)/.test(q) && rollupReady() ? JSON.stringify({ oldest: nowS - 90000, newest: nowS - 300 }) : '');
@@ -278,16 +330,49 @@ t('policies grant both _5m datasets', () => /datasets\/pulse_metrics_5m'/.test(p
     const bf = plan.find((x) => x.id === 'rollup_backfill'), run0 = bf.run;
     bf.run = async () => { const r = await run0(); backfilled = true; return r; };
     const out = await runFrom(plan, 'pulse_rollup');
-    t('first install: backfill runs, aligned to the grid', () => out.rollup_backfill === 'backfill done' && f.searches.some((x) => /bucket >= bin\(now\(\) - 100800, 300\) \+ 300/.test(x.query) && x.earliest === '-100800s'));
+    t('first install: prime runs, aligned to the grid', () => out.rollup_backfill === 'backfill done' && f.searches.some((x) => /bucket >= bin\(now\(\) - 3600, 300\) \+ 300/.test(x.query) && x.earliest === '-3600s'));
     t('first install: rollup_check finds the rollup in use', () => /^rollup in use/.test(out.rollup_check));
     t('first install: the alert searches and pulse_state publish in rollup mode in the same run', () =>
       f.published.pulse_state?.includes('pulse_metrics_5m') && ['pulse_ledger_asset', 'pulse_ledger_source'].every((id) => f.published[id]?.includes('where rollup_ok')));
   }
+  // A prime that writes nothing (the query drops buckets newer than bin(now(), 300) - 300, so a few minutes of
+  // heartbeats export no closed bucket) must still publish rollup mode. Raw pulse_state has no rollup_ok.
+  // Spec 066 (was: publish rollup mode so alerts wait): an empty or not-ready rollup keeps every search on raw, so
+  // alerts run from the first install; rollup_check says it kept raw and that the switch comes once it is ready.
+  const held = (f, msg) => /kept raw mode/.test(msg) && /alerts keep running/.test(msg)
+    && !(f.published.pulse_state ?? '').includes('pulse_metrics_5m')
+    && ['pulse_ledger_asset', 'pulse_ledger_source', 'pulse_source_digest'].every((id) => !/\n\| where rollup_ok\n/.test(f.published[id] ?? ''));
   {
-    const f = fake(() => false); // the rollup is still empty after the backfill (e.g. Lake not caught up yet)
+    const f = fake(() => false);
     const out = await runFrom(D.alertsPlan(base, true, first), 'pulse_rollup');
-    t('rollup not ready: rollup_check says so and the searches publish on raw', () => /^rollup not in use \(empty\)/.test(out.rollup_check)
-      && ['pulse_state', 'pulse_ledger_asset'].every((id) => f.published[id] && !f.published[id].includes('_5m')));
+    t('prime exports no closed bucket: rollup_check keeps raw, alerts keep running (066)', () => out.rollup_backfill === 'backfill done' && held(f, out.rollup_check));
+  }
+  {
+    const f = fake(() => false, { failPrime: true });
+    const out = await runFrom(D.alertsPlan(base, true, first), 'pulse_rollup');
+    t('prime failure: caught, and the searches stay on raw (066)', () => /^backfill failed/.test(out.rollup_backfill) && out.rollup_backfill.includes(D.BACKFILL_SKIP) && held(f, out.rollup_check));
+  }
+  {
+    execFileSync(join(root, 'node_modules/.bin/esbuild'), [join(root, 'src/lib/plan.ts'), '--bundle', '--format=esm', '--platform=neutral', '--main-fields=module,main', `--outfile=${join(tmp, 'plan.mjs')}`, '--log-level=error'], { stdio: 'pipe' });
+    const P = await import(join(tmp, 'plan.mjs'));
+    const f = fake(() => false);
+    const plan = D.alertsPlan(base, true, first);
+    const skips = P.makeSkips();
+    skips.request('rollup_backfill');
+    const from = plan.findIndex((x) => x.id === 'pulse_rollup');
+    const r = await P.runSteps(plan, from, {}, () => {}, skips);
+    const primeRan = f.searches.some((x) => /bin\(now\(\) - 3600/.test(x.query ?? ''));
+    t('user skip: the prime never runs, and the searches stay on raw (066)', () => r.failedAt === -1 && r.state.rollup_backfill?.s === 'skipped' && !primeRan && held(f, r.state.rollup_check?.msg ?? ''));
+  }
+  {
+    const f = fake(() => false);
+    const plan = D.alertsPlan(base, true, first);
+    const idx = plan.findIndex((x) => x.id === 'rollup_check');
+    for (const st of plan.slice(plan.findIndex((x) => x.id === 'pulse_rollup'), idx)) await st.run();
+    const roll = f.saved.get('pulse_rollup');
+    roll.schedule = { ...roll.schedule, enabled: false };
+    const msg = await plan[idx].run();
+    t('rollup search disabled: the check keeps raw', () => /^rollup not in use \(disabled\)/.test(msg) && !/rollup_ok/.test(f.published.pulse_state ?? ''));
   }
   {
     const f = fake(() => true);

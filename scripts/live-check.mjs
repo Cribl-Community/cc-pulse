@@ -199,7 +199,7 @@ async function pagePlan() {
     if (g) groupPage = `/groups/${encodeURIComponent(g.id)}`;
     else ok(false, 'browser: no worker group in /master/groups, so no group detail page to open');
   } catch (e) { ok(false, `browser: /master/groups: ${e.message}`); }
-  return ['/', '/incidents', '/assets', '/groups', ...(groupPage ? [groupPage] : []), '/identity', ...tabs.map((t) => `/settings/${t.key}`)];
+  return ['/', '/incidents', '/senders', '/groups', ...(groupPage ? [groupPage] : []), '/identity', ...tabs.map((t) => `/settings/${t.key}`)];
 }
 
 export async function checkPage(context, base, path, { shots = null } = {}) {
@@ -275,7 +275,7 @@ export async function checkPage(context, base, path, { shots = null } = {}) {
       const text = document.body?.innerText || '';
       const counts = [...document.querySelectorAll('#root *')].filter((el) => !el.children.length)
         .map((el) => (el.textContent || '').trim().match(/^(\d+) assets?$/)).filter(Boolean).map((m) => Number(m[1]));
-      const assetLinks = [...document.querySelectorAll('#root a[href]')].filter((a) => /\/assets\/[^/?#]+/.test(a.getAttribute('href') || '')).length;
+      const assetLinks = [...document.querySelectorAll('#root a[href]')].filter((a) => /\/senders\/[^/?#]+/.test(a.getAttribute('href') || '')).length;
       return { rootEmpty: !root || (!root.children.length && !(root.textContent || '').trim()), text, maxCount: counts.length ? Math.max(...counts) : 0, assetLinks };
     });
     if (dom.rootEmpty) reasons.push('empty #root');

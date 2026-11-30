@@ -136,6 +136,7 @@ const pulse = {
   settings: {
     dataset: DS, destination: DEST, routeFilter: 'true', rollup: 'off', refresh: '5m',
     notify: { targets: ['slack_noc'], email: '', routes: [] }, learning: LEARN,
+    searchLoad: 'hourly', searchLoadChosenAt: '2026-01-01T00:00:00.000Z', // a load was chosen (spec 044 D7)
   },
   fleet: [],
 };
@@ -186,25 +187,29 @@ try {
   // Run 1: prod-us fails. Its phase and Retry stay; Search shows done until nothing is left to retry.
   const deploy = page.getByRole('button', { name: 'Deploy everything', exact: true });
   const dialog = page.getByRole('dialog');
+  // Spec 065: Deploy and Retry open the live run view over the page; close it to use the page again.
+  const closeRun = async () => { await dialog.waitFor({ timeout: 5000 }); await dialog.getByRole('button', { name: 'Close', exact: true }).click(); await dialog.waitFor({ state: 'hidden', timeout: 5000 }); };
   await deploy.click();
   await dialog.waitFor({ timeout: 5000 });
   await dialog.getByRole('button', { name: 'Deploy', exact: true }).click();
   const retry = page.getByRole('button', { name: 'Retry prod-us', exact: true });
   await retry.waitFor({ timeout: 5000 });
   await page.waitForFunction(() => globalThis.__REFRESH === 1);
+  await closeRun();
   await page.waitForTimeout(200);
   ok((await prodCell()).includes('failed'), `a failed lane keeps its phase (${flat(await prodCell())})`);
-  ok(/\bdone\b/.test(await searchBlock()), 'Search shows done while prod-us still has a Retry');
+  ok(/\bdone(?![a-z])/.test(await searchBlock()), 'Search shows done while prod-us still has a Retry');
   ok(await listReads() === 1, 'a run with a failed lane does not reload the groups yet');
 
   // Retry succeeds: the run has ended, the rows are read again, and the phases clear.
   await retry.click();
   await page.waitForFunction(() => globalThis.__API.calls.filter((c) => c[0] === 'listGroups').length === 2, null, { timeout: 5000 });
+  await closeRun();
   await page.waitForFunction(() => document.body.innerText.includes('up to date'), null, { timeout: 5000 });
   const after = await prodCell();
   ok(after.includes('up to date') && !/\bdone\b/.test(after) && !after.includes('failed'),
     `after Retry the cell is the rebuilt plan, not the phase (${flat(after)})`);
-  ok(!/\bdone\b/.test(await searchBlock()), `the Search block drops its done phase (${flat(await searchBlock())})`);
+  ok(!/\bdone(?![a-z])/.test(await searchBlock()), `the Search block drops its done phase (${flat(await searchBlock())})`);
   ok(await retry.count() === 0, 'nothing is left to retry');
   ok(await include.isChecked(), 'prod-us stays included after the reload');
 

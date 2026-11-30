@@ -72,6 +72,16 @@ export function rollupOf(minuteRows: MinuteRow[], writtenAt = 0): RollupRow[] {
   return out;
 }
 
+/** Spec 052: the inner gap of a bucket from which of its five minutes were active (flags[i] = minute bucket + 60·i had
+ *  events). Mirrors the `case()` in rollupQuery, which has no `sort` / `prev()`: a gap is two empty minutes (> 120 s)
+ *  between two active ones, so a 5-minute bucket holds at most one. Offsets in seconds from the bucket start. */
+export function bucketGap(f: readonly number[]): { start: number; end: number } | null {
+  if (f[0] === 1 && f[1] === 0 && f[2] === 0 && f[3] === 1) return { start: 0, end: 180 };
+  if (f[0] === 1 && f[1] === 0 && f[2] === 0 && f[3] === 0 && f[4] === 1) return { start: 0, end: 240 };
+  if (f[1] === 1 && f[2] === 0 && f[3] === 0 && f[4] === 1) return { start: 60, end: 240 };
+  return null;
+}
+
 const gap = (e: Ent, start: number, end: number): Gap => ({ worker_group: e.worker_group, input: e.input, asset: e.asset, start, end, gap_s: end - start });
 
 export function gapsFromMinutes(minuteRows: MinuteRow[]): Gap[] {
@@ -115,7 +125,41 @@ export function summaryFromRollup(rollup: RollupRow[]): Summary[] {
   }));
 }
 
-export type RollupVerdict = { use: true } | { use: false; reason: 'no-search' | 'disabled' | 'other-dataset' | 'wrong-target' | 'empty' | 'behind' | 'not-backfilled' };
+export type RollupVerdict = { use: true } | { use: false; reason: 'no-search' | 'disabled' | 'other-dataset' | 'wrong-target' | 'empty' | 'behind' };
+/** Spec 050: when alerts may start — oldest bucket plus lookback, minus the 600 s slack used in rollup_ok. */
+export const warmupEndsS = (oldestBucket: number, lookbackS: number) => oldestBucket + lookbackS - 600;
+/** Spec 063: a time as `YYYY-MM-DD HH:MM` in UTC (the warm-up end in messages; callers append " UTC"). */
+export const utcMinute = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace('T', ' ');
+/**
+ * Spec 063: whether the rollup is ready for rollup mode, i.e. pulse_state's `rollup_ok` would hold: the verdict says
+ * use (the newest bucket within the load's lag limit) and the oldest bucket inside the lookback is at least
+ * lookback − 600 s old. `rollupVerdict(...).use` checks the newest bucket only. `readyAtS` is when it gets there:
+ * from the lookback's oldest bucket (the history min when that aggregate is absent), from `nowS` for an empty rollup,
+ * and undefined for a rollup that cannot be used at all (missing, off, behind…).
+ */
+export function rollupReadiness(p: { verdict: RollupVerdict; lookbackOldest?: number; historyOldest?: number; nowS: number; lookbackS: number }): { ready: boolean; readyAtS?: number } {
+  if (!p.verdict.use) return p.verdict.reason === 'empty' ? { ready: false, readyAtS: warmupEndsS(p.nowS, p.lookbackS) } : { ready: false };
+  const oldest = p.lookbackOldest ?? p.historyOldest;
+  if (oldest === undefined) return { ready: false, readyAtS: warmupEndsS(p.nowS, p.lookbackS) };
+  const readyAtS = warmupEndsS(oldest, p.lookbackS);
+  return { ready: p.nowS >= readyAtS, readyAtS };
+}
+/**
+ * The oldest bucket the Learning notice may use. `rollup_ok` measures `min(bucket)` inside the saved search's
+ * LOOKBACK, not the history check's min (about 101 h). A hole can leave the lookback empty while that older bucket
+ * remains: `warmupEndsS` of the history min is already past, so the notice hides while every `rollup_ok` row is false.
+ * An empty lookback counts from `nowS` — alerts stay off until a bucket inside the window is lookback − 600 s old.
+ * A history min that still sits inside the lookback is used when the lookback aggregate is absent.
+ */
+export function warmupOldestS(p: {
+  historyOldest?: number; lookbackOldest?: number; nowS: number; lookbackS: number;
+}): number | undefined {
+  if (p.lookbackOldest !== undefined) return p.lookbackOldest;
+  // Buckets only older than the lookback: the rollup is behind, not learning. No Learning time (it would be "now" on
+  // every check and never arrive); Overview says Rollup behind.
+  if (p.historyOldest !== undefined && p.historyOldest < p.nowS - p.lookbackS) return undefined;
+  return p.historyOldest;
+}
 export function rollupVerdict(p: {
   saved?: { query?: string; schedule?: { enabled?: boolean } }; dataset: string;
   newestBucket?: number; oldestBucket?: number; nowS: number; lookbackS: number;
@@ -131,6 +175,5 @@ export function rollupVerdict(p: {
   if (!new RegExp(`export\\s+to\\s+lake\\s+${rollupDataset(p.dataset).replace(/[^\w]/g, '\\$&')}(?![\\w])`).test(q)) return { use: false, reason: 'wrong-target' };
   if (p.newestBucket === undefined) return { use: false, reason: 'empty' };
   if (p.nowS - p.newestBucket > maxLagS) return { use: false, reason: 'behind' };
-  if (p.oldestBucket === undefined || p.oldestBucket > p.nowS - p.lookbackS + 600) return { use: false, reason: 'not-backfilled' };
   return { use: true };
 }

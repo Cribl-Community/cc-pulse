@@ -117,7 +117,7 @@ export function Deploy({ group: fixedGroup, embedded }: DeployProps = {}) {
         {dsChoice === NEW && <TextField label="New dataset name" value={dsNew} onChange={setDsNew} placeholder="pulse_metrics_prod" />}
         {dataset && !dsValid && <Text variant="body-xs-normal" color="attention">Lowercase letters, digits and _ only; must start with a letter (2–63 chars).</Text>}
         {curFormat === 'json' && dataset === settings.dataset && <Alert appearance="info" title={`${settings.dataset} is stored as JSON`}>
-          <div className="stack-sm"><Text variant="body-sm-normal">{`Parquet is faster to query. A Lake dataset can't safely change format in place, so Pulse writes to a new Parquet dataset (${PARQUET_TARGET}) through a new destination, and switches reads to it. History in Pulse restarts there: assets leave learning after ${settings.learning.LEARN_MIN} active minutes, and incidents and availability refill over the following day. ${settings.dataset} keeps its data for its retention period.`}</Text>
+          <div className="stack-sm"><Text variant="body-sm-normal">{`Parquet is faster to query. A Lake dataset can't safely change format in place, so Pulse writes to a new Parquet dataset (${PARQUET_TARGET}) through a new destination, and switches reads to it. History in Pulse restarts there: senders leave learning after ${settings.learning.LEARN_MIN} active minutes, and incidents and availability refill over the following day. ${settings.dataset} keeps its data for its retention period.`}</Text>
             <div><Button size="sm" variant="secondary" onClick={moveToParquet}>Move to Parquet</Button></div></div></Alert>}
         {dsValid && isNewDs && <Text variant="body-xs-normal" color="subtle">{`${dataset} will be created in Lake (Parquet, Search v2, 30 days).`}</Text>}
         {dsValid && !READABLE_DATASETS.includes(dataset) && <Alert appearance="warning" title="Pulse can't read this dataset yet">
@@ -150,7 +150,7 @@ export function Deploy({ group: fixedGroup, embedded }: DeployProps = {}) {
         {prevDeploy && installed === PACK_VERSION && dataset === settings.dataset &&
           <Checkbox checked={full} onChange={() => setFull((f) => !f)}>{'Full re-deploy (pack, dataset and destination too)'}</Checkbox>}
         <div className="stack-sm"><Text variant="body-sm-semibold">What Pulse watches on these sources</Text>
-          <div className="row wrap"><Tag color="accent">Missing asset</Tag><Tag color="accent">Collective silence</Tag><Tag color="accent">Delayed data</Tag><Tag color="accent">Low volume</Tag><Tag color="accent">Clock ahead</Tag></div>
+          <div className="row wrap"><Tag color="accent">Missing sender</Tag><Tag color="accent">Collective silence</Tag><Tag color="accent">Delayed data</Tag><Tag color="accent">Low volume</Tag><Tag color="accent">Clock ahead</Tag></div>
           <Text variant="body-xs-normal" color="subtle">{`Pack ${PACK_ID} ${PACK_VERSION} also names senders when the host field is missing, and sends a few samples per source every 15 minutes for the Key Advisor on the Identity page.`}</Text></div>
       </div></Section>
       <div className={embedded ? 'span-12' : 'span-7'}><PlanRunner key={`${activeGroup}|${dataset}|${mode}|${picked.join(',')}|${full}`} title={`2 · Plan for ${activeGroup ?? '…'}`} steps={steps} onDone={() => void refresh()} /></div>

@@ -1,8 +1,10 @@
 /* The Setup page's one loader (spec 039 §2): demo data under plain `npm run dev`, the API otherwise. */
 import { api, items, kvGet, listGroups, listInputs, listPacks } from './api';
-import { PACK_ID, savedStatus, type Deployment } from './deploy';
+import { EARLIER_PULSE, PACK_ID, deployedBy, listSaved, loadSearchManifest, savedStatusOf, type Deployment } from './deploy';
+import { outdatedCount, savedDrift } from './outdated';
 import { setupFleet, type FleetData, type FleetGroup, type FleetSearch, type FleetSource } from './demo';
-import { hostMode } from './host';
+import { hostMode, hostOrigin } from './host';
+import { listTargets } from './channelsApi';
 import { loadSettings } from './settings';
 
 export type { FleetData, FleetGroup, FleetSearch, FleetSource };
@@ -27,16 +29,24 @@ export const SEARCH_LOOKUPS_PATH = '/m/default_search/system/lookups';
 
 async function readSearch(): Promise<FleetSearch> {
   const s = await loadSettings();
-  const [saved, lookups] = await Promise.all([
-    savedStatus(s).catch(() => []),
+  const [all, lookups, manifest, targetTypes] = await Promise.all([
+    listSaved().catch(() => []),
     api<{ items?: { id?: string }[] }>(SEARCH_LOOKUPS_PATH).then(items).catch(() => [] as { id?: string }[]),
+    loadSearchManifest().catch(() => null),
+    // Spec 059 D2: the targets' types build the derived route searches the way the plan does; a failed read leaves them out.
+    listTargets().then((ts) => Object.fromEntries(ts.map((t) => [t.id, t.type])) as Record<string, string>, () => null),
   ]);
+  const link = { origin: hostOrigin(), base: typeof window !== 'undefined' ? window.CRIBL_BASE_PATH : undefined };
+  const saved = savedStatusOf(s, all);
   const mine = saved.filter((x) => !x.extra && x.exists);
+  const deployed = manifest ? { deployedBy: deployedBy(manifest), deployedAt: manifest.at } : saved.some((x) => x.exists) ? { deployedBy: EARLIER_PULSE } : {};
   return {
     dataset: s.dataset, targets: s.notify.targets, schedules: mine.some((x) => x.enabled),
     // Like `saved`, count the app's own lookups, not every lookup on the Search group.
     saved: mine.length, lookups: lookups.filter((l) => APP_LOOKUPS.has(String(l.id ?? ''))).length,
-    outdated: saved.filter((x) => x.extra && x.exists).length,
+    // Spec 043 §1: classify's upgrade, edited and missing rows against deployments/search.
+    outdated: outdatedCount(savedDrift(s, all, manifest, targetTypes ? { targetTypes, link } : undefined)),
+    ...deployed,
   };
 }
 

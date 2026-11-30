@@ -26,7 +26,7 @@ t('valid searchLoad kept', normalizeSettings({ searchLoad: 'daily' }).searchLoad
 }
 t('hour 25 -> 7', normalizeSettings({ rollCall: { hour: 25, tz: 'UTC', allClear: false } }).rollCall.hour === 7);
 t('hour -1 -> 7', normalizeSettings({ rollCall: { hour: -1, tz: 'UTC', allClear: false } }).rollCall.hour === 7);
-t('valid rollCall kept', JSON.stringify(normalizeSettings({ rollCall: { hour: 0, tz: 'Europe/Paris', allClear: true } }).rollCall) === '{"hour":0,"tz":"Europe/Paris","allClear":true}');
+t('valid rollCall kept', JSON.stringify(normalizeSettings({ rollCall: { hour: 0, tz: 'Europe/Paris', allClear: true } }).rollCall) === '{"hour":0,"minute":0,"tz":"Europe/Paris","allClear":true}');
 t('empty tz defaulted', normalizeSettings({ rollCall: { hour: 5, tz: '  ', allClear: false } }).rollCall.tz.length > 0);
 t('daily -> off', effectiveRollup({ searchLoad: 'daily', rollup: 'auto' }) === 'off');
 t('standard passes rollup', effectiveRollup({ searchLoad: 'standard', rollup: 'auto' }) === 'auto');

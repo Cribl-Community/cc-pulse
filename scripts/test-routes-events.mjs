@@ -29,7 +29,7 @@ const tpls = (k) => ({ summary: R.alertEvent(0, k), slack: R.slackMessage(k, ORI
 // 1. The templates carry no opened-only sentence: the event's sentence comes from the row.
 for (const k of Object.keys(ID)) {
   for (const [name, tpl] of Object.entries(tpls(k))) {
-    t(`${k} ${name}: no hard-coded opened sentence`, !/stopped sending|assets at once|Silent \{\{|Check the source/.test(tpl));
+    t(`${k} ${name}: no hard-coded opened sentence`, !/stopped sending|senders at once|Silent \{\{|Check the source/.test(tpl));
   }
   t(`${k}: JSON summary reads lead_s`, JSON.parse(R.alertEvent(0, k).replace(/\{\{resultSet\[0\]\.(\w+)\}\}/g, (_, c) => (/^(criticality|crit_min|silent_min|tolerance_s|n_alerts|s_missing)$/.test(c) ? '1' : `<${c}>`))).summary.endsWith('<lead_s>'));
   t(`${k}: Slack and text read msg_s`, R.slackMessage(k).includes('{{resultSet[0].msg_s}}') && R.textMessage(k).includes('{{resultSet[0].msg_s}}'));
@@ -47,18 +47,18 @@ for (const rollup of ['off', 'auto']) {
     t(`[${rollup}] ${id}: resolved names what is back`, q.includes(k === 'missing' ? 'strcat("Resolved: ", asset_s, " is sending to ", input_s, " again", " after ", dur_t)' : 'strcat("Resolved: ", input_s, " is sending again", " after ", dur_t)'));
     t(`[${rollup}] ${id}: opened keeps today's sentence (default branch)`, k === 'missing'
       ? q.includes('strcat(asset_s, " stopped sending to ", input_s, " (", worker_group_s, ")")), 0, 120)')
-      : q.includes('" assets at once (", tostring(pct), "%)")), 0, 110)'));
+      : q.includes('" senders at once (", tostring(pct), "%)")), 0, 110)'));
     t(`[${rollup}] ${id}: msg_s adds the resolved tail and start time`, q.includes('" · "') && q.includes('"). Incident started ", strftime(toint(opened_at), "%Y-%m-%dT%H:%M:%SZ"), ".")') && /event == "opened", strcat\(lead_s, /.test(q));
     t(`[${rollup}] ${id}: duration rounds like formatDuration`, q.includes('dur_t = iff(dur_min < 60, strcat(tostring(dur_min), " min"), strcat(tostring(round(dur_min / 60, 1)), " h"))'));
     t(`[${rollup}] ${id}: reminder duration is ${k === 'missing' ? 'the silence' : 'time since opened'}`, q.includes(k === 'missing' ? 'iff(event == "reminder", todouble(silent_min) * 60, now() - todouble(opened_at))' : 'dur_min = round(max_of(now() - todouble(opened_at), 0) / 60, 0)'));
-    const summaryEs = k === 'missing' ? 'eventstats n_alerts = countif(__pad == 0)' : 'eventstats n_rows = countif(__pad == 0)';
+    const summaryEs = k === 'missing' ? 'summarize n_alerts = count()' : 'summarize n_rows = count()';
     t(`[${rollup}] ${id}: lead_s / msg_s before the run summary`, q.indexOf('msg_s = ') > 0 && q.indexOf('msg_s = ') < q.indexOf(summaryEs));
-    t(`[${rollup}] ${id}: under 4000 chars (${q.length})`, q.length < 4000);
+    t(`[${rollup}] ${id}: under 4200 chars (${q.length}; spec 056)`, q.length < 4200);
   }
   t(`[${rollup}] digest stays stateless (no lifecycle columns)`, !query(s, 'pulse_source_digest').includes('lead_s'));
 }
 t('window hours follow the lookback', query({ ...base, learning: { ...learning, LOOKBACK: '-48h' } }, 'pulse_alert_missing').includes('left the 48 h window'));
-t('remindH 4 + rollup auto: alert searches still under 4000', Object.values(ID).every((id) => query({ ...base, rollup: 'auto', notify: { ...base.notify, remindH: 4 } }, id).length < 4000));
+t('remindH 4 + rollup auto: alert searches still under 4200', Object.values(ID).every((id) => query({ ...base, rollup: 'auto', notify: { ...base.notify, remindH: 4 } }, id).length < 4200));
 
 // 3. Renders, with the column values the KQL above computes for each event (spec 030 §3 texts).
 const URL = 'https://org.cribl.cloud/search?job=1';

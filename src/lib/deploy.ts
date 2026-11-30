@@ -1,7 +1,9 @@
 import { api, items, runSearch, commitGroup, deployGroup, kvGet, kvPut, listDatasets, publishLookup, setPackVar, ApiError, type LakeDataset, type Row } from './api';
 import { savedSearches, rollupQuery, lookbackSeconds, ROLL_CALL_MESSAGE } from './kql';
-import { cadenceOf, normalizeLoad } from './cadence';
-import { rollupDataset, rollupMaxLagS, rollupVerdict, type RollupVerdict } from './rollup';
+import { apiBase } from './host';
+import { conflictFiles, editsIn, unpackCrbl, type PackEdit } from './packEdits';
+import { cadenceOf, chainStepS, normalizeLoad, routeKeepLastN, routeWindowS } from './cadence';
+import { rollupDataset, rollupMaxLagS, rollupReadiness, rollupVerdict, utcMinute, type RollupVerdict } from './rollup';
 import { loadClusters, loadInventory, loadRules, publishInventory } from './inventory';
 import { loadWindows, publishWindows } from './maintenance';
 import { defaultEvents, validDestination, type AppSettings } from './settings';
@@ -12,6 +14,10 @@ import { baseIdOf, defaultSearchId, defaultSearchQuery, defaultTargetOrder, effe
   type NotificationBody, type Route } from './routes';
 import { listTargets } from './channelsApi';
 import { MAX_SPAN_S } from './timescope';
+import { APP_VERSION } from './appVersion';
+import { hashOf, type ManifestObject, type ObjKind } from './drift';
+import { lookupCsv } from './lookupCsv';
+import { withBackup } from './backup';
 
 export { routeFilterFor };
 export { listTargets } from './channelsApi';
@@ -25,7 +31,13 @@ const SEARCH = '/m/default_search';
  *  `needs` (spec 016): ids of earlier steps this one depends on. When the user skips a failed step, the steps that
  *  need it are skipped too, instead of running against a half-built config (a route to a destination that isn't there). */
 /** `lines`: extra plan lines under the detail, e.g. one per notification the step writes (spec 035). */
-export type Step = { id: string; title: string; detail: string; lines?: string[]; volatile?: boolean; needs?: string[]; run: () => Promise<string> };
+/** `skippable`: the step can be skipped while pending or running, and a skip or a failure does not fail the plan
+ *  (plan.ts). The text says what skipping it means (spec 043 §6: the rollup backfill). */
+/** `always` (spec 062 D4): the step runs even after a failed or skipped step it needs (the Search record, which notes
+ *  the failure), and retryLane runs it again whenever the retry ran a step of its lane. Only a needed `gate` step
+ *  holds it: the backup (spec 043 §7, no backup, no write). */
+export type Step = { id: string; title: string; detail: string; lines?: string[]; volatile?: boolean; needs?: string[]; skippable?: string; always?: true;
+  gate?: true; run: () => Promise<string> };
 
 const quote = (s: string) => `'${s.replace(/'/g, "\\'")}'`;
 
@@ -39,6 +51,23 @@ async function uploadPack(group: string): Promise<string> {
   // Spec 016: the same version is not re-uploaded (Stream refuses an upgrade to the installed version). The variables
   // are still set, so a re-deploy keeps doing its job: the worker group name and the asset keys.
   let kept = installed?.version === PACK_VERSION;
+  let edits = 0;
+  let unreadable: string | undefined;
+  if (!kept && installed) {
+    try { edits = await editsOnGroup(group); }
+    catch (e) { unreadable = e instanceof Error ? e.message : String(e); }
+  }
+  if (unreadable !== undefined) {
+    // Fail closed (spec 043 D7): edits that can't be read may still be there, so the pack is kept, not replaced.
+    const n = await setPulseVars(group);
+    return `pack ${installed?.version ?? PACK_VERSION} kept: its edits on the group could not be read (${unreadable}), not upgraded` +
+      `${n ? `, ${n} sender key rule(s) restored` : ''}. Check that Pulse may read /m/${group}/packs/${PACK_ID}/export, then deploy again.`;
+  }
+  if (edits > 0) {
+    // Spec 043 D7: an edited pack is not replaced; Pulse's own variables are still set and the lane goes on.
+    const n = await setPulseVars(group);
+    return `pack ${installed?.version ?? PACK_VERSION} kept: edited on the group (${edits} change${edits === 1 ? '' : 's'}), not upgraded${n ? `, ${n} sender key rule(s) restored` : ''}`;
+  }
   if (!kept) {
     const blob = await (await fetch(`${import.meta.env.BASE_URL}cribl-pulse.crbl`)).blob();
     const up = await api<{ source: string }>(`/m/${group}/packs?filename=cribl-pulse.crbl`, {
@@ -48,13 +77,62 @@ async function uploadPack(group: string): Promise<string> {
       else await api(`/m/${group}/packs`, { method: 'POST', json: { source: up.source, id: PACK_ID } });
     } catch (e) { if (!installed || !sameVersion(e)) throw e; kept = true; }
   }
-  await setPackVar(group, PACK_ID, 'PULSE_WORKER_GROUP', 'string', quote(group), 'Set by Pulse app');
-  // An upgrade resets pack variables to the shipped defaults; app KV keys/<group> holds the asset keys the user chose.
-  const keys = await kvGet<Record<string, string>>(`keys/${group}`, {});
-  if (Object.keys(keys).length) await setPackVar(group, PACK_ID, 'PULSE_KEYS', 'object', JSON.stringify(keys), 'Asset key per source (set by the Pulse app)');
+  const nKeys = await setPulseVars(group);
   const what = kept ? `pack ${PACK_VERSION} already installed, kept` : `${installed ? 'pack upgraded to' : 'pack installed,'} ${PACK_VERSION}`;
-  return `${what}${Object.keys(keys).length ? `, ${Object.keys(keys).length} asset key rule(s) restored` : ''}`;
+  return `${what}${nKeys ? `, ${nKeys} sender key rule(s) restored` : ''}`;
 }
+
+/** Replace on purpose (spec 043 §9): the shipped pack over whatever is on the group, then Pulse's variables again. */
+export async function upgradePackOnGroup(group: string): Promise<string> {
+  const blob = await (await fetch(`${import.meta.env.BASE_URL}cribl-pulse.crbl`)).blob();
+  const up = await api<{ source: string }>(`/m/${group}/packs?filename=cribl-pulse.crbl`, {
+    method: 'PUT', body: blob, headers: { 'Content-Type': 'application/octet-stream' } });
+  await api(`/m/${group}/packs/${PACK_ID}`, { method: 'PATCH', json: { source: up.source } });
+  const n = await setPulseVars(group);
+  return `pack upgraded to ${PACK_VERSION}, edits replaced${n ? `, ${n} sender key rule(s) restored` : ''}`;
+}
+
+/** Sets PULSE_WORKER_GROUP and, from app KV, PULSE_KEYS (an upgrade resets pack variables to the shipped defaults). */
+async function setPulseVars(group: string): Promise<number> {
+  await setPackVar(group, PACK_ID, 'PULSE_WORKER_GROUP', 'string', quote(group), 'Set by Pulse app');
+  const keys = await kvGet<Record<string, string>>(`keys/${group}`, {});
+  const n = Object.keys(keys).length;
+  if (n) await setPackVar(group, PACK_ID, 'PULSE_KEYS', 'object', JSON.stringify(keys), 'Sender key per source (set by the Pulse app)');
+  return n;
+}
+
+/** Number of user edits of the installed pack on the group (0 = unedited). merge_safe answers 200 when nothing
+ *  conflicts, 409 with the conflicting files otherwise; only those files are compared (default_only vs merge). */
+async function editsOnGroup(group: string): Promise<number> {
+  return (await groupPackEdits(group)).length;
+}
+
+/** Spec 043 §4/§9: the user's edits of the installed pack on a group, each tagged with the group ([] = unedited).
+ *  GET only: export?mode=merge_safe, then the default_only and merge exports on a 409. Fails closed: only a 2xx from
+ *  merge_safe means "as shipped". Any other status (a 403 when the grant is missing, a 500) and any error while reading
+ *  or unpacking the exports throws, so the caller never takes an unreadable pack for an unedited one. */
+export async function groupPackEdits(group: string): Promise<GroupPackEdit[]> {
+  const base = `${apiBase()}/m/${group}/packs/${PACK_ID}/export`;
+  const res = await fetch(`${base}?mode=merge_safe`);
+  if (res.ok) return [];
+  if (res.status !== 409) throw new Error(`export?mode=merge_safe: ${res.status}`);
+  const files = conflictFiles(await res.text());
+  const get = async (url: string) => {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`${url.slice(url.lastIndexOf('/') + 1)}: ${r.status}`);
+    const what = url.slice(url.lastIndexOf('/') + 1);
+    let files: Record<string, string>;
+    try { files = await unpackCrbl(await r.arrayBuffer()); }
+    catch (e) { throw new Error(`${what}: unreadable export (${e instanceof Error ? e.message : String(e)})`); }
+    // A pack export always holds files; none means the answer was not a .crbl (an HTML error page, a truncated body).
+    if (!Object.keys(files).length) throw new Error(`${what}: unreadable export (no files)`);
+    return files;
+  };
+  const shipped = await get(`${apiBase()}/m/${group}/packs/${PACK_ID}/export?mode=default_only`);
+  const merged = await get(`${apiBase()}/m/${group}/packs/${PACK_ID}/export?mode=merge`);
+  return editsIn(shipped, merged, files).map((e) => ({ ...e, group }));
+}
+export type GroupPackEdit = PackEdit & { group: string };
 
 /** 409 "already exists" from a create call — the object is there, which is what we wanted. */
 const alreadyExists = (e: unknown) => e instanceof ApiError && e.status === 409;
@@ -152,28 +230,54 @@ async function upsertRoute(group: string, filter: string, s: AppSettings) {
 
 /** Commit, then deploy, as two steps (spec 016): a failed deploy is retried with the commit already made, instead of
  *  committing again (which has nothing new to commit). Nothing new to commit is not an error: the plan carries on. */
-function commitSteps(group: string, message: string): Step[] {
-  let commit: string | undefined;
+/** `group` can be read at run time (a restored pack's group comes from its backup slot; undefined = nothing to commit).
+ *  `needs`: the step(s) whose writes the commit carries (the pack PATCH of a replace or a restore). */
+export function commitSteps(group: string | (() => Promise<string | undefined>), message: string, o: { needs?: string[]; label?: string } = {}): Step[] {
+  let commit: string | undefined, g: string | undefined;
+  const name = o.label ?? (typeof group === 'string' ? group : 'the pack');
   return [
-    { id: 'commit', title: 'Commit', detail: `group ${group}: ${message}`,
-      run: async () => { commit = await commitGroup(group, message); return commit ? `committed ${commit.slice(0, 8)}` : 'nothing new to commit'; } },
-    { id: 'deploy', title: 'Deploy', detail: `push group ${group}'s committed config to its workers`, needs: ['commit'],
-      run: async () => { if (!commit) return `nothing new to deploy (if an earlier deploy did not finish, deploy ${group} in Stream)`;
-        await deployGroup(group, commit); return `deployed ${commit.slice(0, 8)}`; } },
+    { id: 'commit', title: 'Commit', detail: `group ${name}: ${message}`, ...(o.needs ? { needs: o.needs } : {}),
+      run: async () => {
+        g = typeof group === 'string' ? group : await group();
+        if (!g) { commit = undefined; return 'nothing new to commit'; }
+        commit = await commitGroup(g, message); return commit ? `committed ${commit.slice(0, 8)}` : 'nothing new to commit'; } },
+    { id: 'deploy', title: 'Deploy', detail: `push group ${name}'s committed config to its workers`, needs: ['commit'],
+      run: async () => { if (!commit || !g) return `nothing new to deploy (if an earlier deploy did not finish, deploy ${g ?? name} in Stream)`;
+        await deployGroup(g, commit); return `deployed ${commit.slice(0, 8)}`; } },
   ];
 }
 
 /** What app KV deployments/<group> holds. `dataset` and `destination` are recorded since spec 016 (older records
  *  don't have them). `inputs` is empty when every source is watched. */
-export type Deployment = { group: string; inputs: string[]; filter: string; at: string; pack: string; dataset?: string; destination?: string };
+export type Deployment = { group: string; inputs: string[]; filter: string; at: string; pack: string; dataset?: string; destination?: string;
+  /** Spec 043: the Pulse version that wrote the record (absent before 043) and the group's commit before the deploy. */
+  app?: string; prevCommit?: string | null };
+
+/** Spec 043 §1: who deployed a record. A record without `app` was written before 043, by an earlier Pulse. */
+export const EARLIER_PULSE = 'an earlier Pulse';
+export const deployedBy = (rec: { app?: unknown } | null | undefined): string =>
+  typeof rec?.app === 'string' && rec.app ? `Pulse ${rec.app}` : EARLIER_PULSE;
+
+/** The commit a group runs (`configVersion` of GET /master/groups/<id>); undefined when it can't be read. */
+export async function groupCommit(group: string): Promise<string | undefined> {
+  try {
+    const g = items<{ id?: string; configVersion?: unknown }>(await api(`/master/groups/${group}`))[0];
+    return typeof g?.configVersion === 'string' && g.configVersion ? g.configVersion : undefined;
+  } catch { return undefined; }
+}
 
 const routeSteps = (group: string, inputs: string[], s: AppSettings, message: string): Step[] => {
   const filter = routeFilterFor(inputs, s.routeFilter);
+  // Read once, before this plan commits or deploys anything (a retry of the route step keeps the first value).
+  let prevCommit: string | undefined, prevRead = false;
   return [
-    { id: 'route', title: `Route ${ROUTE_ID}`, detail: `top of routing table, final=false, filter: ${filter}`, volatile: true, needs: ['dest'], run: () => upsertRoute(group, filter, s) },
+    { id: 'route', title: `Route ${ROUTE_ID}`, detail: `top of routing table, final=false, filter: ${filter}`, volatile: true, needs: ['dest'], run: async () => {
+      if (!prevRead) { prevCommit = await groupCommit(group); prevRead = true; }
+      return upsertRoute(group, filter, s); } },
     ...commitSteps(group, message),
     { id: 'record', title: 'Record deployment', detail: 'app KV deployments/' + group, needs: ['route', 'deploy'], run: async () => {
-      const rec: Deployment = { group, inputs, filter, at: new Date().toISOString(), pack: PACK_VERSION, dataset: s.dataset, destination: s.destination };
+      const rec: Deployment = { group, inputs, filter, at: new Date().toISOString(), pack: PACK_VERSION, dataset: s.dataset, destination: s.destination,
+        app: APP_VERSION, prevCommit: prevCommit ?? null };
       await kvPut(`deployments/${group}`, rec); return 'saved'; } },
   ];
 };
@@ -182,7 +286,7 @@ const sourcesLabel = (inputs: string[]) => inputs.join(', ') || 'all sources';
 
 export function deployPlan(group: string, inputs: string[], s: AppSettings): Step[] {
   return [
-    { id: 'pack', title: `Install / upgrade pack ${PACK_ID} ${PACK_VERSION}`, detail: `group ${group}, sets PULSE_WORKER_GROUP='${group}', keeps the asset keys you chose`, run: () => uploadPack(group) },
+    { id: 'pack', title: `Install / upgrade pack ${PACK_ID} ${PACK_VERSION}`, detail: `group ${group}, sets PULSE_WORKER_GROUP='${group}', keeps the sender keys you chose`, run: () => uploadPack(group) },
     { id: 'dataset', title: `Lake dataset ${s.dataset}`, detail: 'Parquet + Search v2, 30 days — created only if missing (an existing dataset keeps its format)', run: () => ensureDataset(s.dataset) },
     { id: 'dataset5m', title: `Lake dataset ${rollupDataset(s.dataset)}`, detail: 'the 5-minute rollup, same format as the raw dataset — created only if missing', run: () => ensureRollupDataset(s) },
     { id: 'dest', title: `Destination ${s.destination}`, detail: `cribl_lake → ${s.dataset}, 60 s file roll`, run: () => ensureDestination(group, s) },
@@ -226,12 +330,12 @@ export function keyPlan(group: string, input: string, spec: string, current: Rec
   const next = nextKeys(current, input, spec);
   const n = Object.keys(next).length;
   return [
-    { id: 'keys', title: `Asset key for ${keyIdOf(input)}: ${spec || 'auto'}`, volatile: true, detail: `pack variable PULSE_KEYS on ${group} (${n} source rule${n === 1 ? '' : 's'})`,
+    { id: 'keys', title: `Sender key for ${keyIdOf(input)}: ${spec || 'auto'}`, volatile: true, detail: `pack variable PULSE_KEYS on ${group} (${n} source rule${n === 1 ? '' : 's'})`,
       run: async () => {
-        await setPackVar(group, PACK_ID, 'PULSE_KEYS', 'object', JSON.stringify(next), 'Asset key per source (set by the Pulse app)');
+        await setPackVar(group, PACK_ID, 'PULSE_KEYS', 'object', JSON.stringify(next), 'Sender key per source (set by the Pulse app)');
         await kvPut(`keys/${group}`, next); return 'variable set';
       } },
-    ...commitSteps(group, `Pulse: asset key for ${keyIdOf(input)} = ${spec || 'auto'}`),
+    ...commitSteps(group, `Pulse: sender key for ${keyIdOf(input)} = ${spec || 'auto'}`),
   ];
 }
 
@@ -239,14 +343,20 @@ export function keyPlan(group: string, input: string, spec: string, current: Rec
 export type Override = { input: string; asset: string; action: 'mute' | 'threshold' | 'ack'; max_gap_s: number; until?: string; ack_seen?: number; note?: string };
 export const loadOverrides = () => kvGet<Override[]>('overrides', []);
 
-export async function publishOverrides(list: Override[]) {
-  const now = Date.now();
-  const live = list.filter((o) => !o.until || Date.parse(o.until) > now);
+/** The header and rows of pulse_overrides.csv for these overrides at `now` (ms). Pure (spec 043 §3 compares it). */
+export function overridesTable(list: Override[], now = Date.now()): { header: string[]; rows: unknown[][] } {
+  const live = (Array.isArray(list) ? list : []).filter((o) => !o.until || Date.parse(o.until) > now);
   // until_s is checked by the KQL too, so an override expires on time even if nobody republishes the lookup.
-  await publishLookup('pulse_overrides.csv', ['input', 'asset', 'action', 'max_gap_s', 'until_s', 'ack_seen', 'note'],
-    [['__example__', '__example__', 'none', 0, 0, 0, 'template'],
-      ...live.map((o) => [o.input, o.asset, o.action, o.max_gap_s, o.until ? Math.floor(Date.parse(o.until) / 1000) : 0, o.ack_seen ?? 0, o.note])],
-    'Pulse overrides (managed by the Pulse app)');
+  const header = ['input', 'asset', 'action', 'max_gap_s', 'until_s', 'ack_seen', 'note'];
+  const rows: unknown[][] = [['__example__', '__example__', 'none', 0, 0, 0, 'template'],
+    ...live.map((o) => [o.input, o.asset, o.action, o.max_gap_s, o.until ? Math.floor(Date.parse(o.until) / 1000) : 0, o.ack_seen ?? 0, o.note])];
+  return { header, rows };
+}
+
+export async function publishOverrides(list: Override[]) {
+  const { header, rows } = overridesTable(list);
+  await publishLookup('pulse_overrides.csv', header, rows, 'Pulse overrides (managed by the Pulse app)');
+  return lookupCsv(header, rows); // the CSV text that was uploaded (spec 043 manifest)
 }
 
 export async function setOverride(o: Override | { input: string; asset: string; remove: true }) {
@@ -265,8 +375,23 @@ export const ackOverride = (e: { input: string; asset: string; last_seen: number
 export type SavedStatus = { id: string; desc: string; enabled: boolean; cron: string; exists: boolean; extra?: boolean };
 type Saved = { id: string; schedule?: { enabled?: boolean; cronSchedule?: string } };
 
+/** Every saved search on the Search group (one GET), full bodies. */
+export const listSaved = async (): Promise<(Saved & Record<string, unknown>)[]> => items<Saved & Record<string, unknown>>(await api(`${SEARCH}/search/saved`));
+
+/** The body alertsPlan writes for a saved-search definition (spec 043: the same body is hashed into the manifest). */
+export function savedBodyFor(s: AppSettings, d: { id: string; desc: string; query: string; cron: string; earliest?: string; latest?: string; keepLastN?: number }, enabled = true) {
+  const tz = cadenceOf(normalizeLoad(s.searchLoad), s.rollCall).tz;
+  return {
+    id: d.id, name: d.id, description: d.desc, isPrivate: false, query: d.query, earliest: d.earliest ?? s.learning.LOOKBACK,
+    latest: d.latest ?? 'now', sampleRate: 1, schedule: { enabled, cronSchedule: d.cron, tz, keepLastN: d.keepLastN ?? 2, emptyNotifications: {}, emptyAdvanced: {} } };
+}
+
 export async function savedStatus(s: AppSettings): Promise<SavedStatus[]> {
-  const all = items<Saved>(await api(`${SEARCH}/search/saved`));
+  return savedStatusOf(s, await listSaved());
+}
+
+/** savedStatus over a saved-search list already read (listSaved). */
+export function savedStatusOf(s: AppSettings, all: Saved[]): SavedStatus[] {
   const row = (d: { id: string; desc: string; cron: string }, extra?: boolean): SavedStatus => { const x = all.find((a) => a.id === d.id);
     return { id: d.id, desc: d.desc, exists: !!x, enabled: !!x?.schedule?.enabled, cron: x?.schedule?.cronSchedule ?? d.cron, ...(extra ? { extra: true } : {}) }; };
   const main = savedSearches(s);
@@ -277,61 +402,132 @@ export async function savedStatus(s: AppSettings): Promise<SavedStatus[]> {
 }
 
 /** The lookups every Pulse search joins on. Search rejects a query (500 "Unknown lookup table name") until they exist. */
-export function lookupSteps(): Step[] {
+/** `record` (spec 043): called with each lookup's id and the exact CSV text uploaded, once the upload succeeded. */
+export function lookupSteps(record?: (kind: ObjKind, id: string, body: unknown) => void): Step[] {
+  const rec = (id: string, csv: string) => record?.('lookup', id, csv);
   return [
     { id: 'lookup', title: 'Lookup pulse_overrides.csv', detail: 'mutes, thresholds and acknowledgements from app KV',
-      run: async () => { const list = await loadOverrides(); await publishOverrides(list); return `published ${list.length} override(s)`; } },
-    { id: 'assets', title: 'Lookup pulse_assets.csv', detail: 'owners, criticality and HA clusters (Assets and Policies pages)',
-      run: async () => { const [inv, cl, rules] = await Promise.all([loadInventory(), loadClusters(), loadRules()]); await publishInventory(inv, cl, rules); return `published ${Object.keys(inv).length} asset(s)`; } },
+      run: async () => { const list = await loadOverrides(); rec('pulse_overrides.csv', await publishOverrides(list)); return `published ${list.length} override(s)`; } },
+    { id: 'assets', title: 'Lookup pulse_assets.csv', detail: 'owners, criticality and HA clusters (Senders and Policies pages)',
+      run: async () => { const [inv, cl, rules] = await Promise.all([loadInventory(), loadClusters(), loadRules()]); rec('pulse_assets.csv', await publishInventory(inv, cl, rules)); return `published ${Object.keys(inv).length} sender(s)`; } },
     { id: 'maint', title: 'Lookup pulse_maintenance.csv', detail: 'maintenance windows (Policies page)',
-      run: async () => { const w = await loadWindows(); await publishWindows(w); return `published ${w.length} window(s)`; } },
+      run: async () => { const w = await loadWindows(); rec('pulse_maintenance.csv', await publishWindows(w)); return `published ${w.length} window(s)`; } },
   ];
+}
+
+/** App KV `deployments/search` (spec 043 D1): what the last Search deploy wrote, with a hash per object. */
+export type SearchDeployment = { app: string; at: string; load: string; rollCall: AppSettings['rollCall'] | null; dataset: string;
+  rollupMode: 'rollup' | 'raw'; settings: AppSettings; objects: ManifestObject[];
+  /** The deploy's schedules switch (Setup's `schedulesOn`, alertsPlan's `enabled`): the saved searches' schedule.enabled.
+   *  Optional: records written before it was added lack it (desiredSaved infers it from the hashes then). */
+  enabled?: boolean;
+  /** Spec 062 D4: the run that wrote this record had a failed step. `failedAt` is the first failed step's id,
+   *  `failedMsg` its error; `prevApp` is the version of the last complete deploy (the upgrade banner starts there). */
+  partial?: true; failedAt?: string; failedMsg?: string; prevApp?: string };
+export const SEARCH_MANIFEST_KEY = 'deployments/search';
+/** The `deployments/search` record, or null when there is none (installed before 043, or never deployed). */
+export async function loadSearchManifest(): Promise<SearchDeployment | null> {
+  const r = await kvGet<SearchDeployment | null>(SEARCH_MANIFEST_KEY, null);
+  return r && typeof r === 'object' && Array.isArray((r as { objects?: unknown }).objects) ? r : null;
 }
 
 /** What the Alerts plan knows about the rollup: the saved search and the dataset's oldest/newest bucket (epoch s). */
 export type RollupContext = { saved?: { query?: string; schedule?: { enabled?: boolean } }; newestBucket?: number; oldestBucket?: number; nowS: number;
-  /** ids of the saved searches that exist; when known, a search the load turns off and that is absent gets no step */ existing?: string[] };
+  /** ids of the saved searches that exist; when known, a search the load turns off and that is absent gets no step */ existing?: string[];
+  /** Spec 062 D5: the check's search failed or timed out (its error). Nothing is known about the rollup then. */
+  failed?: string;
+  /** The mode the last Search deploy recorded (deployments/search rollupMode), when there is a record. */
+  recordedMode?: 'rollup' | 'raw';
+  /** Spec 063: min(bucket) inside LOOKBACK (epoch s), the bucket pulse_state's rollup_ok measures. */
+  lookbackOldest?: number };
+
+/** Spec 062 D5: a check that failed while a mode is recorded keeps that mode (no verdict, no prime). Only an explicit
+ *  verdict (missing, off, wrong dataset, behind) moves the searches to raw. Without a record the old reading holds:
+ *  a failed read is "nothing there" (a first install, where the rollup dataset may not exist yet). */
+export const keptMode = (ctx?: RollupContext): 'rollup' | 'raw' | undefined => (ctx?.failed ? ctx.recordedMode : undefined);
 
 /** Spec 026: the alert searches read the rollup only when the setting is 'auto' and the verdict says use. Without a
- *  context nothing is known about the rollup, so they stay on raw. The backfill is due when the rollup has no bucket
- *  older than the lookback. */
-export function rollupDecision(s: AppSettings, ctx?: RollupContext): { rollup: boolean; backfill: boolean; verdict?: RollupVerdict } {
+ *  context nothing is known about the rollup, so they stay on raw. Spec 050: prime once when the rollup has no bucket. */
+export function rollupDecision(s: AppSettings, ctx?: RollupContext): { rollup: boolean; backfill: boolean; verdict?: RollupVerdict;
+  /** Spec 063: when the rollup is (or would be) a lookback old, and whether it already is (pulse_state's rollup_ok). */
+  readyAtS?: number; ready?: boolean;
+  /** Spec 063 D1: raw is recorded and the rollup is not ready yet, so the searches stay on raw (alerts keep running). */
+  keptRaw?: boolean } {
   if (!ctx || s.rollup !== 'auto') return { rollup: false, backfill: false };
+  const kept = keptMode(ctx);
+  if (kept) return { rollup: kept === 'rollup', backfill: false };
   const lookbackS = lookbackSeconds(s.learning.LOOKBACK);
   // Spec 033: the lag limit follows the search load (Hourly 4800 s), not Standard's 1500 s.
   const verdict = rollupVerdict({ saved: ctx.saved, dataset: s.dataset, newestBucket: ctx.newestBucket, oldestBucket: ctx.oldestBucket, nowS: ctx.nowS, lookbackS,
     maxLagS: rollupMaxLagS(normalizeLoad(s.searchLoad)) });
-  return { rollup: verdict.use, verdict, backfill: ctx.oldestBucket === undefined || ctx.oldestBucket > ctx.nowS - lookbackS };
+  const { ready, readyAtS } = rollupReadiness({ verdict, lookbackOldest: ctx.lookbackOldest, historyOldest: ctx.oldestBucket, nowS: ctx.nowS, lookbackS });
+  // Spec 063 D1: never trade working raw alerts for a warming rollup. A raw record and a rollup that is current but
+  // not yet a lookback old (or still empty) keep raw; the switch waits for a deploy once it is ready (the nudge).
+  // Spec 066: a first install too (no record): Auto starts on raw and is offered the switch once the rollup is ready,
+  // so a not-ready rollup is never published and alerts never pause for the warm-up (043 §6's day-one rule is gone).
+  const keptRaw = !ready && (verdict.use || verdict.reason === 'empty');
+  return { rollup: verdict.use && !keptRaw, verdict, readyAtS, ready, ...(keptRaw ? { keptRaw } : {}), backfill: ctx.oldestBucket === undefined };
 }
 
-/** Reads the rollup's state for the Alerts plan. Failures (no dataset yet, no search) read as "nothing there". */
+/** Spec 062 D5: the rollup check's search gets 180 s (60 s and 120 s timed out on a busy Search). */
+export const ROLLUP_CHECK_TIMEOUT_MS = 180_000;
+
+/** The rollup mode deployments/search records, or undefined (no record, or one without a mode). */
+export async function recordedRollupMode(): Promise<'rollup' | 'raw' | undefined> {
+  const r = await kvGet<Partial<SearchDeployment> | null>(SEARCH_MANIFEST_KEY, null);
+  const m = r && typeof r === 'object' ? r.rollupMode : undefined;
+  return m === 'rollup' || m === 'raw' ? m : undefined;
+}
+
+/** Reads the rollup's state for the Alerts plan. A failed or timed-out search is reported in `failed`, with the
+ *  recorded mode (spec 062 D5); rollupDecision keeps that mode. Without a record it reads as "nothing there". */
 export async function loadRollupContext(s: AppSettings): Promise<RollupContext> {
   const nowS = Math.floor(Date.now() / 1000);
   let existing: string[] | undefined;
   const list = await api<{ items?: Saved[] }>(`${SEARCH}/search/saved`).then((r) => { existing = items<Saved & { id: string }>(r).map((x) => x.id); return r; }, () => ({}));
   const saved = items<Saved & { query?: string }>(list).find((x) => x.id === 'pulse_rollup');
-  let oldestBucket: number | undefined, newestBucket: number | undefined;
+  let oldestBucket: number | undefined, newestBucket: number | undefined, lookbackOldest: number | undefined, failed: string | undefined;
+  const lookbackS = lookbackSeconds(s.learning.LOOKBACK);
   try {
-    const [r] = await runSearch(`dataset="${rollupDataset(s.dataset)}" | summarize oldest=min(_time), newest=max(_time)`,
-      `-${lookbackSeconds(s.learning.LOOKBACK) + s.learning.MAX_GAP + 600}s`, 'now', 120_000, 1);
+    // Spec 063: also min(bucket) inside LOOKBACK (extend-then-min, as fetchRollupCheck), the bucket rollup_ok measures.
+    const [r] = await runSearch(`dataset="${rollupDataset(s.dataset)}"
+| extend lookback_bucket = iff(_time >= now() - ${lookbackS}, _time, null)
+| summarize oldest=min(_time), newest=max(_time), lookback_oldest=min(lookback_bucket)`,
+      // Spec 050: as far back as the app's rollup check, not just the lookback. A rollup that stalled more than a
+      // lookback ago must read as `behind` (stay on raw, no prime), not as an empty rollup to prime and wait on.
+      // eslint-disable-next-line no-use-before-define
+      rollupCheckEarliest(s), 'now', ROLLUP_CHECK_TIMEOUT_MS, 1);
     const n = (v: unknown) => { const x = Number(v); return v === null || v === undefined || !Number.isFinite(x) ? undefined : x > 1e11 ? x / 1000 : x; };
-    oldestBucket = n(r?.oldest); newestBucket = n(r?.newest);
-  } catch { /* no rollup dataset yet */ }
-  return { saved, oldestBucket, newestBucket, nowS, existing };
+    oldestBucket = n(r?.oldest); newestBucket = n(r?.newest); lookbackOldest = n(r?.lookback_oldest);
+  } catch (e) { failed = (e instanceof Error ? e.message : String(e)).slice(0, 300) || 'the search failed'; }
+  // Spec 063 D1: the recorded mode is read on success too: a raw record keeps raw over a rollup that is not ready.
+  const recordedMode = await recordedRollupMode().catch(() => undefined);
+  const mode = recordedMode ? { recordedMode } : {};
+  if (failed === undefined) return { saved, oldestBucket, newestBucket, nowS, existing, ...mode, ...(lookbackOldest !== undefined ? { lookbackOldest } : {}) };
+  return { saved, oldestBucket, newestBucket, nowS, existing, failed, ...mode };
 }
 
-/** Spec 026 rollup check: one cheap job (newest/oldest bucket) and the saved-search list. A failed read counts as
- *  "nothing there", so the verdict falls back to raw. It reaches back as far as any history read does (the gap ledger
+/** Spec 026 rollup check: one cheap job (newest/oldest bucket) and the saved-search list. A failed read comes back
+ *  with `failed` set (spec 062 D5: the caller keeps its last verdict rather than reading an empty rollup). It reaches back as far as any history read does (the gap ledger
  *  of the longest range: two MAX_SPAN_S periods plus MAX_GAP, and an hour of slack), so `oldest` tells the history
- *  reads whether the rollup covers them; the verdict itself only needs the lookback. */
+ *  reads whether the rollup covers them. `lookback_oldest` is min(bucket) inside LOOKBACK — the same bucket
+ *  pulse_state's `rollup_ok` measures (that search's earliest is LOOKBACK). The history min can be days older, and
+ *  after a hole it must not be used as the Learning time. */
 export const rollupCheckEarliest = (s: AppSettings) => `-${2 * MAX_SPAN_S + s.learning.MAX_GAP + 3600}s`;
 
-export async function fetchRollupCheck(s: AppSettings): Promise<{ rows: Row[]; saved?: Saved & { query?: string } }> {
+export async function fetchRollupCheck(s: AppSettings): Promise<{ rows: Row[]; saved?: Saved & { query?: string }; failed?: string }> {
+  const lookbackS = lookbackSeconds(s.learning.LOOKBACK);
+  // extend-then-min, same as the pack's lag columns: min() ignores nulls, so an empty lookback yields null rather than the older history bucket.
+  const q = `dataset="${rollupDataset(s.dataset)}"
+| extend lookback_bucket = iff(bucket >= now() - ${lookbackS}, bucket, null)
+| summarize newest=max(bucket), oldest=min(bucket), lookback_oldest=min(lookback_bucket)`;
+  // Spec 062 D5: 180 s, and a failed or timed-out search says so (`failed`) instead of reading as an empty rollup.
+  let failed: string | undefined;
   const [rows, list] = await Promise.all([
-    runSearch(`dataset="${rollupDataset(s.dataset)}" | summarize newest=max(bucket), oldest=min(bucket)`, rollupCheckEarliest(s), 'now', 60_000, 1).catch((): Row[] => []),
+    runSearch(q, rollupCheckEarliest(s), 'now', ROLLUP_CHECK_TIMEOUT_MS, 1).catch((e: unknown): Row[] => { failed = e instanceof Error ? e.message : String(e); return []; }),
     api<{ items?: Saved[] }>(`${SEARCH}/search/saved`).catch(() => ({})),
   ]);
-  return { rows, saved: items<Saved & { id?: string; query?: string }>(list).find((x) => x.id === 'pulse_rollup') };
+  return { rows, saved: items<Saved & { id?: string; query?: string }>(list).find((x) => x.id === 'pulse_rollup'), ...(failed !== undefined ? { failed } : {}) };
 }
 
 /** The default targets, in spec 035 ID order: system_email first when recipients are set, then the chosen ones; no
@@ -360,10 +556,58 @@ export function disabledNotification<T extends { status?: unknown }>(cur: T): Om
   return { ...rest, disabled: true };
 }
 
+/** Spec 050: the one-hour rollup prime step's title and what skipping it means. */
+export const BACKFILL_TITLE = 'Prime the rollup (last hour, one-off)';
+export const BACKFILL_SKIP = 'the rollup fills itself; alerts start once it is 24 h old';
+
+/** Spec 059 D1: how alertsPlan builds the searches a notifying parent's notifications read (routingMode vt_results):
+ *  one per route, the default route, their slot copies and native PagerDuty firing copies. Pure, so the drift check
+ *  (outdated.ts desiredDerived) builds exactly the bodies the plan writes. */
+export function derivedBuilders(s: AppSettings) {
+  const load = normalizeLoad(s.searchLoad);
+  const routes = s.notify.routes ?? [];
+  const evs = defaultEvents(s);
+  const vt = routingMode === 'vt_results';
+  // Spec 051: routing searches run one chain step after their alert search and read back routeWindowS (freshS on
+  // standard, one period + freshS on fast / hourly, so a route run that came before its alert run catches it up next
+  // time). keepLastN only moves off 2 where the catch-up reads the search's own past runs.
+  const routeEarliest = `-${routeWindowS(load) / 60}m`;
+  const routeStepM = chainStepS(load) / 60;
+  const routeKeep = routeKeepLastN(load) === 2 ? {} : { keepLastN: routeKeepLastN(load) };
+  const routeSearch = (parent: { id: string; cron: string }, r: Route) => {
+    const kind = searchKind(parent.id);
+    return { id: routeSearchId(r.id, kind), desc: `Pulse route ${r.id} (${r.name || r.id}): ${parent.id} rows that match`,
+      query: routeSearchQuery(parent.id, r, routes, evs, load), cron: shiftCron(parent.cron, routeStepM), earliest: routeEarliest, latest: 'now', ...routeKeep };
+  };
+  // vt_results mode with a final route: the default notifications move to pulse_route_default_<kind> (F1, t0.md),
+  // which keeps the parent's rows no final route matches. Without one they stay on the parent (resultsCount > 0).
+  const defaultSearch = (parent: { id: string; cron: string }) => {
+    const query = vt ? defaultSearchQuery(parent.id, routes, evs, load) : undefined;
+    return query ? { id: defaultSearchId(searchKind(parent.id)), desc: `Pulse default route: ${parent.id} rows no final route took`,
+      query, cron: shiftCron(parent.cron, routeStepM), earliest: routeEarliest, latest: 'now', ...routeKeep } : undefined;
+  };
+  // vt_results: the searches a route's / the default's notifications read (vtSearches). A native PagerDuty group takes
+  // firing rows only (spec 030 §3: the plain pager_duty preset has no auto-resolve), so next to other targets it reads
+  // its own `<search>_firing`.
+  const firingDesc = (id: string, desc: string) => (id.includes('_firing') ? `${desc}, firing only (native PagerDuty)` : desc);
+  const routeSearches = (parent: { id: string; cron: string }, r: Route, ns: NotificationBody[]) => {
+    const rs = routeSearch(parent, r);
+    const v = vtSearches(parent.id, rs.id, ns, load);
+    const searches = v.searches.length ? v.searches.map((x) => ({ ...rs, id: x.id, desc: firingDesc(x.id, rs.desc), query: x.query })) : [rs];
+    return { searches, notes: v.notes };
+  };
+  const defaultSearches = (parent: { id: string; cron: string }, ns: NotificationBody[]) => {
+    const v = vtSearches(parent.id, defaultSearchId(searchKind(parent.id)), ns, load);
+    const desc = `Pulse default route: ${parent.id} rows no final route took`;
+    return { notes: v.notes, searches: v.searches.map((x) => ({ id: x.id, desc: firingDesc(x.id, desc), query: x.query, cron: shiftCron(parent.cron, routeStepM), earliest: routeEarliest, ...routeKeep })) };
+  };
+  return { routeSearch, defaultSearch, routeSearches, defaultSearches };
+}
+
 /** `link`: the host origin and base path for the incident link in messages, read by the caller at plan time
  *  (`hostOrigin()`, `window.CRIBL_BASE_PATH`). Without an origin the messages leave that link out. */
 export function alertsPlan(s: AppSettings, enabled: boolean, ctx?: RollupContext, known: { id: string; type: string }[] = [],
-  link: { origin?: string; base?: string } = {}): Step[] {
+  link: { origin?: string; base?: string } = {}, opts: { keep?: string[] } = {}): Step[] {
   const kinds = new Map(channelRows(known).map((r) => [r.id, r.kind]));
   const named = (id: string) => id === 'system_email' ? 'system_email (Email)' : kinds.has(id) ? `${id} (${kinds.get(id)})`
     : id === 'system_notifications' ? 'system_notifications (In-product)' : id;
@@ -376,9 +620,11 @@ export function alertsPlan(s: AppSettings, enabled: boolean, ctx?: RollupContext
   // The lines go under the detail, one per line (PlanRunner shows the detail; .plan-body keeps the line breaks).
   const withLines = (st: Step): Step => (st.lines?.length ? { ...st, detail: `${st.detail}\n${st.lines.join('\n')}` } : st);
   // The searches are built for the mode that was decided: rollup mode only on a use:true verdict, else raw. The
-  // decision starts from the context the page loaded, and the rollup_check step re-reads it once pulse_rollup and the
-  // backfill have run, so a first install publishes in rollup mode in the same run. Each search builds its query
-  // when its step runs, from the decision at that moment.
+  // decision starts from the context the page loaded, and the rollup_check step (after the backfill, spec 043 §6)
+  // re-reads it and rewrites the searches whose mode it moved, so a first install ends in rollup mode in the same run.
+  // An empty rollup after the prime (skipped, failed, or no closed bucket) is rewritten to rollup mode too, so
+  // rollup_ok holds alerts until the rollup is a lookback old. Each search builds its query when its step runs,
+  // from the decision at that moment.
   const load = normalizeLoad(s.searchLoad);
   const daily = load === 'daily';
   const cad = cadenceOf(load, s.rollCall);
@@ -386,24 +632,34 @@ export function alertsPlan(s: AppSettings, enabled: boolean, ctx?: RollupContext
   let dec = daily ? { rollup: false, backfill: false } as ReturnType<typeof rollupDecision> : rollupDecision(s, ctx);
   const auto = s.rollup === 'auto' && !daily;
   const all = () => savedSearches({ ...s, rollup: dec.rollup ? 'auto' : 'off' });
-  const backfillS = lookbackSeconds(s.learning.LOOKBACK) + s.learning.MAX_GAP;
-  // Without a context (AskBar) the step is listed and decides at run time; with one, only when the context says so.
+  // Spec 062 D5: without a context (Setup, AskBar) the searches start in the mode the last deploy recorded for this
+  // dataset, read once before the first step, so a rollup check that fails later rewrites nothing. A context decides
+  // itself (rollupDecision keeps the recorded mode when its check failed).
+  let modeP: Promise<void> | undefined;
+  const startMode = () => (modeP ??= !ctx && auto
+    ? kvGet<Partial<SearchDeployment> | null>(SEARCH_MANIFEST_KEY, null).then((r) => {
+      if (r && r.rollupMode === 'rollup' && r.dataset === s.dataset) dec = { ...dec, rollup: true };
+    }, () => undefined)
+    : Promise.resolve());
+  const PRIME_S = 3600;
+  // Spec 050: prime the rollup with the last hour when it has no bucket. Skippable; a failure or a skip does not fail
+  // the switch. Without a context (AskBar) the step is listed and decides at run time; with one, only when empty.
   const backfill: Step[] = auto && (!ctx || dec.backfill) ? [{
-    id: 'rollup_backfill', title: `Backfill the rollup (last ${s.learning.LOOKBACK.replace('-', '')} + ${Math.round(s.learning.MAX_GAP / 3600)} h)`,
-    detail: `one-off: runs the rollup query over the lookback + MAX_GAP, writes ${rollupDataset(s.dataset)} (re-running is safe: readers keep the newest copy)`,
+    id: 'rollup_backfill', title: BACKFILL_TITLE, skippable: BACKFILL_SKIP,
+    detail: `one-off: runs the rollup query over the last hour, writes ${rollupDataset(s.dataset)} (re-running is safe: readers keep the newest copy)`,
     run: async () => {
-      if (!rollupDecision(s, await loadRollupContext(s)).backfill) return 'already backfilled: skipped';
-      await runSearch(rollupQuery(s, backfillS), `-${backfillS}s`, 'now', 600_000, 1);
-      return 'backfill done';
+      try {
+        const c = await loadRollupContext(s);
+        if (keptMode(c)) return `the rollup could not be read (${c.failed}): skipped, ${BACKFILL_SKIP}`;
+        if (!rollupDecision(s, c).backfill) return 'already backfilled: skipped';
+        await runSearch(rollupQuery(s, PRIME_S), `-${PRIME_S}s`, 'now', 600_000, 1);
+        return 'backfill done';
+      } catch (e) {
+        return `backfill failed (${e instanceof Error ? e.message : String(e)}): ${BACKFILL_SKIP}`;
+      }
     } }] : [];
-  const check: Step[] = auto ? [{
-    id: 'rollup_check', title: 'Check the rollup',
-    detail: 'reads the rollup state again: the searches below publish in rollup mode only when it is in use',
-    run: async () => {
-      dec = rollupDecision(s, await loadRollupContext(s));
-      const why = dec.verdict && !dec.verdict.use ? dec.verdict.reason : 'unknown';
-      return dec.rollup ? 'rollup in use: the searches below read it' : `rollup not in use (${why}): the searches below read raw data; run this plan again later`;
-    } }] : [];
+  // Which mode (rollup or raw) each search was written in, so rollup_check can rewrite the ones the decision moved.
+  const modeAt = new Map<string, boolean>();
   // Spec 029: every notification comes from notificationsFor (routes.ts). A target's type decides the message format
   // and the notification id, so the steps read the target list again when they run (once per plan run): a caller
   // without the list (AskBar) or with a stale one still writes the same bodies as the Alerts page. `known` is the
@@ -416,46 +672,37 @@ export function alertsPlan(s: AppSettings, enabled: boolean, ctx?: RollupContext
   const notes = (d: { id: string; desc: string }, targetTypes: Record<string, string>) =>
     notificationsFor(d, routes, { targets: s.notify.targets, email: s.notify.email, events: evs }, { targetTypes, origin: link.origin, base: link.base });
   const vt = routingMode === 'vt_results';
+  // Spec 043 D1: every object this run writes, with the hash of the exact body sent, recorded only after the write
+  // succeeded. A later write of the same object (e.g. stop_test disabling pulse_notify_test) replaces the entry.
+  const written = new Map<string, ManifestObject>();
+  const record = (kind: ObjKind, id: string, body: unknown) => { written.set(`${kind}\u0000${id}`, { kind, id, hash: hashOf(kind, body) }); };
+  // Spec 043 §4, Keep mine: a kept step is left out below; a kept notification (it has no step of its own) is never
+  // written by the step that owns it, so the manifest keeps its previous hash and it still reads as edited.
+  const keep = new Set(opts.keep ?? []);
+  const writeNote = async (n: NotificationBody, known?: Set<string>) => {
+    if (keep.has(n.id)) return;
+    await writeNotification(n, known); record('notification', n.id, n);
+  };
+  /** A saved search switched off: the full body minus status, schedule.enabled false (T0). */
+  const disableSaved = async <T extends { id: string; schedule?: object; status?: unknown }>(cur: T) => {
+    const body = disabledSaved(cur);
+    await api(`${SEARCH}/search/saved/${cur.id}`, { method: 'PATCH', json: body });
+    record('saved', cur.id, body);
+  };
   const upsertSaved = async (body: { id: string }) => {
     const exists = items<Saved>(await api(`${SEARCH}/search/saved`)).some((x) => x.id === body.id);
     await api(`${SEARCH}/search/saved${exists ? `/${body.id}` : ''}`, { method: exists ? 'PATCH' : 'POST', json: body });
+    record('saved', body.id, body);
     return exists;
   };
-  const savedBody = (d: { id: string; desc: string; query: string; cron: string; earliest?: string; latest?: string }) => ({
-    id: d.id, name: d.id, description: d.desc, isPrivate: false, query: d.query, earliest: d.earliest ?? s.learning.LOOKBACK,
-    latest: d.latest ?? 'now', sampleRate: 1, schedule: { enabled, cronSchedule: d.cron, tz: cad.tz, keepLastN: 2, emptyNotifications: {}, emptyAdvanced: {} } });
+  const savedBody = (d: { id: string; desc: string; query: string; cron: string; earliest?: string; latest?: string; keepLastN?: number }) => savedBodyFor(s, d, enabled);
   // Notifications live in their own collection, linked by conf.savedQueryId (inline ones are not persisted).
   const upsertNotes = async (ns: NotificationBody[]) => {
     const known = new Set(items<{ id: string }>(await api(NOTES)).map((x) => x.id)); // one read for the whole step
-    for (const n of ns) await writeNotification(n, known);
+    for (const n of ns) await writeNote(n, known);
   };
-  const routeSearch = (parent: { id: string; cron: string }, r: Route) => {
-    const kind = searchKind(parent.id);
-    return { id: routeSearchId(r.id, kind), desc: `Pulse route ${r.id} (${r.name || r.id}): ${parent.id} rows that match`,
-      query: routeSearchQuery(parent.id, r, routes, evs), cron: shiftCron(parent.cron), earliest: '-5m', latest: 'now' };
-  };
-  // vt_results mode with a final route: the default notifications move to pulse_route_default_<kind> (F1, t0.md),
-  // which keeps the parent's rows no final route matches. Without one they stay on the parent (resultsCount > 0).
-  const defaultSearch = (parent: { id: string; cron: string }) => {
-    const query = vt ? defaultSearchQuery(parent.id, routes, evs) : undefined;
-    return query ? { id: defaultSearchId(searchKind(parent.id)), desc: `Pulse default route: ${parent.id} rows no final route took`,
-      query, cron: shiftCron(parent.cron), earliest: '-5m', latest: 'now' } : undefined;
-  };
-  // vt_results: the searches a route's / the default's notifications read (vtSearches). A native PagerDuty group takes
-  // firing rows only (spec 030 §3: the plain pager_duty preset has no auto-resolve), so next to other targets it reads
-  // its own `<search>_firing`.
-  const firingDesc = (id: string, desc: string) => (id.includes('_firing') ? `${desc}, firing only (native PagerDuty)` : desc);
-  const routeSearches = (parent: { id: string; cron: string }, r: Route, ns: NotificationBody[]) => {
-    const rs = routeSearch(parent, r);
-    const v = vtSearches(parent.id, rs.id, ns);
-    const searches = v.searches.length ? v.searches.map((x) => ({ ...rs, id: x.id, desc: firingDesc(x.id, rs.desc), query: x.query })) : [rs];
-    return { searches, notes: v.notes };
-  };
-  const defaultSearches = (parent: { id: string; cron: string }, ns: NotificationBody[]) => {
-    const v = vtSearches(parent.id, defaultSearchId(searchKind(parent.id)), ns);
-    const desc = `Pulse default route: ${parent.id} rows no final route took`;
-    return { notes: v.notes, searches: v.searches.map((x) => ({ id: x.id, desc: firingDesc(x.id, desc), query: x.query, cron: shiftCron(parent.cron), earliest: '-5m', latest: 'now' })) };
-  };
+  // Spec 059 D1: the derived searches (route, default, slot, firing) come from one builder, shared with the drift check.
+  const { routeSearch, defaultSearch, routeSearches, defaultSearches } = derivedBuilders(s);
   const rollCallNotes = (targets: string[]) => rollCallNotifications(targets, { email: s.notify.email, allClear: !!s.rollCall?.allClear, message: ROLL_CALL_MESSAGE });
   const steps = all().flatMap((d0): Step[] => {
     if (d0.enabled === false) {
@@ -472,11 +719,11 @@ export function alertsPlan(s: AppSettings, enabled: boolean, ctx?: RollupContext
           const cur = saved.find((x) => x.id === d0.id);
           const done: string[] = [];
           if (cur && cur.schedule?.enabled !== false) {
-            await api(`${SEARCH}/search/saved/${d0.id}`, { method: 'PATCH', json: disabledSaved(cur) });
+            await disableSaved(cur);
             done.push(d0.id);
           }
           for (const x of saved.filter((x) => isChild(x.id) && x.schedule?.enabled !== false)) {
-            await api(`${SEARCH}/search/saved/${x.id}`, { method: 'PATCH', json: disabledSaved(x) });
+            await disableSaved(x);
             done.push(x.id);
           }
           if (!done.length) return cur ? 'already disabled: skipped' : 'not present: skipped';
@@ -494,13 +741,13 @@ export function alertsPlan(s: AppSettings, enabled: boolean, ctx?: RollupContext
         const ns = rollCallNotes(targets);
         const have = items<{ id: string; disabled?: boolean; status?: unknown; [k: string]: unknown }>(await api(NOTES));
         const known = new Set(have.map((x) => x.id));
-        for (const n of ns) await writeNotification(n, known);
+        for (const n of ns) await writeNote(n, known);
         // Spec 035: 033's pulse_roll_call_notification__<first target> (and removed targets' ones) are disabled, never deleted.
         const off: string[] = [];
         for (const id of staleNotifications('pulse_roll_call', [], have.map((x) => x.id), targets)) {
           const cur = have.find((x) => x.id === id)!;
           if (cur.disabled === true) continue;
-          await writeNotification(disabledNotification(cur) as unknown as NotificationBody, known);
+          await writeNote(disabledNotification(cur) as unknown as NotificationBody, known);
           off.push(id);
         }
         return `${exists ? 'updated' : 'created'}${ns.map((n) => ` + ${n.id}`).join('')}${off.length ? ` · disabled ${off.join(', ')}` : ''}`;
@@ -514,6 +761,7 @@ export function alertsPlan(s: AppSettings, enabled: boolean, ctx?: RollupContext
       run: async () => {
         const d = all().find((x) => x.id === d0.id)!; // the query for the mode decided by now
         const exists = await upsertSaved(savedBody(d));
+        modeAt.set(d.id, dec.rollup);
         if (!d.notify) return exists ? 'updated' : 'created';
         const defaults = notes(d, await types()).filter((n) => !n.id.startsWith(`${d.id}_route_`));
         if (!vt) { await upsertNotes(defaults); return `${exists ? 'updated' : 'created'} + ${defaults.map((n) => n.id).join(', ')}`; }
@@ -562,7 +810,7 @@ export function alertsPlan(s: AppSettings, enabled: boolean, ctx?: RollupContext
           const cur = have.find((x) => x.id === id)!;
           if (cur.disabled === true) continue;
           // Full object back, minus status (T0: Search's PATCH wants the whole object).
-          await writeNotification(disabledNotification(cur) as unknown as NotificationBody, known);
+          await writeNote(disabledNotification(cur) as unknown as NotificationBody, known);
           done.push(id);
         }
         // The F1 route searches of removed routes stop running too (their schedule is switched off, full body).
@@ -576,7 +824,7 @@ export function alertsPlan(s: AppSettings, enabled: boolean, ctx?: RollupContext
         const re = new RegExp(`^pulse_route_(r\\d+|default)_${kind}(_firing\\d*)?(_s[1-4])?$`);
         const saved = items<Saved & { id: string }>(await api(`${SEARCH}/search/saved`));
         for (const x of saved.filter((x) => re.test(x.id) && !live.has(x.id) && x.schedule?.enabled)) {
-          await api(`${SEARCH}/search/saved/${x.id}`, { method: 'PATCH', json: disabledSaved(x) });
+          await disableSaved(x);
           done.push(x.id);
         }
         return done.length ? `disabled ${done.join(', ')}` : 'nothing to disable: skipped';
@@ -594,27 +842,113 @@ export function alertsPlan(s: AppSettings, enabled: boolean, ctx?: RollupContext
       const done: string[] = [];
       const cur = items<Saved & { id: string }>(await api(`${SEARCH}/search/saved`)).find((x) => x.id === 'pulse_roll_call');
       if (cur && cur.schedule?.enabled !== false) {
-        await api(`${SEARCH}/search/saved/pulse_roll_call`, { method: 'PATCH', json: disabledSaved(cur) });
+        await disableSaved(cur);
         done.push('pulse_roll_call');
       }
       const have = items<{ id: string; disabled?: boolean; status?: unknown; [k: string]: unknown }>(await api(NOTES));
       const known = new Set(have.map((x) => x.id));
       for (const n of have.filter((x) => /^pulse_roll_call_notification(__.+)?$/.test(x.id) && x.disabled !== true)) {
-        await writeNotification(disabledNotification(n) as unknown as NotificationBody, known);
+        await writeNote(disabledNotification(n) as unknown as NotificationBody, known);
         done.push(n.id);
       }
       return done.length ? `disabled ${done.join(', ')}` : cur ? 'already disabled: skipped' : 'not present: skipped';
     } }] : [];
   steps.push(...rollCallOff);
-  const at = steps.findIndex((x) => x.id === 'pulse_rollup') + 1;
+  // Spec 043 D4, make before break: every write of the target load's searches and notifications comes before the
+  // first Disable step of the old load, in both directions; a failure in between leaves both loads on, never none.
+  // Then the backfill (after the schedules are on) and the rollup check, which rewrites what the backfill moved.
+  const check: Step[] = auto ? [{
+    id: 'rollup_check', title: 'Check the rollup', volatile: true,
+    detail: 'reads the rollup again and rewrites the searches into rollup mode when it is in use, or still empty so alerts wait until it is 24 h old (raw only when the rollup search itself cannot be used); a deployment recorded in raw mode stays raw until the rollup is 24 h old, so its alerts keep running',
+    run: async () => {
+      const c = await loadRollupContext(s);
+      // Spec 062 D5: a check that failed or timed out says nothing about the rollup. The searches keep the mode this
+      // run wrote them in (the page's check, or the recorded mode): nothing is rewritten.
+      if (keptMode(c)) {
+        const how = /timed out/i.test(c.failed ?? '') ? 'timed out' : `failed (${(c.failed ?? '').slice(0, 160)})`;
+        return `rollup check ${how}: kept ${dec.rollup ? 'rollup' : 'raw'} mode; run this plan again later to check the rollup`;
+      }
+      dec = rollupDecision(s, c);
+      // Prime skipped, failed, or exported no closed bucket (rollupQuery drops buckets newer than
+      // bin(now(), 300) - 300): the verdict is `empty`. Raw pulse_state has no rollup_ok, so the ledger
+      // and digest would open incidents on day one. Publish rollup mode anyway; rollup_ok stays false
+      // until the oldest bucket is a lookback old, and the scheduled pulse_rollup fills the dataset.
+      // A search that is missing, off, or pointed at the wrong dataset stays on raw.
+      // Spec 063 D1: that warming branch is for a first install (no record) or a rollup already recorded. With raw
+      // recorded, rollupDecision kept raw (keptRaw): raw alerts were working, so they keep running until it is ready.
+      const warming = !dec.keptRaw && !!dec.verdict && dec.verdict.use === false && dec.verdict.reason === 'empty';
+      if (warming) dec = { ...dec, rollup: true };
+      const why = dec.verdict && !dec.verdict.use ? dec.verdict.reason : 'unknown';
+      const moved = all().filter((d) => d.enabled !== false && modeAt.has(d.id) && modeAt.get(d.id) !== dec.rollup);
+      for (const d of moved) { await upsertSaved(savedBody(d)); modeAt.set(d.id, dec.rollup); }
+      const re = moved.length ? ` (rewrote ${moved.map((d) => d.id).join(', ')})` : '';
+      if (dec.keptRaw) {
+        const until = dec.readyAtS !== undefined ? ` until ${utcMinute(dec.readyAtS * 1000)} UTC` : '';
+        return `rollup warming up${until}: kept raw mode, alerts keep running${re}; deploy Search again once it is ready to switch`;
+      }
+      if (warming) return `rollup warming up (empty): the searches read it; alerts start once it is 24 h old${re}`;
+      return dec.rollup ? `rollup in use: the searches read it${re}` : `rollup not in use (${why}): the searches read raw data${re}; run this plan again later`;
+    } }] : [];
+  const isOff = (st: Step) => /^Disable /.test(st.title);
+  // The order alone holds only in PlanRunner, which stops at the first failure. runAll (Setup's Deploy everything)
+  // carries on, so each Disable step of the old load also needs every write of the target load: a failed write
+  // skips the Disables and leaves both loads on (spec 043 §6, AC4), never none.
+  const writes = steps.filter((st) => !isOff(st)).map((st) => st.id);
+  const isLoadOff = (st: Step) => isOff(st) && / if installed \(schedule off, never deleted\)$/.test(st.title);
+  const gated = steps.map((st) => (isLoadOff(st) && writes.length
+    ? { ...st, needs: [...new Set([...(st.needs ?? []), ...writes.filter((w) => w !== st.id)])] } : st));
+  const ordered = [...gated.filter((st) => !isOff(st)), ...gated.filter(isOff), ...backfill, ...check];
   const stopTestStep: Step = {
     id: 'stop_test', title: 'Stop the test notification',
     detail: 'disables the schedule of pulse_notify_test when that saved search exists; skipped otherwise',
     run: async () => {
-      const cur = items<Saved>(await api(`${SEARCH}/search/saved`)).find((x) => x.id === 'pulse_notify_test');
+      const cur = items<Saved & { id: string }>(await api(`${SEARCH}/search/saved`)).find((x) => x.id === 'pulse_notify_test');
       if (!cur) return 'no test notification: skipped';
-      await api(`${SEARCH}/search/saved/pulse_notify_test`, { method: 'PATCH', json: disabledSaved(cur) }); // full body (T0)
+      await disableSaved(cur); // full body (T0)
       return 'test notification stopped';
     } };
-  return [...lookupSteps(), ...steps.slice(0, at), ...backfill, ...check, ...steps.slice(at), stopTestStep].map(withLines);
+  // Spec 062 D4: the steps of this plan that failed, by id, with their error (set and cleared by the wrappers below,
+  // so a retried step that succeeds is no longer a failure). `order` is the plan order, for the first failure.
+  const failures = new Map<string, string>();
+  let order: string[] = [];
+  // Spec 043 D1 / 062 D4: the last Search step records what this run wrote (app KV, Pulse's own record: no
+  // confirmation needed). It is an `always` step: it runs after a failed step too, and then the record says
+  // `partial: true` with the first failed step and its error; `prevApp` keeps the version of the last complete deploy
+  // (the upgrade banner starts there). retryLane runs it again once a retry ran (`written` lives as long as the plan,
+  // so the first run's writes count). Objects this run did not write (a failed write, Keep mine, a Disable that found
+  // nothing to do) keep the hash of the previous record: Pulse's last write of them, so they never read as edited.
+  const manifestStep: Step = {
+    id: 'manifest', title: 'Record the Search deployment', always: true,
+    detail: `app KV ${SEARCH_MANIFEST_KEY}: Pulse ${APP_VERSION}, the ${load} load, a hash of each object written (objects not written this run keep their recorded hash); runs after a failed step too and records it`,
+    run: async () => {
+      // searchLoad first and normalized, so a missing searchLoad records the same settings as 'standard'.
+      const settings = Object.assign({ searchLoad: load }, s, { searchLoad: load }) as AppSettings;
+      const failedAt = order.find((id) => failures.has(id));
+      // Nothing written (e.g. the backup failed): the previous record still says what is there.
+      if (failedAt && !written.size) return `nothing was written (failed at ${failedAt}): kept the previous record`;
+      const prev = await kvGet<Partial<SearchDeployment> | null>(SEARCH_MANIFEST_KEY, null);
+      const carried = (Array.isArray(prev?.objects) ? prev.objects : [])
+        .filter((o) => o && typeof o.id === 'string' && typeof o.hash === 'string' && !written.has(`${o.kind}\u0000${o.id}`));
+      const prevApp = prev?.partial ? prev.prevApp : prev?.app;
+      // Minute precision: the record is the same for two runs of the same plan a moment apart.
+      const rec: SearchDeployment = { app: APP_VERSION, at: new Date().toISOString().slice(0, 16) + ':00Z', load, rollCall: s.rollCall ?? null,
+        dataset: s.dataset, rollupMode: dec.rollup ? 'rollup' : 'raw', enabled, settings, objects: [...written.values(), ...carried],
+        ...(failedAt ? { partial: true as const, failedAt, failedMsg: (failures.get(failedAt) ?? '').slice(0, 300), ...(typeof prevApp === 'string' && prevApp ? { prevApp } : {}) } : {}) };
+      await kvPut(SEARCH_MANIFEST_KEY, rec);
+      return `recorded ${written.size} object(s)${carried.length ? `, kept the recorded hash of ${carried.length} more` : ''}${failedAt ? `; partial: failed at ${failedAt}` : ''}`;
+    } };
+  // Spec 043 §4, Keep mine: the objects the user keeps are left out of the plan (and out of the other steps' needs).
+  const kept = [...lookupSteps(record), ...ordered, stopTestStep, manifestStep]
+    .filter((st) => !keep.has(st.id))
+    .map((st) => (st.needs && st.needs.some((n) => keep.has(n)) ? { ...st, needs: st.needs.filter((n) => !keep.has(n)) } : st));
+  // Every step but the record: the mode the searches start in is settled first (startMode), and a failure is noted
+  // for the record (a rethrow: runAll still marks the step failed).
+  const tracked = (st: Step): Step => (st.id === manifestStep.id ? st : { ...st, run: async () => {
+    await startMode();
+    try { const m = await st.run(); failures.delete(st.id); return m; }
+    catch (e) { failures.set(st.id, e instanceof Error ? e.message : String(e)); throw e; }
+  } });
+  const planned = withBackup(kept.map(withLines), load, 'before a Search deploy').map(tracked);
+  order = planned.map((st) => st.id);
+  return planned;
 }

@@ -1,11 +1,12 @@
 import { lazy, Suspense } from 'react';
-import { BrowserRouter, Link, Navigate, Route, Routes, useHref, useLocation, useNavigate } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, Route, Routes, useHref, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Alert, RouterProvider, Spinner, VerticalNavigation } from '@capra/core';
 import { Book, Cog, DatabaseOutlined, HistoryOutlined, HomeOutlined, IdCard, WorkersOutlined } from '@capra/icons';
 import { PulseProvider, TimeScopeProvider } from './state';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Unwired } from './components/Unwired';
 import { hostMode } from './lib/host';
+import { MarketplaceUpdate } from './components/MarketplaceUpdate';
 import { SetupGuide } from './components/SetupGuide';
 import { useScopeNotice } from './scopeContext';
 import type { SettingsTab } from './lib/nav';
@@ -23,7 +24,7 @@ const Identity = lazy(() => import('./pages/Identity').then((m) => ({ default: m
 const NAV = [
   { to: '/', label: 'Overview', icon: HomeOutlined },
   { to: '/incidents', label: 'Incidents', icon: HistoryOutlined },
-  { to: '/assets', label: 'Assets', icon: DatabaseOutlined },
+  { to: '/senders', label: 'Senders', icon: DatabaseOutlined },
   { to: '/groups', label: 'Worker groups', icon: WorkersOutlined },
   { to: '/identity', label: 'Identity', icon: IdCard },
 ];
@@ -40,13 +41,22 @@ export function LegacyDeployRedirect() {
   return <Navigate to={`/settings/setup${search}`} replace />;
 }
 
+/** Spec 045: the Assets page is now Senders — old /assets and /assets/:asset links land on /senders…, keeping the query string. */
+export function LegacySendersRedirect() {
+  const { asset } = useParams();
+  const { search } = useLocation();
+  return <Navigate to={`/senders${asset ? `/${encodeURIComponent(asset)}` : ''}${search}`} replace />;
+}
+
 /** The route table. Hook-free so tests can read it with createRoutesFromChildren. */
 export function AppRoutes() {
   return (
     <Routes>
       <Route path="/" element={<Overview />} />
       <Route path="/groups" element={<Groups />} /><Route path="/groups/:group" element={<GroupDetail />} />
-      <Route path="/assets" element={<Assets />} /><Route path="/assets/:asset" element={<Asset />} />
+      <Route path="/senders" element={<Assets />} /><Route path="/senders/:sender" element={<Asset />} />
+      <Route path="/assets" element={<LegacySendersRedirect />} />
+      <Route path="/assets/:asset" element={<LegacySendersRedirect />} />
       <Route path="/incidents" element={<Incidents />} /><Route path="/identity" element={<Identity />} />
       <Route path="/settings" element={<LegacyRedirect tab="general" />} />
       <Route path="/settings/:tab" element={<Settings />} />
@@ -73,7 +83,7 @@ export function Shell() {
           </VerticalNavigation.ItemList>
           <VerticalNavigation.Footer>
             <VerticalNavigation.Item as={Link} to="/settings/general" icon={<Cog />} label="Settings" isActive={active('/settings')} />
-            <VerticalNavigation.Item href="https://github.com/Cribl-Community/cc-pulse#readme" target="_blank" icon={<Book />} label="Documentation" />
+            <VerticalNavigation.Item href="https://github.com/Cribl-Community/cc-pulse/blob/main/docs/README.md" target="_blank" icon={<Book />} label="Documentation" />
           </VerticalNavigation.Footer>
         </VerticalNavigation>
         <main className="main">
@@ -84,6 +94,7 @@ export function Shell() {
             </ErrorBoundary>
           </Suspense>
         </main>
+        <MarketplaceUpdate />
       </div>
     </RouterProvider>
   );

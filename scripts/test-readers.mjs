@@ -40,9 +40,9 @@ const checks = [
   [['raw'], 'raw: pulse_state is entityQuery + computed_at, unchanged', (s, q) => q === `${K.entityQuery(s)}\n| extend computed_at = now()`],
   [['raw'], 'raw: pulse_state has no rollup_ok and no rollup read', (s, q) => !/rollup_ok|_5m/.test(q)],
   [['rollup'], 'rollup: pulse_state computes rollup_ok against ROLLUP_MAX_LAG_S', (s, q) => q.includes(lagExpr)],
-  [['rollup'], 'rollup: newest_bucket comes from one summarize of the rollup', (s, q) =>
-    (q.match(/summarize newest_bucket=max\(bucket\)/g) || []).length === 1 && /join kind=leftouter \(dataset="pulse_metrics_5m"\n\s*\| summarize newest_bucket=max\(bucket\)/.test(q)],
-  [['rollup'], 'rollup: rollup_ok is kept in the output (helper columns dropped)', (s, q) => /\| project-away rk, newest_bucket\n/.test(q) && !/project-away[^\n]*rollup_ok/.test(q)],
+  [['rollup'], 'rollup: newest and oldest buckets come from one summarize of the rollup', (s, q) =>
+    (q.match(/summarize newest_bucket=max\(bucket\), oldest_bucket=min\(bucket\)/g) || []).length === 1 && /join kind=leftouter \(dataset="pulse_metrics_5m"\n\s*\| summarize newest_bucket=max\(bucket\), oldest_bucket=min\(bucket\)/.test(q)],
+  [['rollup'], 'rollup: rollup_ok is kept in the output (helper columns dropped)', (s, q) => /\| project-away rk, newest_bucket, oldest_bucket\n/.test(q) && !/project-away[^\n]*rollup_ok/.test(q)],
 ];
 
 const START = 'dataset="$vt_results" | where jobName == "pulse_state"';
@@ -52,17 +52,19 @@ const missing = [
   [['raw', 'rollup'], 'alert_missing starts with $vt_results/pulse_ledger_asset', (s, q) => q.startsWith(ALERT_START('asset'))],
   [['raw', 'rollup'], 'alert_missing reads ledger latest run', (s, q) => {
     const i = q.indexOf('pulse_ledger_asset');
-    const head = q.slice(i, i + 280);
-    return head.includes('eventstats mx = max(computed_at)') && head.includes('computed_at == mx') && !q.includes('computed_at >= now() - 300');
+    const head = q.slice(i, i + 560);
+    // Spec 043 §6: the ledger read is guarded (a run from the last 300 s only). Spec 056: the latest run comes from a
+    // summarize joined on a constant, not an eventstats (an eventstats and a sort fail a notified search).
+    return !/eventstats/.test(head) && head.includes('summarize mx = max(computed_at)') && head.includes('computed_at == mx') && head.includes('pulse_ledger_asset" | where computed_at >= now() - 300 | extend one = 1');
   }],
-  [['raw', 'rollup'], 'alert_missing keeps only the four lifecycle events', (s, q) => q.includes('where event in ("opened", "resolved", "reminder", "expired")')],
+  [['raw', 'rollup'], 'alert_missing keeps only the four lifecycle events', (s, q) => q.includes('event in ("opened", "resolved", "reminder", "expired")')],
   [['raw', 'rollup'], 'alert_missing leftanti-joins its own earlier runs on (incident_id, event)', (s, q) =>
     q.includes('join kind=leftanti (dataset="$vt_results" | where jobName == "pulse_alert_missing" | project incident_id, event) on incident_id, event') && q.includes('alerted_at = now()')],
   [['raw', 'rollup'], 'alert_missing no longer reads pulse_state or newly_missing', (s, q) => !/pulse_state|newly_missing/.test(q)],
-  [['raw', 'rollup'], 'alert_missing keeps sort by criticality', (s, q) => /\| sort by (__pad asc, )?criticality/.test(q)],
+  [['raw', 'rollup'], 'alert_missing keeps sort by criticality', (s, q) => /\| sort by __pad asc, ev_rank asc, criticality asc/.test(q)],
   [['raw', 'rollup'], 'alert_missing keeps event, state, incident_id', (s, q) => /extend state = iff\(event in \("opened", "reminder"\), "firing", "resolved"\)/.test(q) && /incident_id_s = /.test(q)],
-  [['raw', 'rollup'], 'alert_missing is under 4000 characters', (s, q) => q.length < 4000 || `length ${q.length}`],
-  [['raw', 'rollup'], 'alert_missing has no rollupGuard helpers', (s, q) => !/newest_bucket|\brk\b|project-away (?!__pad)/.test(q)],
+  [['raw', 'rollup'], 'alert_missing is under 4200 characters (spec 056: the count subquery repeats the feed)', (s, q) => q.length < 4200 || `length ${q.length}`],
+  [['raw', 'rollup'], 'alert_missing has no rollupGuard helpers', (s, q) => !/newest_bucket|\brk\b|project-away (?!__pad|one)/.test(q)],
   [['raw'], 'raw: alert_missing has no rollup_ok', (s, q) => !/rollup_ok/.test(q)],
   [['rollup'], 'rollup: alert_missing has no rollup_ok filter (the writer has it)', (s, q) => !/rollup_ok/.test(q)],
 ];
@@ -72,14 +74,16 @@ const down = [
   [['raw', 'rollup'], 'source_down starts with $vt_results/pulse_ledger_source', (s, q) => q.startsWith(ALERT_START('source'))],
   [['raw', 'rollup'], 'source_down reads ledger latest run', (s, q) => {
     const i = q.indexOf('pulse_ledger_source');
-    const head = q.slice(i, i + 280);
-    return head.includes('eventstats mx = max(computed_at)') && head.includes('computed_at == mx') && !q.includes('computed_at >= now() - 300');
+    const head = q.slice(i, i + 560);
+    // Spec 043 §6: the ledger read is guarded (a run from the last 300 s only). Spec 056: the latest run comes from a
+    // summarize joined on a constant, not an eventstats (an eventstats and a sort fail a notified search).
+    return !/eventstats/.test(head) && head.includes('summarize mx = max(computed_at)') && head.includes('computed_at == mx') && head.includes('pulse_ledger_source" | where computed_at >= now() - 300 | extend one = 1');
   }],
-  [['raw', 'rollup'], 'source_down keeps only the four lifecycle events', (s, q) => q.includes('where event in ("opened", "resolved", "reminder", "expired")')],
+  [['raw', 'rollup'], 'source_down keeps only the four lifecycle events', (s, q) => q.includes('event in ("opened", "resolved", "reminder", "expired")')],
   [['raw', 'rollup'], 'source_down leftanti-joins its own earlier runs on (incident_id, event)', (s, q) =>
     q.includes('join kind=leftanti (dataset="$vt_results" | where jobName == "pulse_alert_source_down" | project incident_id, event) on incident_id, event') && q.includes('alerted_at = now()')],
   [['raw', 'rollup'], 'source_down no longer reads pulse_state or newly_missing', (s, q) => !/pulse_state|newly_missing|\bnewly\b/.test(q)],
-  [['raw', 'rollup'], 'source_down is under 4000 characters', (s, q) => q.length < 4000 || `length ${q.length}`],
+  [['raw', 'rollup'], 'source_down is under 4200 characters (spec 056: the count subquery repeats the feed)', (s, q) => q.length < 4200 || `length ${q.length}`],
   [['raw', 'rollup'], 'source_down has no rollupGuard helpers', (s, q) => !/newest_bucket|\brk\b/.test(q)],
   [['raw', 'rollup'], 'source_down keeps output columns', (s, q) => /extend pct = /.test(q) && /missing_s = /.test(q) && /crit_min = coalesce\(crit_min, 3\)/.test(q) && /teams_j = /.test(q)],
   [['raw'], 'raw: source_down has no rollup_ok', (s, q) => !/rollup_ok/.test(q)],
@@ -124,7 +128,8 @@ for (const [m, s] of Object.entries(MODES)) {
     chk(heavy || !touches, `${x.id} does not read the heartbeat dataset or rollup`);
     if (!heavy) {
       chk(/^dataset="\$vt_results" \| where jobName == "pulse_/.test(x.query), `${x.id} starts with $vt_results reader`);
-      chk(x.query.length < 4000, `${x.id} under 4000 chars`);
+      const cap = x.id.startsWith('pulse_alert') ? 4200 : 4000;
+      chk(x.query.length < cap, `${x.id} under ${cap} chars`);
       const o = offsetOf(x.cron);
       chk(x.id === 'pulse_source_digest' || (o >= 2 && o <= 4), `${x.id} reader offset 2-4 (${x.cron})`);
     }

@@ -3,6 +3,48 @@
 All notable Pulse changes are documented here. The public repository and the
 GitHub Release for each version carry the matching section.
 
+## [0.2.20] - 2026-11-30
+
+### Fixed
+
+- **Alert emails are shorter.** Cribl adds its own *Search results* link to every alert email (and *Go to search* in
+  product), so Pulse no longer repeats the ~600-character results URL there; the short *Incident* link stays. Email is
+  plain text, so a link cannot hide behind a label. Deploy Search to update the notifications.
+- **A new install alerts from the start.** With Rollup on Auto, Pulse now reads raw data until the 5-minute rollup is
+  ready, on a first install too, and Next steps offers the switch once it is. The Rollup setting moved under Settings →
+  General → Advanced: leave it on Auto.
+- **History is complete at any fleet size.** Cribl Search's `sort` keeps 10,000 rows, so on a larger fleet the history pages' gap query lost senders from availability, incidents and flapping. The query no longer sorts. It returns only where each silence starts and ends, and Pulse pairs them into the same gaps. A sender that was up the whole range returns nothing, and *incomplete* now means a query really reached the row limit.
+
+## [0.2.19] - 2026-11-30
+
+Everything since the last public release, 0.2.12. Upgrading replaces the app only: deploy from Setup before the Search and Stream changes below take effect.
+
+### Added
+
+- **Four search loads.** Lightest first: *Economy · once a day* (you choose the time, in 15-minute steps, and the time zone), *Every hour*, *Every 15 minutes (recommended)* and *Every 5 minutes (experimental)*. Every 5 minutes sits under *Advanced*, shows its cost (about 3× every 15 minutes) and asks you to confirm. An install already on it is offered a switch to every 15 minutes.
+- **The Senders page.** The old Assets page is now Senders. `/assets` and `/assets/<name>` redirect to `/senders`. Alert text says *sender*. Data fields and API names are unchanged (`asset`, `asset_src`, `pulse_assets`).
+- **Quiet period per sender.** Settings → Alerts → Notify, off by default. After a sender alerts, a new incident for the same sender inside the quiet period is held: it is sent if the sender is still missing when the period ends, and dropped if the sender is back. Recoveries and reminders are still sent, so PagerDuty still auto-resolves, and the sender stays on the board as missing. Deploy from Setup to apply it. With the period off, the saved searches are unchanged.
+- **Email from Setup.** *Before you deploy* has *Email me…*, and *Add a channel…* lists **Email** first when the org has Cribl's `system_email` target. Enter recipients and save. Pulse creates no target; alerts also go out through `system_email`. An org without that target sees Email disabled, with a link to Cribl's notification targets.
+- **Download diagnostics.** Setup → the Cribl Search alerts card's ⋯ menu, the Health check header, and the error page build one read-only zip: versions, the health check, Pulse saved searches and notifications, the last 24 h of Pulse jobs and `notifications.log`, the latest snapshot, each watched group's route, pack and destination, app KV and the last 50 client errors, plus `summary.md`. It includes no secrets and no target configs, hides email addresses by default, and can hash sender and host names. New grant: `GET /system/logs/notifications.log`.
+- **Search version in the health check.** A *Search version* row compares the Pulse that last deployed Search with the one you are running, and counts searches that differ. A Search-only redeploy from Setup clears it.
+- **The deploy run view.** *Show the plan* opens a table per lane (step, status, duration, result). Deploy and Retry open that view and keep it up, with *Do not close this tab yet* while the steps run. A failed row shows the error (method, path, HTTP status and the start of the response), with *Copy the error*, *Retry from here* and *Skip*. Setup keeps the last two runs and shows *Last deploy &lt;time&gt; UTC* with *Show the past run*.
+
+### Fixed
+
+- **Every 15 minutes and Every hour alerts are sent.** The incident ledgers were reading an empty snapshot on those loads, so no alert went out. They now write the snapshot out at each use.
+- **An alert is sent once.** A notified search with two blocking stages failed and kept no results, so the same alert went out every cycle. Alert, route and digest searches now have one sort and a joined count.
+- **A short run is sent.** `next()` failed the job when a run had only a few incidents, which is the usual case. The searches pad enough rows for that look-ahead.
+- **The rollup keeps every sender.** Cribl Search's `sort` keeps 10,000 rows, so on a larger fleet the rollup stored only the first buckets and a long silence was never alerted. The rollup no longer sorts. The columns it writes are unchanged.
+- **Routed alerts carry their text.** Cribl Search gives a notification the first 20 columns of a row, so a routed alert arrived with no sender, criticality or team. Each route search now ends on the columns its message reads. Apply the Alerts plan again after upgrading so those searches are rewritten.
+- **A deploy no longer pauses working alerts while the rollup warms up.** A Search redeploy used to switch a working raw install onto a rollup that was only hours old, and both incident ledgers then froze until the rollup held 24 h. The rollup check now keeps raw mode until the rollup is ready, and switches only then. A first install still starts on the rollup and waits out the warm-up. A pause is a health Problem (*Alerts are paused until &lt;time&gt; UTC*), shown on the Overview and in the deploy confirmation. The fix is Settings → Rollup: Off, then deploy Search. When the rollup is ready, Next steps offers *Deploy Search to switch*.
+- **A failed Search deploy is still recorded.** The objects that did get written no longer look hand-edited, and the *Search version* row names the step that failed. A retry that succeeds writes a complete record.
+- **A slow rollup check keeps the current mode.** A check that fails or times out rewrites nothing. Only a clear verdict (rollup missing, off, on another dataset, or behind) moves the searches to raw.
+- **No false "no heartbeat" while the snapshot search fails.** If the last `pulse_state` run failed or is still running and there is no heartbeat to read, *Newest heartbeat* says *Not checked* and why. *Last pulse_state run* still reports the failure.
+- **The upgrade banner counts what is really waiting.** Searches follow the Search deployment record. A clean review shows no search changes, and the pack line appears only when an installed pack is older.
+- **The Schedules switch is visible.** It sits in the Search card's title row, with its label. The facts line under it wraps.
+- **Open in Cribl** opens the notification targets page.
+- **The app reports the version it ships.** A release used to record the previous version in its deployment records.
+
 ## [0.2.11] - 2026-11-23
 
 ### Added

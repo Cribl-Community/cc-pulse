@@ -24,7 +24,7 @@ export function CritTag({ info, showUnset }: { info?: AssetInfo & { fromRule?: s
 }
 
 export const enc = encodeURIComponent;
-export const assetPath = (e: Pick<Entity, 'asset' | 'input' | 'group'>) => `/assets/${enc(e.asset)}?input=${enc(e.input)}&group=${enc(e.group)}`;
+export const assetPath = (e: Pick<Entity, 'asset' | 'input' | 'group'>) => `/senders/${enc(e.asset)}?input=${enc(e.input)}&group=${enc(e.group)}`;
 export const groupPath = (g: string, source?: string) => `/groups/${enc(g)}${source ? `?source=${enc(source)}` : ''}`;
 export const AssetLink = ({ e, children }: { e: Pick<Entity, 'asset' | 'input' | 'group'>; children?: ReactNode }) =>
   <Link className="lk" to={assetPath(e)}>{children ?? e.asset}</Link>;
@@ -84,7 +84,7 @@ export function Page({ title, crumbs = [], description, sub, updatedAt, sourceLi
   const { scope: pageScope } = useTimeScope();
   const [nowS0] = useState(() => Date.now() / 1000);
   const past = !!timed && pageScope.latest.trim() !== 'now';
-  const pastAlert = past && <div className="span-12"><Alert appearance="info">{`Viewing ${rangeLabel(pageScope, nowS0)}. Asset status is live, as of now.`}</Alert></div>;
+  const pastAlert = past && <div className="span-12"><Alert appearance="info">{`Viewing ${rangeLabel(pageScope, nowS0)}. Sender status is live, as of now.`}</Alert></div>;
   const heading = title ?? crumbs[crumbs.length - 1]?.label;
   const parents = title === undefined ? crumbs.slice(0, -1) : crumbs;
   const desc = description ?? sub;

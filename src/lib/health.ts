@@ -1,0 +1,288 @@
+// Spec 044 §4: the health check. Pure — no network, no React; the clock is an input (nowMs).
+import { cadenceOf, type SearchLoad, type SavedId } from './cadence';
+import { sourceIdentity } from './identity';
+import { utcMinute } from './rollup';
+
+export type HealthStatus = 'ok' | 'warn' | 'fail' | 'unknown';
+export type HealthLane = 'stream' | 'lake' | 'search' | 'alerts' | 'identity';
+export type HealthCheck = { id: string; lane: HealthLane; status: HealthStatus; title: string; detail: string; fix?: { label: string; to: string } };
+
+/** One input slot: data, a 403 (names the policies.yml path), or a failed GET. */
+export type Slot<T> = { data: T } | { forbidden: string } | { error: string };
+
+export type HealthInput = {
+  nowMs: number;
+  /** Watched Stream groups; `deployed` = Pulse has a deployment record for the group. */
+  groups?: { id: string; deployed: boolean }[];
+  bundledPackVersion?: string;
+  /** Per group: the installed pack version, or null when not installed. */
+  packs?: Slot<Record<string, string | null>>;
+  /** Per group: routes in order (GET /m/<g>/routes/default). */
+  routes?: Record<string, Slot<{ id: string; disabled?: boolean; final?: boolean }[]>>;
+  /** Per group: the pulse_lake destination, or null when missing. */
+  dests?: Record<string, Slot<{ dataset?: string } | null>>;
+  datasets?: Slot<string[]>;
+  rollupMode?: boolean;
+  /** The snapshot Overview reads; missing = no snapshot yet. */
+  snapshot?: { newestHeartbeatMs: number | null; rollupOk?: boolean; sources: { name: string; assets: { asset: string; key_src?: string }[] }[] };
+  load?: SearchLoad;
+  /** The roll-call hour and time zone (settings.rollCall); hourly and daily crons depend on it. Missing = 06:00 UTC. */
+  rollCall?: { hour: number; tz: string };
+  saved?: Slot<{ id: string; enabled: boolean; cron: string }[]>;
+  jobs?: Slot<{ correlationId: string; status: string; timeCreated: number }[]>;
+  /** notify.targets from settings and the targets named by routes. */
+  targets?: string[];
+  routeTargets?: string[];
+  /** settings.notify.email: recipients sent through system_email (spec 058). Non-empty = an alert channel. */
+  email?: string;
+  existingTargets?: Slot<string[]>;
+  /** Spec 059: the Search deployment record (app KV deployments/search): the Pulse version that wrote it and when.
+   *  null = no record. Absent = not asked (no search.version check). */
+  searchDeploy?: Slot<{ app?: string; at?: string; partial?: boolean; failedAt?: string; failedMsg?: string } | null>;
+  /** The running Pulse version (APP_VERSION), compared with searchDeploy.app. */
+  appVersion?: string;
+  /** Spec 059: how many Pulse searches, notifications and lookups differ from what this version writes (the derived
+   *  route searches included). Absent = not computed. */
+  searchOutdated?: Slot<number>;
+  /** Spec 063 D3: when the rollup is a lookback old, so rollup_ok holds again (the warm-up end, epoch ms). Absent = not known. */
+  rollupReadyAtMs?: number;
+};
+
+/** Spec 063 D3: the fix of a pause: Settings → Rollup: Off, then Deploy Search. */
+export const PAUSE_FIX = { label: 'Set Rollup to Off', to: '/settings/general' };
+/** Spec 063 D3: the alerts.paused text (also the Overview's line). A known warm-up end in the future names it. */
+export function pausedDetail(nowMs: number, readyAtMs?: number): string {
+  const how = 'Switch to raw data to alert now: Settings → Rollup: Off, then Deploy Search.';
+  return readyAtMs !== undefined && readyAtMs > nowMs
+    ? `Alerts are paused until ${utcMinute(readyAtMs)} UTC while the rollup fills (it needs 24 h of data). ${how}`
+    : `Alerts are paused: pulse_state reads the rollup and writes rollup_ok = false, so no incident opens or resolves. ${how}`;
+}
+/** Spec 063 D3: the summary bar's short form. */
+export function pausedShort(nowMs: number, readyAtMs?: number): string {
+  return readyAtMs !== undefined && readyAtMs > nowMs ? `alerts paused until ${utcMinute(readyAtMs)} UTC` : 'alerts paused';
+}
+
+const SETUP = '/settings/setup';
+const mk = (id: string, lane: HealthLane, title: string, status: HealthStatus, detail: string, fix?: { label: string; to: string }): HealthCheck =>
+  ({ id, lane, status, title, detail, ...(fix ? { fix } : {}) });
+const unknown = (id: string, lane: HealthLane, title: string, why: string) => mk(id, lane, title, 'unknown', `Not checked: ${why}`);
+const why = (s: { forbidden: string } | { error: string }) =>
+  'forbidden' in s ? `access denied (403). Add "GET ${s.forbidden}" to config/policies.yml.` : `the request failed (${s.error}).`;
+const min = (ms: number) => Math.round(ms / 60000);
+
+const DATASET = 'pulse_metrics';
+const ROLLUP = 'pulse_metrics_5m';
+
+export function healthChecks(input: HealthInput): HealthCheck[] {
+  const out: HealthCheck[] = [];
+  const groups = input.groups ?? [];
+
+  // ---- stream
+  for (const g of groups) {
+    const sfx = `.${g.id}`;
+    const t = `Pack on ${g.id}`;
+    if (!input.packs) out.push(unknown('stream.pack' + sfx, 'stream', t, 'the pack list is not loaded.'));
+    else if (!('data' in input.packs)) out.push(unknown('stream.pack' + sfx, 'stream', t, why(input.packs)));
+    else {
+      const v = input.packs.data[g.id] ?? null;
+      if (v === null) out.push(g.deployed
+        ? mk('stream.pack' + sfx, 'stream', t, 'fail', `Pack cribl-pulse is not installed on ${g.id}, which has a deployment record.`, { label: 'Deploy from Setup', to: SETUP })
+        : mk('stream.pack' + sfx, 'stream', t, 'ok', `Not deployed to ${g.id} yet.`));
+      else if (input.bundledPackVersion && v !== input.bundledPackVersion)
+        out.push(mk('stream.pack' + sfx, 'stream', t, 'warn', `Version ${v} is installed; ${input.bundledPackVersion} is bundled.`, { label: 'Deploy to upgrade', to: SETUP }));
+      else out.push(mk('stream.pack' + sfx, 'stream', t, 'ok', `Pack cribl-pulse ${v} is installed.`));
+    }
+  }
+  for (const g of groups) {
+    const id = `stream.route.${g.id}`, t = `Route on ${g.id}`, s = input.routes?.[g.id];
+    // Like stream.pack: a group with no deployment record is not watched, so a missing route is not a problem.
+    if (!g.deployed) out.push(mk(id, 'stream', t, 'ok', `Not deployed to ${g.id} yet.`));
+    else if (!s) out.push(unknown(id, 'stream', t, 'the routes are not loaded.'));
+    else if (!('data' in s)) out.push(unknown(id, 'stream', t, why(s)));
+    else {
+      const i = s.data.findIndex((r) => r.id === 'pulse_observer');
+      const fix = { label: 'Deploy from Setup', to: SETUP };
+      if (i < 0) out.push(mk(id, 'stream', t, 'fail', `Route pulse_observer is missing on ${g.id}.`, fix));
+      else if (s.data[i].disabled) out.push(mk(id, 'stream', t, 'fail', `Route pulse_observer is disabled on ${g.id}.`, fix));
+      else if (i !== 0) out.push(mk(id, 'stream', t, 'warn', `Route pulse_observer is not the first route on ${g.id}.`, fix));
+      else if (s.data[i].final !== false) out.push(mk(id, 'stream', t, 'warn', `Route pulse_observer is final on ${g.id}; it should pass events on.`, fix));
+      else out.push(mk(id, 'stream', t, 'ok', `Route pulse_observer is first, enabled and not final on ${g.id}.`));
+    }
+  }
+  for (const g of groups) {
+    const id = `stream.dest.${g.id}`, t = `Destination on ${g.id}`, s = input.dests?.[g.id];
+    if (!g.deployed) out.push(mk(id, 'stream', t, 'ok', `Not deployed to ${g.id} yet.`));
+    else if (!s) out.push(unknown(id, 'stream', t, 'the destination is not loaded.'));
+    else if (!('data' in s)) out.push(unknown(id, 'stream', t, why(s)));
+    else if (!s.data) out.push(mk(id, 'stream', t, 'fail', `Destination pulse_lake is missing on ${g.id}.`, { label: 'Deploy from Setup', to: SETUP }));
+    else if (s.data.dataset !== DATASET) out.push(mk(id, 'stream', t, 'fail', `Destination pulse_lake points at ${s.data.dataset ?? 'no dataset'}, not ${DATASET}.`, { label: 'Deploy from Setup', to: SETUP }));
+    else out.push(mk(id, 'stream', t, 'ok', `Destination pulse_lake writes to ${DATASET}.`));
+  }
+
+  // ---- lake
+  {
+    const id = 'lake.dataset', t = 'Lake datasets', s = input.datasets;
+    if (!s) out.push(unknown(id, 'lake', t, 'the datasets are not loaded.'));
+    else if (!('data' in s)) out.push(unknown(id, 'lake', t, why(s)));
+    else if (!s.data.includes(DATASET)) out.push(mk(id, 'lake', t, 'fail', `Dataset ${DATASET} is missing.`, { label: 'Open Setup', to: SETUP }));
+    else if (input.rollupMode && !s.data.includes(ROLLUP)) out.push(mk(id, 'lake', t, 'warn', `Dataset ${ROLLUP} is missing while rollup mode is on.`, { label: 'Open Setup', to: SETUP }));
+    else out.push(mk(id, 'lake', t, 'ok', `${DATASET}${s.data.includes(ROLLUP) ? ` and ${ROLLUP}` : ''} exist.`));
+  }
+  {
+    const id = 'lake.fresh', t = 'Newest heartbeat', sn = input.snapshot;
+    // Spec 062 D6: with no heartbeat to read, a snapshot search that failed or is still running is the reason, not
+    // a missing heartbeat (search.state reports the run itself).
+    const job = cadenceOf(input.load ?? 'standard', input.rollCall).snapshotJob;
+    const runs = input.jobs && 'data' in input.jobs ? input.jobs.data.filter((j) => j.correlationId === job) : [];
+    const newest = runs.reduce<typeof runs[number] | null>((a, j) => (!a || j.timeCreated > a.timeCreated ? j : a), null);
+    const stuck = newest && (newest.status === 'failed' || newest.status === 'running') && (!sn || sn.newestHeartbeatMs == null) ? newest : null;
+    if (stuck) {
+      const at = Number.isFinite(stuck.timeCreated) ? ` (${new Date(stuck.timeCreated).toISOString().slice(11, 16)} UTC)` : '';
+      out.push(unknown(id, 'lake', t, stuck.status === 'failed'
+        ? `the last ${job} run failed${at}, so there is no snapshot to read.`
+        : `the last ${job} run is still running${at}, so there is no snapshot to read yet.`));
+    } else if (!sn) out.push(unknown(id, 'lake', t, 'no snapshot yet.'));
+    else if (sn.newestHeartbeatMs == null) {
+      out.push(groups.some((g) => g.deployed)
+        ? mk(id, 'lake', t, 'fail', 'No heartbeat has arrived although groups are deployed.', { label: 'Open Setup', to: SETUP })
+        : mk(id, 'lake', t, 'ok', 'No heartbeat yet; nothing is deployed.'));
+    } else {
+      const age = min(input.nowMs - sn.newestHeartbeatMs), ms = input.nowMs - sn.newestHeartbeatMs;
+      const status: HealthStatus = ms < 10 * 60000 ? 'ok' : ms <= 30 * 60000 ? 'warn' : 'fail';
+      out.push(mk(id, 'lake', t, status, `The newest heartbeat is ${age} min old.`, status === 'ok' ? undefined : { label: 'Open Setup', to: SETUP }));
+    }
+  }
+
+  // ---- search
+  const load = input.load ?? 'standard';
+  // Same cadence the deploy installs (deploy.ts: cadenceOf(load, s.rollCall)), so the expected crons match it.
+  const cad = cadenceOf(load, input.rollCall);
+  // Spec 059: the version the Search objects were deployed by, and whether they match what this version writes. A
+  // redeploy with no group ticked rewrites them and the record, so the fix is Setup → Deploy with Search only.
+  if (input.searchDeploy) {
+    const id = 'search.version', t = 'Search version', d = input.searchDeploy, o = input.searchOutdated;
+    const fix = { label: 'Deploy Search from Setup', to: SETUP };
+    if (!('data' in d)) out.push(unknown(id, 'search', t, why(d)));
+    else if (!d.data) out.push(mk(id, 'search', t, 'warn', 'No Search deployment is recorded: deploy Search from Setup (no group needs ticking).', fix));
+    else {
+      const rec = d.data, running = input.appVersion;
+      const when = rec.at ? ` on ${rec.at.slice(0, 16).replace('T', ' ')} UTC` : '';
+      const n = o && 'data' in o ? o.data : undefined;
+      const older = !!running && !!rec.app && rec.app !== running;
+      const parts: string[] = [];
+      const differ = n ? `${n} Pulse ${n === 1 ? 'search object differs' : 'search objects differ'} from what this version writes.` : '';
+      // Spec 062 D4: the record of a deploy that stopped on a failed step names the step and its error.
+      if (rec.partial) {
+        const at = rec.at ? `, ${rec.at.slice(0, 16).replace('T', ' ')} UTC` : '';
+        const head = `The last Search deploy (${rec.app ?? '?'}${at}) failed at ${rec.failedAt ?? 'a step'}${rec.failedMsg ? `: ${rec.failedMsg}` : ''}.`;
+        out.push(mk(id, 'search', t, 'warn', `${head}${differ ? ` ${differ}` : ''} Retry it from Setup.`, fix));
+      } else {
+      if (older) parts.push(`Deployed by Pulse ${rec.app}${when}; this is Pulse ${running}.`);
+      if (differ) parts.push(differ);
+      if (parts.length) out.push(mk(id, 'search', t, 'warn', older && n === 0
+        ? `${parts.join(' ')} Nothing differs: a Search deploy from Setup (no group needs ticking) only records the new version.`
+        : `${parts.join(' ')} Redeploy Search from Setup (no group needs ticking).`, fix));
+      else if (o && !('data' in o)) out.push(unknown(id, 'search', t, why(o)));
+      else out.push(mk(id, 'search', t, 'ok', `Deployed by Pulse ${rec.app ?? '?'}${when}${n === 0 ? '; every search matches this version' : ''}.`));
+      }
+    }
+  }
+  {
+    const id = 'search.saved', t = 'Saved searches', s = input.saved;
+    if (!s) out.push(unknown(id, 'search', t, 'the saved searches are not loaded.'));
+    else if (!('data' in s)) out.push(unknown(id, 'search', t, why(s)));
+    else {
+      const bad: string[] = [], late: string[] = [];
+      for (const [sid, cron] of Object.entries(cad.crons) as [SavedId, string | null][]) {
+        if (!cron) continue;
+        const f = s.data.find((x) => x.id === sid);
+        if (!f || !f.enabled) bad.push(sid);
+        else if (f.cron.trim() !== cron) late.push(sid);
+      }
+      if (bad.length) out.push(mk(id, 'search', t, 'fail', `Missing or disabled: ${bad.join(', ')}.`, { label: 'Deploy from Setup', to: SETUP }));
+      else if (late.length) out.push(mk(id, 'search', t, 'warn', `Schedule differs from the ${load} load: ${late.join(', ')}.`, { label: 'Deploy from Setup', to: SETUP }));
+      else out.push(mk(id, 'search', t, 'ok', 'All saved searches exist, are enabled and have the expected schedule.'));
+    }
+  }
+  {
+    const id = 'search.state', job = cad.snapshotJob, t = `Last ${job} run`, s = input.jobs;
+    if (!s) out.push(unknown(id, 'search', t, 'the scheduled jobs are not loaded.'));
+    else if (!('data' in s)) out.push(unknown(id, 'search', t, why(s)));
+    else {
+      const rows = s.data.filter((j) => j.correlationId === job);
+      const last = rows.reduce<typeof rows[number] | null>((a, j) => (!a || j.timeCreated > a.timeCreated ? j : a), null);
+      const fix = { label: 'Open Setup', to: SETUP };
+      const maxMs = cad.snapshotMaxAgeS * 1000;
+      if (!last) out.push(mk(id, 'search', t, 'fail', `No ${job} run was found.`, fix));
+      else {
+        const age = input.nowMs - last.timeCreated, m = min(age);
+        if (last.status === 'failed') out.push(mk(id, 'search', t, 'fail', `The last ${job} run (${m} min ago) failed.`, fix));
+        else if (age > 2 * maxMs) out.push(mk(id, 'search', t, 'fail', `The last ${job} run was ${m} min ago, more than twice the expected ${min(maxMs)} min.`, fix));
+        else if (age > maxMs) out.push(mk(id, 'search', t, 'warn', `The last ${job} run was ${m} min ago; it is late (expected within ${min(maxMs)} min).`, fix));
+        else if (last.status !== 'completed') out.push(mk(id, 'search', t, 'warn', `The last ${job} run (${m} min ago) is ${last.status}.`, fix));
+        else out.push(mk(id, 'search', t, 'ok', `The last ${job} run finished ${m} min ago.`));
+      }
+    }
+  }
+  {
+    const id = 'search.rollup', t = 'Rollup', sn = input.snapshot;
+    if (!sn) out.push(unknown(id, 'search', t, 'no snapshot yet.'));
+    else if (!input.rollupMode) out.push(mk(id, 'search', t, 'ok', 'Rollup mode is off.'));
+    else if (sn.rollupOk === undefined) out.push(unknown(id, 'search', t, 'the snapshot does not say.'));
+    else if (sn.rollupOk) out.push(mk(id, 'search', t, 'ok', 'The rollup is up to date.'));
+    // Spec 063: a current rollup that is not a lookback old yet is filling, not behind (alerts.paused is the Problem).
+    else if (input.rollupReadyAtMs !== undefined && input.rollupReadyAtMs > input.nowMs)
+      out.push(mk(id, 'search', t, 'ok', `The rollup is current and fills until ${utcMinute(input.rollupReadyAtMs)} UTC (it needs 24 h of data).`));
+    else out.push(mk(id, 'search', t, 'warn', 'The rollup is behind.', { label: 'Open Setup', to: SETUP }));
+  }
+
+  // ---- alerts
+  {
+    const id = 'alerts.channel', t = 'Alert channel';
+    if (!input.targets && !input.routeTargets) out.push(unknown(id, 'alerts', t, 'the settings are not loaded.'));
+    else {
+      const all = [...(input.targets ?? []), ...(input.routeTargets ?? []), ...(input.email?.trim() ? ['system_email'] : [])];
+      out.push(all.some((x) => x !== 'system_notifications')
+        ? mk(id, 'alerts', t, 'ok', 'An alert target other than in-product notifications is set.')
+        : mk(id, 'alerts', t, 'warn', 'Alerts only reach in-product notifications.', { label: 'Add a channel', to: '/settings/alerts' }));
+    }
+  }
+  {
+    const id = 'alerts.targets', t = 'Alert targets', s = input.existingTargets;
+    if (!s) out.push(unknown(id, 'alerts', t, 'the notification targets are not loaded.'));
+    else if (!('data' in s)) out.push(unknown(id, 'alerts', t, why(s)));
+    else {
+      const used = [...new Set([...(input.targets ?? []), ...(input.routeTargets ?? []), ...(input.email?.trim() ? ['system_email'] : [])])].filter((x) => x !== 'system_notifications');
+      const missing = used.filter((x) => !s.data.includes(x));
+      out.push(missing.length
+        ? mk(id, 'alerts', t, 'fail', `Missing in Cribl: ${missing.join(', ')} (deleted in Cribl?).`, { label: 'Open alerts', to: '/settings/alerts' })
+        : mk(id, 'alerts', t, 'ok', 'Every target in use exists in Cribl.'));
+    }
+  }
+  // Spec 063 D3: in rollup mode both ledgers keep only rollup_ok rows. A run with rollup_ok = false (a warming or a
+  // behind rollup) freezes every incident: nothing opens, resolves or alerts. That is a Problem, never silent.
+  if (input.rollupMode && input.snapshot?.rollupOk !== undefined) {
+    const id = 'alerts.paused', t = 'Alerts running';
+    out.push(input.snapshot.rollupOk
+      ? mk(id, 'alerts', t, 'ok', 'The rollup is a lookback old: alerts run on it.')
+      : mk(id, 'alerts', t, 'fail', pausedDetail(input.nowMs, input.rollupReadyAtMs), PAUSE_FIX));
+  }
+
+  // ---- identity
+  {
+    const id = 'identity.sources', t = 'Sender identity', sn = input.snapshot;
+    if (!sn) out.push(unknown(id, 'identity', t, 'no snapshot yet.'));
+    else {
+      const bad = sn.sources.filter((x) => { const h = sourceIdentity(x.assets).health; return h === 'weak' || h === 'source'; });
+      out.push(bad.length
+        ? mk(id, 'identity', t, 'fail', `${bad.length} source${bad.length > 1 ? 's' : ''} Unreliable or Source only: ${bad.slice(0, 3).map((x) => x.name).join(', ')}.`, { label: 'Open Identity', to: '/identity' })
+        : mk(id, 'identity', t, 'ok', 'Every watched source is Identified or By source IP.'));
+    }
+  }
+  return out;
+}
+
+/** Counts problems and warnings; Not checked rows count as neither. */
+export function summarize(checks: HealthCheck[]): { problems: number; warnings: number } {
+  return { problems: checks.filter((c) => c.status === 'fail').length, warnings: checks.filter((c) => c.status === 'warn').length };
+}

@@ -1,7 +1,7 @@
 {
   "name": "cc-pulse",
   "private": true,
-  "version": "0.2.12",
+  "version": "0.2.20",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,7 +9,7 @@
     "build": "bash scripts/build-pack.sh && tsc -b && vite build && apps build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "package": "apps package",
+    "package": "node scripts/package.mjs",
     "test": "node scripts/test-identity.mjs && node scripts/test-cadence.mjs"
   },
   "dependencies": {

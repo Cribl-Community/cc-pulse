@@ -1,8 +1,11 @@
 import { EmbeddedPage, Page, Section } from '../components/ui';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { useState, type ComponentType } from 'react';
-import { Navigate, useLocation, useParams } from 'react-router-dom';
-import { Alert, Button, PasswordField, SelectField, TabNav, Text, TextField } from '@capra/core';
+import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { VersionLine } from '../components/DeployStatus';
+import { useDeployStatus } from '../components/useDeployStatus';
+import { REVIEW_STATE } from '../lib/deployStatus';
+import { Alert, Button, Collapse, PasswordField, SelectField, TabNav, Text, TextField } from '@capra/core';
 import { MODELS, normalizeRollup, saveAi, saveSettings, validDestination, type AiProvider } from '../lib/settings';
 import { refreshHelper, rollupLine } from '../lib/loadLabels';
 import { DEFAULT_REFRESH, type RefreshChoice } from '../lib/refresh';
@@ -18,7 +21,7 @@ const REFRESH_ITEMS = [{ id: '1m', label: 'Every 1 minute' }, { id: '2m', label:
 const ROLLUP_REASON: Record<string, string> = {
   'no-search': 'the pulse_rollup saved search is not published', disabled: 'the pulse_rollup search is disabled',
   'other-dataset': 'the pulse_rollup search reads another dataset', 'wrong-target': 'the pulse_rollup search writes elsewhere',
-  empty: 'no rollup data yet', behind: 'behind, reading raw data', 'not-backfilled': 'not backfilled over the lookback yet',
+  empty: 'no rollup data yet', behind: 'behind, reading raw data',
 };
 const ROLLUP_ITEMS = [{ id: 'auto', label: 'Auto' }, { id: 'off', label: 'Off' }];
 const PROVIDERS = [{ id: 'cribl', label: 'Cribl AI (this organization’s AI Settings)' }, { id: 'anthropic', label: 'Anthropic' }, { id: 'openai', label: 'OpenAI' }];
@@ -47,13 +50,17 @@ export function Settings() {
 }
 
 function General() {
-  const { ai, setAi, settings, setSettings, rollupVerdict } = usePulse();
+  const { ai, setAi, settings, setSettings, rollupVerdict, deployments } = usePulse();
   const { openGuide } = useSetupGuide();
+  const navigate = useNavigate();
+  // Spec 043 §1: the same version line as Setup (read-only); Review changes opens it on Setup.
+  const deployStatus = useDeployStatus({ settings, records: deployments });
   const [key, setKey] = useState('');
   const [saved, setSaved] = useState(false);
   async function save() { setAi(await saveAi(ai, key || undefined)); await saveSettings(settings); setKey(''); setSaved(true); setTimeout(() => setSaved(false), 2500); }
   return (
     <Page crumbs={[{ label: 'Settings' }]} sub="AI provider and data locations">
+      <div className="span-12"><VersionLine status={deployStatus} onReview={() => navigate(settingsPath('setup'), { state: REVIEW_STATE })} /></div>
       <Section span={6} title="AI"><div className="stack">
         <SelectField label="Provider" items={PROVIDERS} value={ai.provider}
           onChange={(k) => { if (!k) return; const p = String(k) as AiProvider; setAi({ provider: p, model: MODELS[p][0] }); }} />
@@ -72,12 +79,18 @@ function General() {
         <SelectField label="Refresh" items={REFRESH_ITEMS} value={settings.refresh ?? DEFAULT_REFRESH}
           onChange={(k) => k && setSettings({ ...settings, refresh: String(k) as RefreshChoice })}
           helperText={refreshHelper(settings.searchLoad, settings.rollCall)} />
-        <SelectField label="Rollup" items={ROLLUP_ITEMS} value={settings.rollup ?? 'auto'}
-          onChange={(k) => k && setSettings({ ...settings, rollup: normalizeRollup(String(k)) })}
-          helperText="Auto reads the rollup dataset when it is current; Off always reads the raw minute data." />
-        {rollupLine(settings.searchLoad)
-          ? <Text variant="body-xs-normal" color="subtle">{rollupLine(settings.searchLoad)}</Text>
-          : rollupVerdict && <Text variant="body-xs-normal" color="subtle">{rollupVerdict.use ? 'Rollup: in use' : `Rollup: ${ROLLUP_REASON[rollupVerdict.reason]}`}</Text>}
+        {/* Spec 066: the rollup is Pulse's own choice on Auto (raw until it is ready, then a one-click switch). Off stays as an
+            escape hatch, out of the way. */}
+        <Collapse title="Advanced" defaultExpanded={settings.rollup === 'off'}>
+          <div className="stack-sm">
+            <SelectField label="Rollup" items={ROLLUP_ITEMS} value={settings.rollup ?? 'auto'}
+              onChange={(k) => k && setSettings({ ...settings, rollup: normalizeRollup(String(k)) })}
+              helperText="Leave on Auto: Pulse reads raw data until the 5-minute rollup is ready, then offers the switch. Off always reads raw data — use it if the rollup misbehaves, or if Alerts → Search load shows the rollup costs more than it saves." />
+            {rollupLine(settings.searchLoad)
+              ? <Text variant="body-xs-normal" color="subtle">{rollupLine(settings.searchLoad)}</Text>
+              : rollupVerdict && <Text variant="body-xs-normal" color="subtle">{rollupVerdict.use ? 'Rollup: in use' : `Rollup: ${ROLLUP_REASON[rollupVerdict.reason]}`}</Text>}
+          </div>
+        </Collapse>
       </div></Section>
       <div className="span-12 row"><Button variant="primary" onClick={() => void save()}>Save settings</Button>{saved && <Alert appearance="success" layout="inline">Saved</Alert>}<Button variant="secondary" onClick={openGuide}>Show the setup guide</Button></div>
     </Page>

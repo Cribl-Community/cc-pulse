@@ -18,7 +18,7 @@ export function Policies() {
   const [params, setParams] = useSearchParams();
   const tab = (params.get('tab') as Tab) ?? 'maintenance';
   return (
-    <Page crumbs={[{ label: 'Policies' }]} sub="Decide when silence is expected, which assets cover for each other, and how new assets are classified"
+    <Page crumbs={[{ label: 'Policies' }]} sub="Decide when silence is expected, which senders cover for each other, and how new senders are classified"
       actions={<ToggleButtonGroup size="sm" aria-label="Policy" disallowEmptySelection selectedKeys={new Set([tab])} onSelectionChange={(k) => setParams({ tab: String([...k][0]) })}
         items={[{ key: 'maintenance', text: 'Maintenance' }, { key: 'clusters', text: 'HA clusters' }, { key: 'rules', text: 'Classification' }]} />}>
       {tab === 'maintenance' ? <Maintenance /> : tab === 'clusters' ? <Clusters /> : <Rules />}
@@ -59,7 +59,7 @@ function Maintenance() {
     {msg && <div className="span-12"><Alert appearance={msg.ok ? 'success' : 'danger'} title={msg.ok ? 'Saved' : 'Not saved'}>{msg.text}</Alert></div>}
     <Section span={5} title="New window" description="silence inside it is expected: no alert, shown as Maintenance">
       <div className="stack">
-        <SelectField label="Applies to" items={scopes} value={scope} onChange={(k) => k && setScope(String(k))} helperText={`${affected} asset${affected === 1 ? '' : 's'} today`} />
+        <SelectField label="Applies to" items={scopes} value={scope} onChange={(k) => k && setScope(String(k))} helperText={`${affected} sender${affected === 1 ? '' : 's'} today`} />
         <div className="row2">
           <SelectField label="Starts" value={startIn} onChange={(k) => k && setStartIn(String(k))}
             items={[{ id: '0', label: 'Now' }, { id: '1', label: 'In 1 hour' }, { id: 'night', label: 'Tonight at 22:00' }, { id: '24', label: 'In a day' }]} />
@@ -116,7 +116,7 @@ function Clusters() {
   return (<>
     {msg && <div className="span-12"><Alert appearance={msg.ok ? 'success' : 'danger'} title={msg.ok ? 'Saved' : 'Not saved'}>{msg.text}</Alert></div>}
     <div className="span-8 stack">
-      {!names.length && <Section title="No HA cluster yet"><Text color="subtle">Group assets that back each other up — a firewall pair, domain controllers, a load-balanced pool. A silent member then stays “Covered by HA” while enough of the others send, and Pulse only alerts when the cluster itself is at risk.</Text></Section>}
+      {!names.length && <Section title="No HA cluster yet"><Text color="subtle">Group senders that back each other up — a firewall pair, domain controllers, a load-balanced pool. A silent member then stays “Covered by HA” while enough of the others send, and Pulse only alerts when the cluster itself is at risk.</Text></Section>}
       {names.map((c) => { const m = fleet.filter((e) => (inventory[e.asset]?.cluster || e.cluster) === c), up = m.filter(isUp).length, min = clusters[c]?.min_pct ?? 50;
         const ok = m.length ? (up * 100) / m.length >= min : true;
         return (<Section key={c} title={c} description={clusters[c]?.description ?? `${m.length} members`} action={<StateTag state={!m.length ? 'learning' : up === m.length ? 'ok' : ok ? 'covered' : 'missing'} label={!m.length ? 'No data' : up === m.length ? 'All up' : ok ? 'Degraded, covered' : 'At risk'} />}>
@@ -130,9 +130,9 @@ function Clusters() {
     <Section span={4} title="New cluster">
       <div className="stack">
         <TextField label="Name" value={name} onChange={setName} placeholder="fw-par-edge" />
-        <TextField label="Members" value={members} onChange={setMembers} placeholder="fw-par-edge-01, fw-par-edge-02" helperText="Asset names, separated by commas" />
+        <TextField label="Members" value={members} onChange={setMembers} placeholder="fw-par-edge-01, fw-par-edge-02" helperText="Sender names, separated by commas" />
         <div><Button variant="primary" pending={busy} onClick={create}>Create cluster</Button></div>
-        <Text variant="body-xs-normal" color="subtle">Membership is stored with each asset (Assets page, field “HA cluster”); classification rules can set it too.</Text>
+        <Text variant="body-xs-normal" color="subtle">Membership is stored with each sender (Senders page, field “HA cluster”); classification rules can set it too.</Text>
       </div>
     </Section>
   </>);
@@ -163,23 +163,23 @@ function Rules() {
 
   return (<>
     {msg && <div className="span-12"><Alert appearance={msg.ok ? 'success' : 'danger'} title={msg.ok ? 'Saved' : 'Not saved'}>{msg.text}</Alert></div>}
-    <Section span={7} title="Rules" description="first match wins; values typed on the Assets page always win over a rule">
-      {!rules.length ? <EmptyState title="No rule yet" description="Classify assets by name so new ones get an owner and a criticality the moment they appear." size="md" />
+    <Section span={7} title="Rules" description="first match wins; values typed on the Senders page always win over a rule">
+      {!rules.length ? <EmptyState title="No rule yet" description="Classify senders by name so new ones get an owner and a criticality the moment they appear." size="md" />
         : <div>{rules.map((r, i) => { const n = assets.filter((e) => ruleMatches(r, e.asset, e.input)).length;
           return (<div key={`${r.id}-${i}`} className="pol-row"><div className="stack-sm" style={{ gap: 2 }}>
             <div className="row"><span className="mono">{r.match}</span>{r.input && <Text variant="body-xs-normal" color="subtle">on sources matching <span className="mono">{r.input}</span></Text>}</div>
-            <Text variant="body-xs-normal" color="subtle">{[r.set.criticality ? CRIT[r.set.criticality].long : '', r.set.team, r.set.environment, r.set.cluster ? `cluster ${r.set.cluster}` : ''].filter(Boolean).join(', ')}. Matches {n} asset{n === 1 ? '' : 's'}.</Text></div>
+            <Text variant="body-xs-normal" color="subtle">{[r.set.criticality ? CRIT[r.set.criticality].long : '', r.set.team, r.set.environment, r.set.cluster ? `cluster ${r.set.cluster}` : ''].filter(Boolean).join(', ')}. Matches {n} sender{n === 1 ? '' : 's'}.</Text></div>
             <Button size="sm" variant="tertiary" pending={busy} onClick={() => void persist(rules.filter((_, j) => j !== i), `Rule ${r.match} removed.`)}>Remove</Button></div>); })}</div>}
     </Section>
     <Section span={5} title="New rule">
       <div className="stack">
-        <div className="row2"><TextField label="Asset name matches" value={match} onChange={setMatch} placeholder="^fw-|^pa-" helperText="Regular expression, case-insensitive" />
+        <div className="row2"><TextField label="Sender name matches" value={match} onChange={setMatch} placeholder="^fw-|^pa-" helperText="Regular expression, case-insensitive" />
           <TextField label="On sources matching" value={input} onChange={setInput} placeholder="optional, e.g. syslog" /></div>
         <div className="row2"><SelectField label="Criticality" value={crit} onChange={(k) => k && setCrit(String(k))} items={([1, 2, 3, 4] as Criticality[]).map((c) => ({ id: String(c), label: CRIT[c].long }))} />
           <TextField label="Owning team" value={team} onChange={setTeam} /></div>
         <div className="row2"><TextField label="Environment" value={env} onChange={setEnv} placeholder="prod" /><TextField label="HA cluster" value={cluster} onChange={setCluster} placeholder="optional" /></div>
-        {match && <Text variant="body-xs-normal" color="subtle">Matches {hits.length} asset{hits.length === 1 ? '' : 's'} today{hits.length ? `: ${hits.slice(0, 5).map((e) => e.asset).join(', ')}${hits.length > 5 ? '…' : ''}` : ''}</Text>}
-        <div><Button variant="primary" pending={busy} disabled={!match} onClick={() => void persist([...rules, draft], `Rule ${match} added; ${hits.length} assets classified. Published to lookup pulse_assets.csv.`)}>Add rule</Button></div>
+        {match && <Text variant="body-xs-normal" color="subtle">Matches {hits.length} sender{hits.length === 1 ? '' : 's'} today{hits.length ? `: ${hits.slice(0, 5).map((e) => e.asset).join(', ')}${hits.length > 5 ? '…' : ''}` : ''}</Text>}
+        <div><Button variant="primary" pending={busy} disabled={!match} onClick={() => void persist([...rules, draft], `Rule ${match} added; ${hits.length} senders classified. Published to lookup pulse_assets.csv.`)}>Add rule</Button></div>
       </div>
     </Section>
   </>);

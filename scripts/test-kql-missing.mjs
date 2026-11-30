@@ -17,12 +17,12 @@ const learning = { K: 3, MIN_GAP: 300, MAX_GAP: 14400, LEARN_MIN: 10, LOOKBACK: 
 const s = { dataset: 'pulse_metrics', destination: 'pulse_lake', rollup: 'off', notify: { targets: [], email: '' }, learning };
 const q = K.savedSearches(s).find((x) => x.id === 'pulse_alert_missing').query;
 
-t('n_alerts is the row count of the run (eventstats, one pass)', /\| eventstats n_alerts = countif\(__pad == 0\)/.test(q));
+t('n_alerts is the row count of the run (a one-row count joined on a constant, no eventstats; spec 056)', /summarize n_alerts = count\(\)/.test(q) && !/eventstats/.test(q));
 // Review fix: the alert pipeline is evaluated once — only core's own two leftouter joins, no join of core onto itself.
 // Spec 030 F5: the only join is the leftanti against the alert's own earlier runs.
-t('core evaluated once (no self-join)', (q.match(/\bjoin\b/g) ?? []).length === 1 && /join kind=leftanti/.test(q) && !/join kind=inner/.test(q));
-t('others = the next 9 assets after the final sort', /\| sort by __pad asc, criticality asc, asset asc\n\| extend others = /.test(q) && q.includes('next(asset, 9, "")') && !q.includes('next(asset, 10'));
-t('others trimmed to 160 chars', /extend others = substring\(.*, 0, 160\)/.test(q));
+t('one sort only (two blocking stages fail a notified search; spec 056)', (q.match(/\| sort by/g) ?? []).length === 1 && !/eventstats/.test(q));
+t('others = the next 9 assets in slot order', /\| sort by __pad asc, ev_rank asc, criticality asc, incident_id asc\n\| extend slot = row_number\(0\)\n\| extend others_s = /.test(q) && q.includes('next(asset_s, 9, "")') && !q.includes('next(asset_s, 10'));
+t('others trimmed to 160 chars', /extend others_s = substring\(.*, 0, 160\)/.test(q));
 for (const c of ['severity', 'asset_s', 'asset_u', 'input_s', 'worker_group_s', 'team_s', 'others_s', 'more_s'])
   t(`column ${c}`, new RegExp(`\\b${c} = `).test(q));
 t('sanitizer replaces quote, backslash, control chars', q.includes(String.raw`@'["\\<>|\x00-\x1f]'`));
@@ -39,7 +39,7 @@ for (const id of ['pulse_alert_source_down', 'pulse_source_digest']) {
   t(`${id}: crit_min is the min criticality of missing assets`, /crit_min\s?=\s?min\(crit_n\)/.test(wq) && qq.includes('crit_min = coalesce(crit_min, 3)'));
   t(`${id}: teams is the set of missing assets' teams`, /teams\s?=\s?values\(team_n\)/.test(wq));
   t(`${id}: teams_j = ",a,b," for exact team matching`, qq.includes('teams_j = strcat(",", teams_l, ",")'));
-  t(`${id}: more_s lists the next inputs`, qq.includes('next(input, 5, "")') && /more_s = iff\(n_rows > 1/.test(qq));
+  t(`${id}: more_s lists the next inputs`, qq.includes('next(input_s, 5, "")') && /more_s = iff\(n_rows > 1/.test(qq));
 }
 execFileSync(join(root, 'node_modules/.bin/esbuild'), [join(root, 'src/lib/routes.ts'), '--bundle', '--format=esm', '--platform=neutral', `--outfile=${join(tmp, 'r.mjs')}`, '--log-level=error'], { stdio: 'pipe' });
 const RT = await import(join(tmp, 'r.mjs'));

@@ -55,7 +55,7 @@ export function SetupGuide({ children }: { children?: ReactNode }) {
         onConfirm={onOpenSetup} onClose={dismiss}>
         <ol className="stack-sm">
           <li><Text><strong>Deploy Pulse</strong> (required). Settings → Setup is where you install it: tick the worker groups, pick the sources to watch, and click Deploy everything. One plan installs the pack, the Lake dataset, the destination, the route and the Cribl Search alerts.</Text></li>
-          <li><Text><strong>Wait about 15 minutes.</strong> Heartbeats arrive every 5 minutes. An asset leaves learning after {settings.learning.LEARN_MIN} active minutes.</Text></li>
+          <li><Text><strong>Wait about 15 minutes.</strong> Heartbeats arrive every 5 minutes. A sender leaves learning after {settings.learning.LEARN_MIN} active minutes.</Text></li>
           <li><Text><strong>Optional.</strong> Choose an AI provider under Settings → General. Leave Cribl Search included on Setup so the alerts deploy with the groups.</Text></li>
         </ol>
       </Modal>

@@ -1,0 +1,1 @@
+import{Li as e,f as t,zr as n}from"./identity-DPnAAbE0.js";var r=t();function i(){let t=e();return(0,r.jsx)(n,{variant:`primary`,onClick:()=>t(`/settings/setup`),children:`Set up Pulse`})}export{i as t};

@@ -31,8 +31,9 @@ ok(src.includes('Add a route with targetContext group (Send to Worker Group Rout
 for (const banned of ['kvPut', 'commitGroup', 'deployGroup', "method: 'POST'", "method: 'PUT'", "method: 'PATCH'", "method: 'DELETE'"])
   ok(!code.includes(banned), `Setup.tsx does not call ${banned}`);
 // deploy.ts is no longer listed: spec 033 F6 changes alertsPlan there (the pack/route code this page relies on is untouched).
-for (const file of ['src/lib/routeFilter.ts', 'src/lib/api.ts'])
-  ok(diff(file) === '', `${file} is unchanged`);
+ok(diff('src/lib/routeFilter.ts') === '', 'src/lib/routeFilter.ts is unchanged');
+// spec 043 F8 rewrites setPackVar in api.ts; nothing else there may change.
+ok(diff('src/lib/api.ts').split('\n').filter((l) => /^[-+][^-+]/.test(l)).every((l) => !/listGroups|kvGet|kvPut|commitGroup|deployGroup/.test(l)), 'src/lib/api.ts is unchanged');
 {
   // T6 adds the spec 016 child GETs for the pack lists. Anything else in policies.yml must stay as it is.
   const T6_CHILD_GETS = new Set([

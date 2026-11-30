@@ -120,7 +120,13 @@ const dropUnusedIllustrations = () => ({
   },
 });
 
+const appPkg = JSON.parse(readFileSync(join(__dirname, 'package.json'), 'utf-8')) as { name: string; version: string };
+
 export default defineConfig({
+  define: {
+    __APP_ID__: JSON.stringify(appPkg.name),
+    __APP_VERSION__: JSON.stringify(appPkg.version),
+  },
   plugins: [react(), packageEndpointPlugin(), criblPreview(), injectScriptFromQueryPlugin(), backendWatchPlugin(), backendPreviewPlugin(), criblLive(), dropDeadDemo(), dropUnusedIllustrations()],
   base: './',
   server: {

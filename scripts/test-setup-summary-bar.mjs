@@ -9,7 +9,10 @@ let fail = 0;
 const ok = (c, m) => { console.log(`${c ? 'ok' : 'FAIL'} ${m}`); if (!c) fail++; };
 
 ok(/Show the plan \(\$\{plan\.steps\.length\} steps\)/.test(setup), 'Show the plan label carries the step count');
-ok(/planLanes\.map/.test(setup) && /<h3>\{l\.title\}<\/h3>/.test(setup), 'plan modal lists lanes by title');
+// Spec 062 D1: the plan modal is the run view, one table per lane under the lane's title.
+const runView = readFileSync(new URL('../src/components/RunView.tsx', import.meta.url), 'utf8');
+ok(/<RunView log=\{runLog\} lanes=\{planLanes\.map\(\(l\) => \(\{ id: l\.id, title: l\.title \}\)\)\}/.test(setup) && /<Text as="h3" variant="heading-xs">\{g\.title\}<\/Text>/.test(runView),
+  'plan modal lists lanes by title (the run view)');
 ok(/demo=\{demo\}/.test(setup), 'Setup passes demo to FleetRunner');
 ok(/Demo data/.test(runner), 'demo text in the confirmation');
 ok(/<Button variant="primary" disabled>Deploy<\/Button>/.test(runner), 'demo Deploy button is disabled');

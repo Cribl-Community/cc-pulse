@@ -1,8 +1,8 @@
 import type { Inventory } from './inventory';
 import type { AssetState, Entity } from './model';
 
-/* Assets page filters (spec 013 §9), bound to the URL query string so links such as /assets?state=missing,
-   /assets?team=<t> and /assets?owner=none reproduce the filtered view. Pure functions only: no React, no I/O. */
+/* Assets page filters (spec 013 §9), bound to the URL query string so links such as /senders?state=missing,
+   /senders?team=<t> and /senders?owner=none reproduce the filtered view. Pure functions only: no React, no I/O. */
 
 /** One row per asset name (an asset can send to several sources): the worst state wins. */
 export type AssetRow = { id: string; asset: string; worst: Entity; entities: Entity[] };

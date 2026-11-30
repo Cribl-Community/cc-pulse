@@ -1,6 +1,8 @@
 # Every Cribl product API path Pulse calls (policiesOnly / Strict mode).
 policies:
   - { object: '/system/info', actions: ['GET'] }
+  # Spec 061: the diagnostics bundle reads the last 24 h of notifications.log (et/lt). GET only; a 403 becomes its forbidden note.
+  - { object: '/system/logs/notifications.log', actions: ['GET'] }
   - { object: '/master/groups', actions: ['GET'] }
   - { object: '/master/groups/*', actions: ['GET', 'PATCH'] }        # PATCH .../deploy
   - { object: '/version/commit', actions: ['POST'] }

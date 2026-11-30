@@ -13,7 +13,7 @@ import { cols, rowsOf, vis } from '../lib/table';
 import { usePulse } from '../state';
 import { PlanRunner } from './PlanRunner';
 
-const SUGGESTIONS = ['Why are these assets missing?', 'Which source lost the most assets today?', 'Which P1 assets have no owner?', 'Watch all sources on group 04-2025'];
+const SUGGESTIONS = ['Why are these senders missing?', 'Which source lost the most senders today?', 'Which P1 senders have no owner?', 'Watch all sources on group 04-2025'];
 
 export function AskBar({ initial, onClose }: { initial?: string; onClose?: () => void } = {}) {
   const { settings, ai, entities, sources, fleet, inventory, windows, setWindows, refresh } = usePulse();
@@ -79,7 +79,7 @@ export function AskBar({ initial, onClose }: { initial?: string; onClose?: () =>
         <span className="sp" />{onClose && <Button size="sm" variant="tertiary" onClick={onClose}>Close</Button>}
       </div>
       <AgentPrompt state={state} value={value} onChange={setValue} onSubmit={(v) => void ask(v)}
-        placeholder="Ask anything — “which assets are missing on syslog?”, “watch the paloalto source”…" />
+        placeholder="Ask anything — “which senders are missing on syslog?”, “watch the paloalto source”…" />
       {!answer && !error && state === 'default' && (
         <div className="chips">{SUGGESTIONS.map((s) => <button key={s} className="chip" onClick={() => { setValue(s); void ask(s); }}>{s}</button>)}</div>)}
       {error && <Alert appearance="danger" title="Pulse could not answer">{error}</Alert>}

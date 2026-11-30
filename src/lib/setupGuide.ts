@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react';
 
-const PRIMARY = ['/incidents', '/assets', '/groups', '/identity'];
+const PRIMARY = ['/incidents', '/senders', '/groups', '/identity'];
 
 /** Primary pages only: Overview, Incidents, Assets, Worker groups, Identity (and their children), never /settings/*. */
 export function isPrimaryRoute(pathname: string): boolean {

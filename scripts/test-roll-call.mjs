@@ -1,6 +1,6 @@
 // Spec 033 §4: rollCallQuery and the pulse_roll_call saved search.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +21,18 @@ t('daily has roll call', () => {
   return !!d && d.cron === '0 6 * * *' && d.enabled !== false && d.notify === true && d.earliest === '-25h' && d.query === K.rollCallQuery(base('daily'));
 });
 t('earliest honours a longer LOOKBACK', () => K.rollCallEarliest(base('daily', { learning: { ...base('daily').learning, LOOKBACK: '-7d' } })) === '-7d');
+
+// Spec 045 F6: wording changed, ids and the asset join did not (D1).
+t('saved-search ids unchanged', () => JSON.stringify(K.savedSearches(base('daily')).map((d) => d.id).sort())
+  === JSON.stringify(['pulse_alert_missing', 'pulse_alert_source_down', 'pulse_ledger_asset', 'pulse_ledger_source', 'pulse_rollup', 'pulse_roll_call', 'pulse_source_digest', 'pulse_state'].sort()));
+t('kql.ts still joins pulse_assets on asset and reads asset_src', () => {
+  const src = readFileSync(join(root, 'src/lib/kql.ts'), 'utf8');
+  return src.includes('| lookup pulse_assets on asset') && src.includes('asset_src');
+});
+t('alert messages say senders', () => {
+  const j = JSON.stringify(K.savedSearches(base('daily')));
+  return j.includes('senders reporting') && j.includes('senders at once') && !/ assets (reporting|at once)|an asset stopped/.test(j);
+});
 
 const q = K.rollCallQuery(base('daily'));
 t('reads $vt_results', () => q.includes('dataset="$vt_results" | where jobName == "pulse_roll_call"'));
@@ -49,10 +61,10 @@ t('fields', () => ['n_expected', 'n_reporting', 'n_missing', 'missing_list', 'si
 t('missing first', () => /\| sort by iff\(state == "missing", 0, 1\) asc/.test(q));
 t('the missing list is capped (characters, cut at a comma) with "+N more", no array_* functions', () => /extract\(@'\^\(\.\{0,\d+\}\),'/.test(q) && q.includes(' more') && !/array_|strcat_array|pack_array/.test(q));
 t('no rollup dataset', () => !/rollup/.test(K.rollCallQuery(base('daily', { rollup: 'auto' }))) && !/rollup/.test(K.rollCallQuery(base('standard', { rollup: 'auto' }))));
-t('message template', () => K.ROLL_CALL_MESSAGE.startsWith('Pulse roll call: {{resultSet[0].n_reporting}} of {{resultSet[0].n_expected}} assets reporting. Missing ({{resultSet[0].n_missing}}): ')
+t('message template', () => K.ROLL_CALL_MESSAGE.startsWith('Pulse roll call: {{resultSet[0].n_reporting}} of {{resultSet[0].n_expected}} senders reporting. Missing ({{resultSet[0].n_missing}}): ')
   && K.ROLL_CALL_MESSAGE.endsWith('Signals: {{resultSet[0].signal_list}}.'));
 t('message helper', () => K.rollCallMessage({ n_reporting: 409, n_expected: 412, n_missing: 3, missing_list: 'a, b, c', signal_list: '2 delayed' })
-  === 'Pulse roll call: 409 of 412 assets reporting. Missing (3): a, b, c. Signals: 2 delayed.');
+  === 'Pulse roll call: 409 of 412 senders reporting. Missing (3): a, b, c. Signals: 2 delayed.');
 
 if (fail) { console.log(`${fail} failed`); process.exit(1); }
 console.log('roll-call ok');

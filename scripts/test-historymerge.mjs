@@ -98,8 +98,9 @@ t('state.tsx: history and the live fallback wait for the rollup check; the snaps
     && /\(rollupCheck\.current \?\? Promise\.resolve\(\)\)[\s\S]{0,80}\.then\(\(\) => launchHistory\(w, s0\)\)/.test(src)
     && live.indexOf('snapshotQuery(cad)') < live.indexOf('await rollupCheck.current');
 });
-t('state.tsx: a rollup-mode snapshot waits for the check and is used only while the rollup is in use', () =>
-  /if \(readsRollup\(saved\?\.query, s\.dataset\)\) await rollupCheck\.current;\n\s*const v = snapshotVerdict\(\{[^}]*rollupOk: !!rollupUse\(s\), maxAgeS: cad\.snapshotMaxAgeS \}\);/.test(src));
+// Spec 050: also while the rollup is still empty (warming: states come from the raw tail).
+t('state.tsx: a rollup-mode snapshot waits for the check and is used only while the rollup is in use or warming', () =>
+  /const viaRollup = readsRollup\(saved\?\.query, s\.dataset\);[\s\S]{0,200}if \(viaRollup\) await rollupCheck\.current;\n\s*const v = snapshotVerdict\(\{[^}]*rollupOk: !!rollupUse\(s\) \|\| rollupWarming\(s\), maxAgeS: cad\.snapshotMaxAgeS \}\);/.test(src));
 t('state.tsx: a superseded rollup check never writes the verdict', () => /const seq = \+\+rollupSeq\.current;[\s\S]{0,200}await fetchRollupCheck\(s\);\n\s*if \(seq !== rollupSeq\.current\) return;/.test(src));
 t('state.tsx: a dataset change checks the rollup at once', () => /if \(rollupCheckKey\.current !== `\$\{settings\.dataset\}\|\$\{settings\.learning\.LOOKBACK\}`\) void startRollupCheck\(settings\);/.test(src));
 t('state.tsx: parts run through runHistoryParts with the gap cut edges', () => /runHistoryParts\(k, p, k === 'gaps' \? gapsCutEdges\(hs\)/.test(src));

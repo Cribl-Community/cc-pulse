@@ -1,5 +1,5 @@
 import { kvGet, kvPut } from './api';
-import { normalizeLoad, type SearchLoad } from './cadence';
+import { normalizeLoad, type InstalledLoad, type SearchLoad } from './cadence';
 import { DEFAULT_REFRESH, type RefreshChoice } from './refresh';
 import { ALERT_EVENTS, type AlertEvent, type Route, type RouteKind } from './routes';
 
@@ -19,24 +19,62 @@ export type AppSettings = {
   destination: string;      // Stream destination id written by Deploy
   routeFilter: string;      // default observer filter
   learning: Learning;
-  // recovery: Send recovery notifications (resolved/expired) by default; remindH: Remind every N hours (0 = off)
-  notify: { targets: string[]; email: string; routes: Route[]; remindH?: number; recovery?: boolean };
+  // recovery: Send recovery notifications (resolved/expired) by default; remindH: Remind every N hours (0 = off);
+  // quietM: quiet period per sender in minutes (spec 049, 0 = off)
+  notify: { targets: string[]; email: string; routes: Route[]; remindH?: number; recovery?: boolean; quietM?: number };
   refresh: RefreshChoice;   // auto-refresh cadence for snapshot reads
   rollup: RollupSetting;    // read the rollup dataset when current ('auto') or never ('off')
   searchLoad: SearchLoad;
+  searchLoadChosenAt?: string; // ISO time the user chose the load (spec 044 D6); unset = never chosen
   rollCall: RollCall;
 };
+export const normalizeChosenAt = (v: unknown): string | undefined =>
+  typeof v === 'string' && v && !Number.isNaN(Date.parse(v)) ? v : undefined;
+/** True once the load was chosen in the app or schedules are already installed. */
+export const isLoadChosen = (s: { searchLoadChosenAt?: string }, installed: InstalledLoad | null): boolean =>
+  !!normalizeChosenAt(s.searchLoadChosenAt) || installed != null;
+/**
+ * Applies a settings patch. A patch that sets `searchLoad` is the user choosing the load (Settings → Alerts),
+ * so it also stamps `searchLoadChosenAt` (spec 044 D7): the first deploy then skips the load page instead of
+ * preselecting the recommended load over the user's pick.
+ */
+export function withLoadChoice<S extends { searchLoad: SearchLoad; searchLoadChosenAt?: string }>(s: S, patch: Partial<S>, at: string = new Date().toISOString()): S {
+  const next = { ...s, ...patch };
+  return patch.searchLoad !== undefined ? { ...next, searchLoadChosenAt: at } : next;
+}
 export type RollupSetting = 'auto' | 'off';
-export type RollCall = { hour: number; tz: string; allClear: boolean };
-const browserTz = (): string => {
+export type RollCall = { hour: number; minute: 0 | 15 | 30 | 45; tz: string; allClear: boolean };
+export const browserTz = (): string => {
   try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; }
 };
+const validTz = (tz: string): boolean => {
+  try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch { return false; }
+};
+/** The time zones the Economy picker offers (spec 046 §2): every IANA zone the runtime knows, with UTC added. */
+export function timeZoneList(): string[] {
+  let zones: string[] = [];
+  try { zones = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.('timeZone') ?? []; } catch { zones = []; }
+  const set = new Set(zones);
+  set.add('UTC');
+  set.add(browserTz());
+  return [...set].sort();
+}
+/** `Europe/Paris (UTC+01:00)`: the zone with its current UTC offset. */
+export function timeZoneLabel(tz: string, at: Date = new Date()): string {
+  try {
+    const part = new Intl.DateTimeFormat('en-US', { timeZone: tz, timeZoneName: 'longOffset' }).formatToParts(at).find((p) => p.type === 'timeZoneName')?.value ?? '';
+    const off = part === 'GMT' ? 'UTC+00:00' : part.replace('GMT', 'UTC');
+    return off ? `${tz} (${off})` : tz;
+  } catch { return tz; }
+}
 export const normalizeRollCall = (v: unknown): RollCall => {
   const r = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
   const h = typeof r.hour === 'number' ? r.hour : r.hour == null || r.hour === '' ? NaN : Number(r.hour);
   const hour = Number.isInteger(h) && h >= 0 && h <= 23 ? h : 7;
-  const tz = typeof r.tz === 'string' && r.tz.trim() ? r.tz.trim() : browserTz();
-  return { hour, tz, allClear: r.allClear === true };
+  const m = typeof r.minute === 'number' ? r.minute : Number(r.minute);
+  const minute = (m === 15 || m === 30 || m === 45 ? m : 0) as RollCall['minute'];
+  const tz = typeof r.tz === 'string' && r.tz.trim() && validTz(r.tz.trim()) ? r.tz.trim() : browserTz();
+  return { hour, minute, tz, allClear: r.allClear === true };
 };
 /** The rollup setting actually in force: daily load never reads the rollup. */
 export const effectiveRollup = (s: { searchLoad?: SearchLoad; rollup: RollupSetting }): RollupSetting =>
@@ -48,11 +86,11 @@ export const DEFAULT_SETTINGS: AppSettings = {
   destination: 'pulse_lake',
   routeFilter: "!__inputId.startsWith('cribl:')",
   learning: { K: 3, MIN_GAP: 300, MAX_GAP: 14400, LEARN_MIN: 10, LOOKBACK: '-24h', GRACE_S: 0, LAG_MAX: 900, FUTURE_S: 300, VOL_MIN: 0.3, SRC_MIN: 3, SRC_PCT: 0.5 },
-  notify: { targets: ['system_notifications'], email: '', routes: [], remindH: 0, recovery: true },
+  notify: { targets: ['system_notifications'], email: '', routes: [], remindH: 0, recovery: true, quietM: 0 },
   refresh: DEFAULT_REFRESH,
   rollup: 'auto',
   searchLoad: 'standard',
-  rollCall: { hour: 7, tz: browserTz(), allClear: false },
+  rollCall: { hour: 7, minute: 0, tz: browserTz(), allClear: false },
 };
 export const MODELS: Record<AiProvider, string[]> = {
   cribl: ['cribl-ai-settings'],
@@ -71,6 +109,11 @@ export const defaultEvents = (s: { notify?: { recovery?: boolean } }): AlertEven
 export const normalizeRemindH = (v: unknown): number => {
   const n = Number(v);
   return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+};
+/** Spec 049: quiet period per sender, whole minutes 0–1440 (0 = off). */
+export const normalizeQuietM = (v: unknown): number => {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? Math.min(1440, Math.round(n)) : 0;
 };
 const ROUTE_IDS = ['r1', 'r2', 'r3', 'r4', 'r5'];
 const ROUTE_KINDS = ['missing', 'source_down', 'digest'];
@@ -113,11 +156,31 @@ export function normalizeRoutes(input: unknown): Route[] {
 
 export const normalizeSettings = (s: Partial<AppSettings> | null | undefined): AppSettings => {
   s = s ?? {};
-  return { ...DEFAULT_SETTINGS, ...s, rollup: normalizeRollup(s.rollup), searchLoad: normalizeLoad(s.searchLoad), rollCall: normalizeRollCall(s.rollCall), learning: { ...DEFAULT_SETTINGS.learning, ...(s.learning ?? {}) }, notify: { ...DEFAULT_SETTINGS.notify, ...(s.notify ?? {}), routes: normalizeRoutes(s.notify?.routes), remindH: normalizeRemindH(s.notify?.remindH), recovery: s.notify?.recovery !== false } };
+  const { searchLoadChosenAt: rawChosen, ...rest } = s;
+  const chosen = normalizeChosenAt(rawChosen);
+  return { ...DEFAULT_SETTINGS, ...rest, ...(chosen ? { searchLoadChosenAt: chosen } : {}),rollup: normalizeRollup(s.rollup), searchLoad: normalizeLoad(s.searchLoad), rollCall: normalizeRollCall(s.rollCall), learning: { ...DEFAULT_SETTINGS.learning, ...(s.learning ?? {}) }, notify: { ...DEFAULT_SETTINGS.notify, ...(s.notify ?? {}), routes: normalizeRoutes(s.notify?.routes), remindH: normalizeRemindH(s.notify?.remindH), quietM: normalizeQuietM(s.notify?.quietM), recovery: s.notify?.recovery !== false } };
 };
 export const loadSettings = async (): Promise<AppSettings> => normalizeSettings(await kvGet<Partial<AppSettings>>('settings/app', {}));
 export const saveSettings = (s: AppSettings) => kvPut('settings/app', s);
-export const loadAi = async () => ({ ...DEFAULT_AI, ...(await kvGet<Partial<AiSettings>>('settings/ai', {})) });
+/** Adds a notification target to the default targets and saves; returns the new settings. */
+export async function addNotifyTarget(s: AppSettings, id: string): Promise<AppSettings> {
+  const next = { ...s, notify: { ...s.notify, targets: s.notify.targets.includes(id) ? s.notify.targets : [...s.notify.targets, id] } };
+  await saveSettings(next);
+  return next;
+}
+/** Spec 058 D1: sets the email recipients (`parseRecipients(…).list.join(', ')`); alerts then also go out through system_email. */
+export async function setNotifyEmail(s: AppSettings, email: string): Promise<AppSettings> {
+  const next = { ...s, notify: { ...s.notify, email } };
+  await saveSettings(next);
+  return next;
+}
+/** Saves the load choice (settings only, nothing to Cribl); returns the new settings. */
+export async function saveLoadChoice(s: AppSettings, c: { searchLoad: SearchLoad; searchLoadChosenAt: string; rollCall: RollCall }): Promise<AppSettings> {
+  const next = { ...s, searchLoad: c.searchLoad, searchLoadChosenAt: c.searchLoadChosenAt, rollCall: c.rollCall };
+  await saveSettings(next);
+  return next;
+}
+export const loadAi =async () => ({ ...DEFAULT_AI, ...(await kvGet<Partial<AiSettings>>('settings/ai', {})) });
 export async function saveAi(ai: AiSettings, apiKey?: string) {
   if (apiKey) { await kvPut(`secrets/${ai.provider}ApiKey`, apiKey, true); ai = { ...ai, apiKeySet: true }; }
   await kvPut('settings/ai', ai);

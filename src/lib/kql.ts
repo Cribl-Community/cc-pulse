@@ -1,5 +1,5 @@
-import { effectiveRollup, type AppSettings } from './settings';
-import { cadenceOf, normalizeLoad, type Cadence, type SavedId } from './cadence';
+import { effectiveRollup, normalizeQuietM, type AppSettings } from './settings';
+import { cadenceOf, freshS, normalizeLoad, type Cadence, type SavedId } from './cadence';
 import { rollupDataset, rollupWindow, ROLLUP_SPAN } from './rollup';
 import { lifecycleColumns, runSummary, san } from './routes';
 /** Spec 026's constants, at their Standard values (026's gate reads them). The queries take theirs from the cadence. */
@@ -15,6 +15,8 @@ export { ROLLUP_SPAN, TAIL_S, ROLLUP_MAX_LAG_S } from './rollup';
 /** Spec 033: every cron and window below follows the search load. A settings object without searchLoad (a caller
  *  that predates 033) is Standard. */
 const cadence = (s: AppSettings): Cadence => cadenceOf(normalizeLoad(s.searchLoad), s.rollCall);
+/** How old an upstream run a scheduled reader may accept (D3). Standard stays `now() - 300`. */
+const readerFreshS = (s: AppSettings) => freshS(normalizeLoad(s.searchLoad));
 /** The rollup window in force (Standard's when the load has none: the daily rollup search is disabled, never read). */
 const rwin = (s: AppSettings) => rollupWindow(normalizeLoad(s.searchLoad));
 /** newly_missing window: one run of the saved searches plus 60 s of slack, so an incident is never skipped. */
@@ -37,12 +39,18 @@ const DEDUPE = `summarize events=max(events), bytes=max(bytes), active_min=max(a
 /** The cut between the rollup (buckets < cut) and the raw tail (events >= cut). */
 const CUT = (s: AppSettings) => `bin(now() - ${rwin(s).tailS}, ${ROLLUP_SPAN})`;
 
-/** Raw mode (and rollup 'off'): one summarize over the raw dataset. Byte-identical to the pre-026 body. */
+/** lag_now_s / events_1h inputs, computed per row before the summarize. maxif(event_lag_s, _time > now() - 900) and
+ *  sumif(_value, …) give the same values (a null when no row matches, like maxif) but cost ~25× more CPU in Cribl
+ *  Search: 4,282 vs 186 CPU-s for 10 min of a 400k-rows/min tail, and ~96 % of pulse_state (spike 048, 2026-11-26). */
+const RECENT = 'extend lag_recent = iff(_time > now() - 900, event_lag_s, null), value_1h = iff(_time > now() - 3600, _value, 0)';
+
+/** Raw mode (and rollup 'off'): one summarize over the raw dataset. The pre-026 body, with RECENT (spike 048). */
 const rawHead = (s: AppSettings) => `dataset="${s.dataset}" _metric=="pulse.heartbeat"
 | extend minute = bin(_time, 60)
+| ${RECENT}
 | summarize first_seen=min(_time), last_seen=max(_time), active_min=dcount(minute),
             events=sum(_value), bytes=sum(bytes), max_lag_s=max(event_lag_s), min_lag_s=min(event_lag_s),
-            lag_now_s=maxif(event_lag_s, _time > now() - 900), events_1h=sumif(_value, _time > now() - 3600),
+            lag_now_s=max(lag_recent), events_1h=sum(value_1h),
             key_src=max(asset_src)
           by worker_group, input, asset`;
 
@@ -58,9 +66,10 @@ const rollupHead = (s: AppSettings) => `dataset="${rollupDataset(s.dataset)}"
 | union (dataset="${s.dataset}" _metric=="pulse.heartbeat"
   | where _time >= ${CUT(s)}
   | extend minute = bin(_time, 60), bucket = bin(_time, ${ROLLUP_SPAN})
+  | ${RECENT}
   | summarize first_seen=min(_time), last_seen=max(_time), active_min=dcount(minute),
               events=sum(_value), bytes=sum(bytes), max_lag_s=max(event_lag_s), min_lag_s=min(event_lag_s),
-              lag_now_s=maxif(event_lag_s, _time > now() - 900), events_1h=sumif(_value, _time > now() - 3600),
+              lag_now_s=max(lag_recent), events_1h=sum(value_1h),
               key_src=max(asset_src)
             by worker_group, input, asset, bucket)
 | summarize first_seen=min(first_seen), last_seen=max(last_seen), active_min=sum(active_min),
@@ -68,18 +77,20 @@ const rollupHead = (s: AppSettings) => `dataset="${rollupDataset(s.dataset)}"
             lag_now_s=max(lag_now_s), events_1h=sum(events_1h), key_src=max(key_src)
           by worker_group, input, asset`;
 
-/** Rollup mode: one summarize of the rollup's newest bucket, and `rollup_ok` = that bucket is within the cadence's
- *  rollup.maxLagS (ROLLUP_MAX_LAG_S in Standard). */
+export const lookbackSeconds = (lb: string) => { const m = lb.match(/^-(\d+)([mhd])$/); return m ? Number(m[1]) * { m: 60, h: 3600, d: 86400 }[m[2] as 'm' | 'h' | 'd'] : 86400; };
+
+/** Rollup mode: one summarize of the rollup's newest and oldest buckets. `rollup_ok` = the newest bucket is within
+ *  the cadence's rollup.maxLagS (ROLLUP_MAX_LAG_S in Standard) and the oldest is at least LOOKBACK − 600 s old. */
 const rollupFlag = (s: AppSettings) => `
 | extend rk = 1
 | join kind=leftouter (dataset="${rollupDataset(s.dataset)}"
-  | summarize newest_bucket=max(bucket)
+  | summarize newest_bucket=max(bucket), oldest_bucket=min(bucket)
   | extend rk = 1) on rk
-| extend rollup_ok = isnotnull(newest_bucket) and now() - newest_bucket <= ${rwin(s).maxLagS}`;
+| extend rollup_ok = isnotnull(newest_bucket) and now() - newest_bucket <= ${rwin(s).maxLagS} and now() - oldest_bucket >= ${lookbackSeconds(s.learning.LOOKBACK) - 600}`;
 
 /** pulse_state in rollup mode: output `rollup_ok` as a column and keep every row (its readers filter on it). */
 const stateFlag = (s: AppSettings) => rollupOn(s) ? `${rollupFlag(s)}
-| project-away rk, newest_bucket` : '';
+| project-away rk, newest_bucket, oldest_bucket` : '';
 
 /** One pulse_maintenance lookup: `out` = the open window's reason for `key`, or "". */
 const mw = (key: string, out: string) => `| extend mw_key = ${key}
@@ -146,16 +157,35 @@ export const entityActivityQuery = (s: AppSettings, input: string, asset: string
 | extend b = bin(_time, ${span})
 | summarize events=sum(_value), max_lag_s=max(event_lag_s) by b`;
 
-/** Gap ledger (spec 009): every silence longer than 2 min, per entity. The app turns it into availability,
- *  incidents and flapping with each entity's own tolerance. */
-export const gapsQuery = (s: AppSettings, group?: string) => `${hb(s)}${group ? ` worker_group==${q(group)}` : ''}
+/** The window a gap query reads, as epoch seconds or a KQL expression (the rollup cut). Edges that only mark the
+ *  window's own edge are dropped, so a sender active the whole range returns no row. */
+export interface GapBounds { from?: number | string; to?: number | string }
+
+/** `edge`, blanked where it can only be the window's own edge: a start at `col` needs activity more than `lead` s
+ *  before it inside the window, an end needs a start at least `trail` s after it inside the window. */
+const edgeIn = (w: GapBounds, edge: string, col: string, lead: number, trail: number) => {
+  const c = [w.from !== undefined && `(${edge}) == "start" and ${col} <= ${w.from} + ${lead}`,
+    w.to !== undefined && `(${edge}) == "end" and ${col} + ${trail} > ${w.to}`].filter(Boolean);
+  return c.length ? `iff(${c.join(' or ')}, "", ${edge})` : edge;
+};
+
+/** Gap ledger (spec 009): only the edges of silences longer than 2 min. Every active minute is also counted at
+ *  minute + 60 and + 120 (split + mv-expand, one scan): an active minute with the two before it empty starts a run
+ *  after a gap, an empty minute whose two before are empty-then-active ends one. gapEdgeRows (series.ts) pairs each
+ *  end with the next start. Spec 053: no `sort` / `prev()` (capped at 10,000 rows) and no `eventstats` (capped at
+ *  50,000), both silently; `mv-expand` and `summarize` are exact. */
+export const gapsQuery = (s: AppSettings, group?: string, w: GapBounds = {}) => `${hb(s)}${group ? ` worker_group==${q(group)}` : ''}
 | extend minute = bin(_time, 60)
 | summarize ev=sum(_value) by worker_group, input, asset, minute
-| sort by worker_group, input, asset, minute asc
-| extend k = strcat(worker_group, "|", input, "|", asset)
-| extend pk = prev(k), pm = prev(minute)
-| where pk == k and minute - pm > 120
-| project worker_group, input, asset, gap_start=pm, gap_end=minute, gap_s=minute - pm`;
+| extend sh = split("0,60,120", ",")
+| mv-expand sh
+| extend d = toint(sh)
+| extend m = minute + d, own = iff(d == 0, 1, 0), n1 = iff(d == 60, 1, 0), n2 = iff(d == 120, 1, 0)
+| summarize own=max(own), n1=max(n1), n2=max(n2) by worker_group, input, asset, m
+| where n1 == 0 and own != n2
+| extend edge = ${edgeIn(w, 'iff(own == 1, "start", "end")', 'm', 120, 60)}
+| where edge != ""
+| project worker_group, input, asset, edge, t=iff(own == 1, m, m - 120)`;
 
 /* ---------- spec 026: history queries in rollup mode ---------- */
 /** A history window in epoch seconds. `nowS` is the clock the cut is computed from. `rollupFromS` is the oldest
@@ -216,23 +246,27 @@ export function fleetParts(s: AppSettings, span = 300, w?: HistoryWindow): Histo
     fleetQuery(s, span));
 }
 
-/** gapsQuery in rollup mode: gaps inside a bucket (in_gap_*) plus gaps between consecutive buckets of an entity.
+/** gapsQuery in rollup mode, the same edge idea at bucket grain: each bucket is also counted at bucket + 300 with its
+ *  last_min. Two adjacent buckets give the gap between them directly (`gap`); a bucket with no bucket before it starts
+ *  a run, an empty bucket after one ends it (paired in series.ts; a missing bucket is always a gap > 2 min); the inner
+ *  gap of a bucket rides along (igs / ige). Window-edge starts / ends are blanked as in gapsQuery.
  *  A gap that straddles the cut is not produced by either part; the caller joins the last rollup row to the tail. */
 export function gapsParts(s: AppSettings, group?: string, w?: HistoryWindow): HistoryParts {
   return plan(s, ROLLUP_SPAN, w,
-    // Two legs (Cribl KQL has no mv-expand over a dynamic literal, probed 2026-11-13): gaps between consecutive buckets
-    // of an entity, then the inner gap of each bucket.
     (cut) => `${rollupHist(s, cut, group)}
-| sort by worker_group, input, asset, bucket asc
-| extend k = strcat(worker_group, "|", input, "|", asset)
-| extend pk = prev(k), pl = prev(last_min)
-| where pk == k and first_min - pl > 120
-| project worker_group, input, asset, gap_start=pl, gap_end=first_min, gap_s=first_min - pl
-| union (${rollupHist(s, cut, group)}
-  | where isnotnull(in_gap_start)
-  | project worker_group, input, asset, gap_start=in_gap_start, gap_end=in_gap_end, gap_s=in_gap_end - in_gap_start)`,
-    (cut) => gapsQuery(s, group).replace('\n| extend minute', `\n| where _time >= ${cut}\n| extend minute`),
-    gapsQuery(s, group));
+| extend sh = split("0,300", ",")
+| mv-expand sh
+| extend k = toint(sh)
+| extend b = bucket + k, own = iff(k == 0, 1, 0), nb = iff(k == 300, 1, 0), fm = iff(k == 0, first_min, null), pl = iff(k == 300, last_min, null),
+         igs = iff(k == 0, in_gap_start, null), ige = iff(k == 0, in_gap_end, null)
+| summarize own=max(own), nb=max(nb), fm=min(fm), pl=max(pl), igs=max(igs), ige=max(ige) by worker_group, input, asset, b
+| extend edge = case(own == 1 and nb == 1 and fm - pl > 120, "gap", own == 1 and nb == 0, "start", own == 0 and nb == 1, "end", "")
+| extend edge = ${edgeIn({ from: w?.earliestS, to: cut }, 'edge', 'b', 300, 600)}
+| where edge != "" or isnotnull(igs)
+| project worker_group, input, asset, edge, t=case(edge == "start", fm, edge == "end", pl, null),
+          gap_start=iff(edge == "gap", pl, null), gap_end=iff(edge == "gap", fm, null), igs, ige`,
+    (cut) => gapsQuery(s, group, { from: cut, to: w?.latestS }).replace('\n| extend minute', `\n| where _time >= ${cut}\n| extend minute`),
+    gapsQuery(s, group, { from: w?.earliestS, to: w?.latestS }));
 }
 
 /** The two edges of the gaps cut (rollup+tail mode only): each entity's last minute before the cut, from the rollup,
@@ -256,7 +290,6 @@ export const samplesQuery = (s: AppSettings, input: string) => `dataset="${s.dat
 | limit 300
 | project _time, worker_group, input, raw_sample, fields_json, src_ip`;
 
-export const lookbackSeconds = (lb: string) => { const m = lb.match(/^-(\d+)([mhd])$/); return m ? Number(m[1]) * { m: 60, h: 3600, d: 86400 }[m[2] as 'm' | 'h' | 'd'] : 86400; };
 /** Assets seen in the last 7 days that are absent from the detection window (spec 009). */
 export const retiredQuery = (s: AppSettings) => `${hb(s)}
 | summarize last_seen=max(_time), first_seen=min(_time), events=sum(_value), key_src=max(asset_src) by worker_group, input, asset
@@ -278,23 +311,30 @@ const latestRun = (job: string, col: string) =>
   `dataset="$vt_results" | where jobName == "${job}" | eventstats mx = max(${col}) | where ${col} == mx`;
 /** Spec 030 §1: an alert search reads its ledger writer's latest run and keeps the (incident_id, event) pairs that no
  *  earlier run of this alert search sent (leftanti), so a pair is never sent twice. */
-const alertFeed = (kind: 'asset' | 'source', job: string) =>
-  `${latestRun(`pulse_ledger_${kind}`, 'computed_at')}
-| where event in ("opened", "resolved", "reminder", "expired")
+const alertFeed = (kind: 'asset' | 'source', job: string, fresh: number) =>
+  // Spec 043 §6 (T0.5): only a ledger run within freshS, so an event left unsent at a switch to Economy is dropped,
+  // not sent days late. The writers' read of their own previous run (latestRun) stays unguarded.
+  // Spec 056: no eventstats here (an eventstats and a sort, with a notification, fail the job): the latest run's computed_at
+  // comes from a one-row summarize joined on a constant.
+  `dataset="$vt_results" | where jobName == "pulse_ledger_${kind}" | where computed_at >= now() - ${fresh} | extend one = 1
+| join kind=inner (dataset="$vt_results" | where jobName == "pulse_ledger_${kind}" | where computed_at >= now() - ${fresh} | summarize mx = max(computed_at) | extend one = 1) on one
+| where computed_at == mx and event in ("opened", "resolved", "reminder", "expired")
+| project-away one, mx
 | join kind=leftanti (dataset="$vt_results" | where jobName == "${job}" | project incident_id, event) on incident_id, event
 | extend alerted_at = now()`;
 const alertState = `| extend state = iff(event in ("opened", "reminder"), "firing", "resolved"), event = tostring(event)`;
 /** The tracking window in hours, for the *Closed: … left the 24 h window* text. */
 const windowH = (s: AppSettings) => Math.round((lookbackSeconds(s.learning.LOOKBACK) / 3600) * 10) / 10;
 function alertMissing(s: AppSettings) {
-  // Per-row columns here; n_alerts / others / more_s come from runSummary (routes.ts), one pass with eventstats.
+  // Per-row columns here; n_alerts / others / more_s come from runSummary (routes.ts), one sort and a joined count.
   // Route and default searches recompute the summary over the rows they keep.
-  return `${alertFeed('asset', 'pulse_alert_missing')}
+  const feed = alertFeed('asset', 'pulse_alert_missing', readerFreshS(s));
+  return `${feed}
 | extend criticality = ${crit3}, team = ${teamOr}, silent_min = coalesce(todouble(silent_min), 0), tolerance_s = coalesce(todouble(tolerance_s), 0)
 | extend severity = case(criticality == "1", "critical", criticality == "2", "error", criticality == "3", "warning", "info")
 | extend asset_s = ${san('asset', 32)}, asset_u = substring(url_encode(asset), 0, 96), input_s = ${san('input', 32)}, worker_group_s = ${san('worker_group', 32)}, team_s = ${san('team', 32)}
 ${alertState}
-| extend incident_id_s = ${san('incident_id', 140)}${lifecycleColumns('missing', windowH(s))}${runSummary('missing')}`;
+| extend incident_id_s = ${san('incident_id', 140)}${lifecycleColumns('missing', windowH(s))}${runSummary('missing', false, feed)}`;
 }
 /** Spec 030 §1: the incident ledger writer. Reads the pulse_state snapshot, its own latest run (prev) and the alert
  *  search's latest run (delivered); writes one row per entity (event "none" when nothing happens) plus lifecycle rows. */
@@ -304,18 +344,47 @@ ${alertState}
  *  them when snap is empty). `up` = snap has rows: then `expired` as before. Not `up`: every open incident is carried
  *  forward as it is (`open`, or its pending event, still pending), and with no open incident the null row becomes one
  *  "none" row, so the output is never empty and two late runs in a row never make the next run seed again. */
-const gone = (snap: string, prev: string, anti: string, key: string, cols: string) => `
-| union (${snap} | summarize n_snap = count() | extend one = 1
+/** Spec 049 (`held`, the asset writer with a quiet period): a held incident whose sender left a non-empty snapshot is
+ *  dropped, never `expired` (it was never announced); with an empty snapshot it is carried as `held`. Without `held`
+ *  the text is unchanged. */
+const gone = (cnt: string, prev: string, anti: string, key: string, cols: string, held = false) => `
+| union (${cnt} | extend one = 1
   | join kind=leftouter (${prev}
     | join kind=leftanti (${anti}) on ${key} | extend one = 1) on one
   | extend up = n_snap > 0
-  | where up == false or (isnotnull(pe) and (pend == false or pe != "opened"))
-  | project ${cols}, event = case(isnull(pe), "none", up, iff(pe in ("resolved", "expired"), pe, "expired"), pend, pe, "open"), opened_at = po, notified_at = pt, last_seen_at_open = pl)`;
+  | where up == false or (isnotnull(pe)${held ? ' and pe != "held"' : ''} and (pend == false or pe != "opened"))
+  | project ${cols}, event = case(isnull(pe), "none", up, iff(pe in ("resolved", "expired"), pe, "expired"), pend${held ? ' or pe == "held"' : ''}, pe, "open"), opened_at = po, notified_at = pt, last_seen_at_open = pl)`;
 /** Spec 030 §3 seeding: n_led counts the writer's real ledger rows only. Every real row (main branch or an incident
  *  carried by gone()) has opened_at set; the placeholder "none" row gone() emits when there is no fresh pulse_state run
  *  and no open incident has opened_at = po = null (and a null key). Counting it would end seeding on a run that saw no
  *  snapshot, and the next run would open (notify) every asset that was already missing. */
 const nLed = 'summarize n_led = countif(isnotnull(opened_at)) | extend one = 1';
+/** The pulse_state snapshot a ledger writer reads.
+ *  Standard and daily keep the inline freshness window (D1: byte-identical to main). Fast and hourly keep only the
+ *  latest run inside it. freshS('fast') equals the 15-minute period and the writers run 4 minutes later, so a previous
+ *  pulse_state that finished ≥4 minutes late is still inside now()-900 (keepLastN 2) and would be summed with the
+ *  current snapshot. Hourly has the same hole once a state run is ~40 minutes late. alertFeed already takes
+ *  max(computed_at); these readers did not.
+ *  NOT a `let`: Cribl Search accepts `let snap = dataset=… | …;` and then returns zero rows for `snap | …` (probed on the
+ *  org 2026-11-27: even `let s = dataset="$vt_results" | where jobName == "x"; s | count` is 0, scalar lets work, `toscalar()`
+ *  and `let s = (…)` are rejected). The first Fast/Hourly runs of spec 051 read an empty snapshot that way: every ledger
+ *  and alert search returned no row. The clause is inlined at each use and the three forms below keep each copy short,
+ *  because the ledger budget is 4,000 characters:
+ *    snap  the rows, mx dropped;  bare  the rows with mx left on (the caller summarizes or projects next);
+ *    cnt   the one-row count n_snap (the rows `snap` would hold, so 0 when rollup_ok is false). */
+function stateSnap(s: AppSettings): { latest: boolean; snap: string; bare: string; cnt: string } {
+  const load = normalizeLoad(s.searchLoad);
+  const window = `dataset="$vt_results" | where jobName == "pulse_state" | where computed_at >= now() - ${readerFreshS(s)}`;
+  const roll = rollupOn(s);
+  if (load === 'fast' || load === 'hourly') {
+    const base = `${window} | eventstats mx = max(computed_at)`;
+    const keep = roll ? 'computed_at == mx and rollup_ok' : 'computed_at == mx';
+    const bare = `${base} | where ${keep}`;
+    return { latest: true, snap: `${bare} | project-away mx`, bare, cnt: `${base} | summarize n_snap = countif(${keep})` };
+  }
+  const snap = `${window}${roll ? '\n| where rollup_ok' : ''}`;
+  return { latest: false, snap, bare: snap, cnt: `${snap} | summarize n_snap = count()` };
+}
 function ledgerAsset(s: AppSettings) {
   const L = s.learning;
   const rh = s.notify?.remindH ?? 0;
@@ -328,33 +397,46 @@ function ledgerAsset(s: AppSettings) {
   // in maintenance, not learning) and raw_state "missing", and also excludes `acked`: suppressions gate opening.
   const g = Number(L.GRACE_S) || 0;
   const grace = g > 0 ? ` and computed_at - last_seen > todouble(tolerance_s) + ${g + 60}` : '';
-  const snap = `dataset="$vt_results" | where jobName == "pulse_state" | where computed_at >= now() - 300${rollupOn(s) ? '\n| where rollup_ok' : ''}`;
+  const { latest, snap, bare, cnt } = stateSnap(s);
+  // Spec 049: quiet period per sender (notify.quietM, 0 = off and the text below is unchanged). A new incident for a
+  // sender whose latest `opened` went out less than qs seconds ago is written `held` (never sent); a held incident is
+  // opened once its sender is out of the quiet period and still eligible, and dropped silently if the sender is back.
+  // The memory (plo) is the writer's own latest run, every row: last_opened_at, kept only inside the quiet period, so
+  // `isnotnull(plo)` is the quiet test. Each row then carries last_opened_at (its notified_at when it is `opened`).
+  const qs = normalizeLoad(s.searchLoad) === 'daily' ? 0 : normalizeQuietM(s.notify?.quietM) * 60;
   const prev = `${latestRun('pulse_ledger_asset', 'computed_at')} | where event != "none"
 | join kind=leftouter (${latestRun('pulse_alert_missing', 'alerted_at')} | project incident_id, event, dl = 1) on incident_id, event
-| extend pend = event != "open" and isnull(dl)
-| where pend or event in ("open", "opened", "reminder")
+| extend pend = ${qs ? '(event in ("open", "held")) == false' : 'event != "open"'} and isnull(dl)
+| where pend or event in ("open", "opened", "reminder"${qs ? ', "held"' : ''})
 | project worker_group, input, asset, pe = event, po = opened_at, pt = notified_at, pl = last_seen_at_open, pc = criticality, pm = team, pend`;
+  // Fast and hourly take the per-cluster counts from the stream itself (one more copy of the snapshot would not fit the
+  // budget); `covered` then tests for a cluster itself, where the join's null c_n did for an empty one.
+  const clusters = latest
+    ? `| eventstats c_n=countif(lv), c_up=countif(lv and raw_state in ("ok", "late")) by cluster`
+    : `| join kind=leftouter (${snap}
+  | where isempty(cluster) == false | extend lv = ${live}
+  | summarize c_n=countif(lv), c_up=countif(lv and raw_state in ("ok", "late")) by cluster) on cluster`;
   return `${snap}
 | extend lv = ${live}
 | eventstats s_live=countif(lv), s_missing=countif(lv and raw_state == "missing") by worker_group, input
-| join kind=leftouter (${snap}
-  | where isempty(cluster) == false | extend lv = ${live}
-  | summarize c_n=countif(lv), c_up=countif(lv and raw_state in ("ok", "late")) by cluster) on cluster
+${clusters}
 | extend collective = s_live >= ${L.SRC_MIN} and s_missing >= ${L.SRC_PCT} * s_live
-| extend covered = isnotnull(c_n) and c_n > 0 and c_up * 100 >= coalesce(todouble(cluster_min), 50) * c_n
+| extend covered = ${latest ? 'isempty(cluster) == false' : 'isnotnull(c_n)'} and c_n > 0 and c_up * 100 >= coalesce(todouble(cluster_min), 50) * c_n
 | extend miss = (raw_state in ("ok", "late")) == false, elig = state == "missing" and (collective or covered) == false${grace}, one = 1
 | extend criticality = ${crit3}, team = ${teamOr}
-| join kind=leftouter (${prev}) on worker_group, input, asset
+| join kind=leftouter (${prev}) on worker_group, input, asset${qs ? `
+| join kind=leftouter (${latestRun('pulse_ledger_asset', 'computed_at')} | where last_opened_at > now() - ${qs} | project worker_group, input, asset, plo = last_opened_at) on worker_group, input, asset` : ''}
 | join kind=leftouter (dataset="$vt_results" | where jobName == "pulse_ledger_asset" | ${nLed}) on one
 | extend reuse = isnotnull(pe)
-| extend event = case(reuse == false, iff(miss and elig, iff(n_led > 0, "opened", "open"), "none"),
+| extend event = case(reuse == false, iff(miss and elig, iff(n_led > 0, ${qs ? 'iff(isnotnull(plo), "held", "opened")' : '"opened"'}, "open"), "none"),${qs ? `
+    pe == "held", iff(miss, iff(elig and isnull(plo), "opened", "held"), "none"),` : ''}
     pe in ("resolved", "expired"), pe, pend, iff(miss, pe, iff(pe == "opened", "none", "resolved")),
     miss == false, "resolved",${rh > 0 ? `
     now() - pt >= ${rh * 3600} and (state in ("acked", "muted", "maintenance")) == false, "reminder",` : ''} "open")
 | extend opened_at = iff(reuse, po, toint(now())), last_seen_at_open = iff(reuse, pl, last_seen),
-    notified_at = case(reuse == false, toint(now()), event == "reminder" and pend == false, toint(now()), pt)
-${gone(snap, prev, snap, 'worker_group, input, asset', 'worker_group, input, asset, criticality = pc, team = pm')}
-| extend incident_id = strcat("pulse:asset:", worker_group, ":", input, ":", asset, ":", tostring(opened_at)), computed_at = now()`;
+    notified_at = case(reuse == false, toint(now()), event == "reminder" and pend == false, toint(now()),${qs ? ' pe == "held" and event == "opened", toint(now()),' : ''} pt)
+${gone(cnt, prev, latest ? `${bare} | project worker_group, input, asset` : snap, 'worker_group, input, asset', 'worker_group, input, asset, criticality = pc, team = pm', qs > 0)}
+| extend incident_id = strcat("pulse:asset:", worker_group, ":", input, ":", asset, ":", tostring(opened_at)), computed_at = now()${qs ? ', last_opened_at = iff(event == "opened", notified_at, plo)' : ''}`;
 }
 /** Spec 030 §1, source kind: keyed on worker_group, input (asset empty); delivery is pulse_alert_source_down.
  *  crit_min / teams aggregate the currently missing assets only, so a recovered source has none. A reused row (open,
@@ -364,13 +446,13 @@ ${gone(snap, prev, snap, 'worker_group, input, asset', 'worker_group, input, ass
 function ledgerSource(s: AppSettings) {
   const L = s.learning;
   const rh = s.notify?.remindH ?? 0;
-  const snap = `dataset="$vt_results" | where jobName == "pulse_state" | where computed_at >= now() - 300${rollupOn(s) ? '\n| where rollup_ok' : ''}`;
+  const { bare, cnt } = stateSnap(s);
   const prev = `${latestRun('pulse_ledger_source', 'computed_at')} | where event != "none"
 | join kind=leftouter (${latestRun('pulse_alert_source_down', 'alerted_at')} | project incident_id, event, dl = 1) on incident_id, event
 | extend pend = event != "open" and isnull(dl)
 | where pend or event in ("open", "opened", "reminder")
 | project worker_group, input, pe = event, po = opened_at, pt = notified_at, pl = last_seen_at_open, pc = crit_min, pm = teams, pend`;
-  const ents = `${snap}
+  const ents = `${bare}
 | extend lv = ${live}
 | extend lm = lv and raw_state == "missing"
 | extend missing_asset = iff(lm, asset, null), crit_n = iff(lm, toint(${crit3}), null), team_n = iff(lm, ${teamOr}, null)
@@ -390,7 +472,7 @@ function ledgerSource(s: AppSettings) {
 | extend opened_at = iff(reuse, po, toint(now())), last_seen_at_open = iff(reuse, pl, last_seen),
     notified_at = case(reuse == false, toint(now()), event == "reminder" and pend == false, toint(now()), pt),
     crit_min = iff(reuse, toint(pc), crit_min), teams = iff(reuse, pm, teams)
-${gone(snap, prev, `${snap} | summarize n_e = count() by worker_group, input`, 'worker_group, input', 'worker_group, input, crit_min = pc, teams = pm')}
+${gone(cnt, prev, `${bare} | summarize n_e = count() by worker_group, input`, 'worker_group, input', 'worker_group, input, crit_min = pc, teams = pm')}
 | extend asset = "", incident_id = strcat("pulse:source:", worker_group, ":", input, "::", tostring(opened_at)), computed_at = now()`;
 }
 export function ledgerQuery(s: AppSettings, kind: 'asset' | 'source'): string {
@@ -399,15 +481,16 @@ export function ledgerQuery(s: AppSettings, kind: 'asset' | 'source'): string {
 
 /** Digest columns (029 contract in routes.ts ALERT_COLUMNS.digest). A digest is a summary, not a lifecycle
  *  event: no state, event, or incident_id. teams_j is ",a,b," so a route can match one team exactly with contains_cs. */
-const groupedColumns = (kind: 'digest') => `
+const groupedColumns = (kind: 'digest', base: string) => `
 | extend crit_min = coalesce(crit_min, 3)
 | extend teams_l = ${unjson('teams')}
 | extend teams_j = strcat(",", teams_l, ","), severity = case(crit_min == 1, "critical", crit_min == 2, "error", crit_min == 3, "warning", "info")
 | extend input_s = ${san('input', 32)}, input_u = substring(url_encode(input), 0, 96), worker_group_s = ${san('worker_group', 32)},
          teams_s = ${san(listText('teams'), 48)}, missing_s = ${san(listText('missing_list'), 160)}
-| project-away teams_l${runSummary(kind)}`;
+| project-away teams_l${runSummary(kind, false, base)}`;
 function alertSourceDown(s: AppSettings) {
-  return `${alertFeed('source', 'pulse_alert_source_down')}
+  const feed = alertFeed('source', 'pulse_alert_source_down', readerFreshS(s));
+  return `${feed}
 | extend s_live = coalesce(toint(s_live), 0), s_missing = coalesce(toint(s_missing), 0)
 | extend pct = iff(s_live > 0, round(100.0 * s_missing / s_live, 0), 0)
 | extend crit_min = coalesce(crit_min, 3)
@@ -417,34 +500,49 @@ function alertSourceDown(s: AppSettings) {
          teams_s = ${san(listText('teams'), 48)}, missing_s = ${san(listText('missing_list'), 160)}
 ${alertState}
 | extend incident_id_s = ${san('incident_id', 140)}${lifecycleColumns('source_down', windowH(s))}
-| project-away teams_l${runSummary('source_down')}`;
+| project-away teams_l${runSummary('source_down', false, feed)}`;
 }
+/** Spec 051 D3: how old a pulse_state run the digest may read — the load's freshS (same as the ledger writers). */
+export const digestFreshS = (s: AppSettings): number => readerFreshS(s);
 function digest(s: AppSettings) {
   const ok = rollupOn(s) ? '\n| where rollup_ok' : '';
-  return `dataset="$vt_results" | where jobName == "pulse_state" | where computed_at >= now() - 300${ok}
+  // Spec 051: on fast and hourly the window can hold two pulse_state runs (a late one and the current one, keepLastN 2);
+  // summing both would double expected / missing. Keep the latest, like stateSnap. Standard is unchanged (D1).
+  const load = normalizeLoad(s.searchLoad);
+  // Spec 056: not an eventstats (with the sort in runSummary and a notification it fails the job): a one-row summarize joined on a constant.
+  const win = `dataset="$vt_results" | where jobName == "pulse_state" | where computed_at >= now() - ${digestFreshS(s)}`;
+  const latest = load === 'fast' || load === 'hourly' ? ` | extend one = 1\n| join kind=inner (${win} | summarize mx = max(computed_at) | extend one = 1) on one\n| where computed_at == mx | project-away one, mx` : '';
+  const head = `${win}${latest}${ok}
 | extend missing_asset = iff(state == "missing", asset, null), signal_asset = iff(signal != "", strcat(asset, " (", signal, ")"), null)
 | extend crit_n = iff(state == "missing", toint(${crit3}), null), team_n = iff(state == "missing", ${teamOr}, null)
 | summarize expected = countif(${live}), current = countif(${live} and raw_state in ("ok", "late")), missing = countif(state == "missing"),
             signals = countif(signal != ""), missing_list = values(missing_asset), signal_list = values(signal_asset),
             crit_min = min(crit_n), teams = values(team_n) by worker_group, input
-| where missing > 0 or signals > 0${groupedColumns('digest')}
+| where missing > 0 or signals > 0`;
+  return `${head}${groupedColumns('digest', head)}
 | extend signals_s = ${san(listText('signal_list'), 60)}`;
 }
 
-/** Spec 026: writes closed 5-minute buckets to the rollup dataset. Minute grain, inner gap via prev(), then per bucket. */
-/** `backfillS`: the one-off backfill over the last `backfillS` seconds. It starts at the first whole bucket inside that
+/** Spec 026: writes closed 5-minute buckets to the rollup dataset. Minute grain, then per bucket.
+ *  Spec 052: no `sort` and no `prev()`. Cribl Search's `sort` keeps 10,000 rows without saying so, which cut the rollup to
+ *  the first ~2,000 buckets on a fleet of ~85 senders (hourly) and hid every silent sender from pulse_state. The inner
+ *  gap comes from which of the bucket's five minutes were active (m0..m4, see bucketGap in rollup.ts): one gap at
+ *  most fits in five minutes (it needs two empty minutes between two active ones).
+ *  `backfillS`: the one-off backfill over the last `backfillS` seconds. It starts at the first whole bucket inside that
  *  range, like the scheduled run, so the oldest bucket it writes is never partial. */
 export const rollupQuery = (s: AppSettings, backfillS?: number) => `${hb(s)}
 | extend minute = bin(_time, 60), bucket = bin(_time, 300)
 | summarize ev=sum(_value), by_=sum(bytes), lag_max=max(event_lag_s), lag_min=min(event_lag_s), src=max(asset_src), t_first=min(_time), t_last=max(_time) by worker_group, input, asset, bucket, minute
 | where bucket >= bin(now() - ${backfillS ?? lookbackSeconds(rwin(s).earliest)}, 300) + 300 and bucket < bin(now(), 300) - 300
-| sort by worker_group, input, asset, bucket, minute asc
-| extend k = strcat(worker_group, "|", input, "|", asset, "|", tostring(bucket))
-| extend pk = prev(k), pm = prev(minute)
-| extend gap_start = iff(pk == k and minute - pm > 120, pm, null), gap_end = iff(pk == k and minute - pm > 120, minute, null)
-| summarize events=sum(ev), bytes=sum(by_), active_min=count(), first_min=min(minute), last_min=max(minute), first_s=min(t_first), last_s=max(t_last),
-            in_gap_start=max(gap_start), in_gap_end=max(gap_end), max_lag_s=max(lag_max), min_lag_s=min(lag_min), asset_src=max(src)
+| extend o = minute - bucket
+| extend m0 = iff(o == 0, 1, 0), m1 = iff(o == 60, 1, 0), m2 = iff(o == 120, 1, 0), m3 = iff(o == 180, 1, 0), m4 = iff(o == 240, 1, 0)
+| summarize events=sum(ev), bytes=sum(by_), first_min=min(minute), last_min=max(minute), first_s=min(t_first), last_s=max(t_last),
+            f0=max(m0), f1=max(m1), f2=max(m2), f3=max(m3), f4=max(m4), max_lag_s=max(lag_max), min_lag_s=min(lag_min), asset_src=max(src)
           by worker_group, input, asset, bucket
+| extend active_min = f0 + f1 + f2 + f3 + f4
+| extend in_gap_start = case(f0 == 1 and f1 == 0 and f2 == 0 and (f3 == 1 or f4 == 1), bucket, f1 == 1 and f2 == 0 and f3 == 0 and f4 == 1, bucket + 60, null)
+| extend in_gap_end = case(f0 == 1 and f1 == 0 and f2 == 0 and f3 == 1, bucket + 180, f0 == 1 and f1 == 0 and f2 == 0 and f3 == 0 and f4 == 1, bucket + 240, f1 == 1 and f2 == 0 and f3 == 0 and f4 == 1, bucket + 240, null)
+| project-away f0, f1, f2, f3, f4
 | extend written_at = now(), _time = bucket
 | export to lake ${rollupDataset(s.dataset)}`;
 
@@ -511,30 +609,30 @@ ${maintenanceCols}
 };
 
 /** The roll call notification message (resultSet[0] carries the totals). */
-export const ROLL_CALL_MESSAGE = 'Pulse roll call: {{resultSet[0].n_reporting}} of {{resultSet[0].n_expected}} assets reporting. Missing ({{resultSet[0].n_missing}}): {{resultSet[0].missing_list}}. Signals: {{resultSet[0].signal_list}}.';
+export const ROLL_CALL_MESSAGE = 'Pulse roll call: {{resultSet[0].n_reporting}} of {{resultSet[0].n_expected}} senders reporting. Missing ({{resultSet[0].n_missing}}): {{resultSet[0].missing_list}}. Signals: {{resultSet[0].signal_list}}.';
 export const rollCallMessage = (r: { n_reporting: number; n_expected: number; n_missing: number; missing_list: string; signal_list: string }) =>
-  `Pulse roll call: ${r.n_reporting} of ${r.n_expected} assets reporting. Missing (${r.n_missing}): ${r.missing_list || 'none'}. Signals: ${r.signal_list || 'none'}.`;
+  `Pulse roll call: ${r.n_reporting} of ${r.n_expected} senders reporting. Missing (${r.n_missing}): ${r.missing_list || 'none'}. Signals: ${r.signal_list || 'none'}.`;
 
 export const savedSearches = (s: AppSettings): SavedSearchDef[] => {
   const c = cadence(s);
   return [
     { id: 'pulse_rollup', ...sched(c, 'pulse_rollup'), earliest: rwin(s).earliest, latest: 'now', notify: false, desc: 'Pulse: 5-minute rollup of the heartbeat dataset (closed buckets only)',
       query: rollupQuery(s) },
-    { id: 'pulse_state', ...sched(c, 'pulse_state'), notify: false, desc: 'Pulse: asset state snapshot, read by the app through $vt_results',
+    { id: 'pulse_state', ...sched(c, 'pulse_state'), notify: false, desc: 'Pulse: sender state snapshot, read by the app through $vt_results',
       query: `${entityQuery(s)}${stateFlag(s)}\n| extend computed_at = now()` },
-    { id: 'pulse_ledger_asset', ...sched(c, 'pulse_ledger_asset'), notify: false, desc: 'Pulse: incident ledger for assets (spec 030 F1)',
+    { id: 'pulse_ledger_asset', ...sched(c, 'pulse_ledger_asset'), notify: false, desc: 'Pulse: incident ledger for senders (spec 030 F1)',
       query: ledgerQuery(s, 'asset') },
     { id: 'pulse_ledger_source', ...sched(c, 'pulse_ledger_source'), notify: false, desc: 'Pulse: incident ledger for sources (spec 030 F1)',
       query: ledgerQuery(s, 'source') },
-    { id: 'pulse_alert_missing', ...sched(c, 'pulse_alert_missing'), notify: true, desc: 'Pulse alert: an asset stopped sending (once per incident)',
+    { id: 'pulse_alert_missing', ...sched(c, 'pulse_alert_missing'), notify: true, desc: 'Pulse alert: a sender stopped sending (once per incident)',
       query: alertMissing(s),
       message: 'Pulse [P{{resultSet[0].criticality}} {{resultSet[0].team}}]: {{resultSet[0].asset}} stopped sending to {{resultSet[0].input}} ({{resultSet[0].worker_group}}). Silent {{resultSet[0].silent_min}} min; learned tolerance {{resultSet[0].tolerance_s}} s.' },
-    { id: 'pulse_alert_source_down', ...sched(c, 'pulse_alert_source_down'), notify: true, desc: 'Pulse alert: most assets of a source went silent together (one alert, not one per asset)',
+    { id: 'pulse_alert_source_down', ...sched(c, 'pulse_alert_source_down'), notify: true, desc: 'Pulse alert: most senders of a source went silent together (one alert, not one per sender)',
       query: alertSourceDown(s),
-      message: 'Pulse: {{resultSet[0].input}} ({{resultSet[0].worker_group}}) lost {{resultSet[0].s_missing}} of {{resultSet[0].s_live}} assets at once. Check the source, its forwarder or the network before the hosts. Missing: {{resultSet[0].missing_list}}.' },
-    { id: 'pulse_source_digest', ...sched(c, 'pulse_source_digest'), notify: true, desc: 'Pulse digest: sources with missing assets or data-quality signals',
+      message: 'Pulse: {{resultSet[0].input}} ({{resultSet[0].worker_group}}) lost {{resultSet[0].s_missing}} of {{resultSet[0].s_live}} senders at once. Check the source, its forwarder or the network before the hosts. Missing: {{resultSet[0].missing_list}}.' },
+    { id: 'pulse_source_digest', ...sched(c, 'pulse_source_digest'), notify: true, desc: 'Pulse digest: sources with missing senders or data-quality signals',
       query: digest(s),
-      message: 'Pulse digest: {{resultSet[0].input}} has {{resultSet[0].current}}/{{resultSet[0].expected}} assets reporting. Missing: {{resultSet[0].missing_list}}. Signals: {{resultSet[0].signal_list}}.' },
+      message: 'Pulse digest: {{resultSet[0].input}} has {{resultSet[0].current}}/{{resultSet[0].expected}} senders reporting. Missing: {{resultSet[0].missing_list}}. Signals: {{resultSet[0].signal_list}}.' },
     ...(normalizeLoad(s.searchLoad) === 'daily' ? [{ id: 'pulse_roll_call' as const, ...sched(c, 'pulse_roll_call'), earliest: rollCallEarliest(s), latest: 'now',
       notify: true, desc: 'Pulse roll call: who is reporting, who is missing (once a day)', query: rollCallQuery(s), message: ROLL_CALL_MESSAGE }] : []),
   ];

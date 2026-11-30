@@ -46,7 +46,8 @@ ok(policies.includes(`object: '${LOOKUPS}'`) && /actions: \[[^\]]*'GET'/.test(po
 
 try {
   const live = await import(bundle('fleet-live', 'src/lib/setupFleet.ts', 'false'));
-  const isGroupRead = (u) => /\/master\/groups|\/m\/g\d+\/|kvstore\/deployments\//.test(u);
+  // deployments/search (spec 043) is the Search record, read with the Search status; deployments/<group> are group records.
+  const isGroupRead = (u) => /\/master\/groups|\/m\/g\d+\/|kvstore\/deployments\/(?!search\b)/.test(u);
   const isPackInputs = (u) => /\/p\/[^/]+\/system\/inputs/.test(u);
 
   seen = [];

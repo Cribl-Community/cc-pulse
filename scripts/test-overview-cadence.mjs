@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 const src = readFileSync(new URL('../src/pages/Overview.tsx', import.meta.url), 'utf8');
-assert.match(src, /every 5 min/);
-assert.match(src, /'hourly'/);
+assert.match(src, /snapshotEvery\(normalizeLoad\(settings\.searchLoad\)\)/);
+assert.match(src, /snapshotAtMost\(normalizeLoad\(settings\.searchLoad\)\)/);
+assert.doesNotMatch(src, /'every 5 min'/);
 assert.match(src, /Roll call as of .*once a day/);
 assert.match(src, /Runs one search over 24 h/);
 assert.match(src, />Check now</);
