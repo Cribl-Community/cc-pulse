@@ -37,7 +37,7 @@ ok(/NextStepsCard/.test(ov) && /nudges\(/.test(read('src/components/useNextSteps
 ok(/Next steps/.test(card) && /Could not save — try again/.test(card) && /if \(!items\.length\) return null/.test(card), 'card title, failure text, empty → null');
 ok(/<NextStepsCard/.test(setup) && /<AddChannelModal/.test(setup) && !/navigate\(['"`]\/settings\/alerts/.test(setup), 'Setup renders the card and AddChannelModal, no navigate to /settings/alerts');
 const files = [];
-(function walk(dir) { for (const f of readdirSync(dir)) { const p = join(dir, f); statSync(p).isDirectory() ? walk(p) : files.push(p); } })(join(root, 'src'));
+(function walk(dir) { for (const f of readdirSync(dir)) { const p = join(dir, f); if (statSync(p).isDirectory()) walk(p); else files.push(p); } })(join(root, 'src'));
 ok(!files.some((f) => /\b(localStorage|sessionStorage)\b/.test(readFileSync(f, 'utf8'))), 'no localStorage/sessionStorage in src/');
 
 process.exit(fail ? 1 : 0);

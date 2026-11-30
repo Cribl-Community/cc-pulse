@@ -62,7 +62,7 @@ const stubOrg = (opts = {}) => {
   return { store, calls };
 };
 
-const runPlan = async (s, org) => {
+const runPlan = async (s) => {
   const plan = D.alertsPlan(s, true, undefined, []);
   for (const st of plan) await st.run();
   return plan;

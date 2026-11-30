@@ -148,7 +148,6 @@ ok(!/<nav[^>]*aria-label="[^"]*[Bb]readcrumb/.test(top) && !/breadcrumb/i.test(t
 ok(/class="page-body grid"/.test(top) && top.includes('BODY'), 'body sits in the 12-column grid');
 ok(!top.includes('range-display') && !top.includes('time-scope'), 'a Page without `timed` renders no range');
 /* TimeScope header control (spec 014 §2) */
-const NOW = Math.floor(Date.now() / 1000);
 let setCalls = [];
 const withScope = (scope, el) => h(TimeScopeCtx.Provider, { value: { scope, setScope: (s) => setCalls.push(s), ready: true } }, el);
 const timedHtml = (scope) => html(withScope(scope, h(ui.Page, { crumbs: [{ label: 'Overview' }], timed: true, actions: h('button', null, 'Export'), children: 'B' })));

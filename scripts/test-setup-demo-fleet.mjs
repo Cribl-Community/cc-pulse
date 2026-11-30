@@ -1,6 +1,6 @@
 // Spec 039 F1: setupFleet() demo data and loadFleet() (demo vs API). Run: node scripts/test-setup-demo-fleet.mjs
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,7 +19,7 @@ const ok = (c, m) => { console.log(`${c ? '✔' : '✘'} ${m}`); if (!c) fail++;
 globalThis.window = { CRIBL_BASE_PATH: '' };
 window.parent = window;
 let calls = 0;
-globalThis.fetch = async (u) => { calls++; return new Response(JSON.stringify({ items: [] }), { status: 200 }); };
+globalThis.fetch = async () => { calls++; return new Response(JSON.stringify({ items: [] }), { status: 200 }); };
 
 const { setupFleet } = await import(bundle('demo', 'src/lib/demo.ts', 'true'));
 const d = setupFleet();

@@ -17,11 +17,11 @@ const load = async (src, tag) => {
 };
 const P = await load('src/lib/packEdits.ts', 'pe');
 const D = await load('src/lib/deploy.ts', 'deploy');
-const A = await load('src/lib/api.ts', 'api');
+await load('src/lib/api.ts', 'api');
 
 let fail = 0;
 const t = (msg, ok) => { if (ok !== true) { fail++; console.log('FAIL ' + msg); } else console.log('ok ' + msg); };
-const fx = (f) => readFileSync(join(root, 'specs/043-safe-upgrades/fixtures', f), 'utf8');
+const fx = (f) => readFileSync(join(root, 'scripts/fixtures/pack-edits', f), 'utf8');
 
 /* a tar builder */
 const tar = (files) => {

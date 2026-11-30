@@ -1,6 +1,6 @@
 // Parity test: the pack's Code function (pulse_heartbeat) and src/lib/identity.ts must resolve every fixture alike.
 // Run: node scripts/test-identity.mjs   (bundles identity.ts with esbuild into a temp file, no other deps)
-import { readdirSync, readFileSync, writeFileSync, mkdtempSync } from 'node:fs';
+import { readdirSync, readFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';

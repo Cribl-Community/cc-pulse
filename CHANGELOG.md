@@ -3,6 +3,15 @@
 All notable Pulse changes are documented here. The public repository and the
 GitHub Release for each version carry the matching section.
 
+## [0.2.21] - 2026-11-30
+
+### Fixed
+
+- The automated tests in this repository now run on the public source alone. Three wording checks that need a
+  development-only script are skipped here (they still run in development), and the pack-edit test reads its fixtures
+  from `scripts/fixtures`. This fixes the failing Release and Test workflows for 0.2.20. Pulse itself is unchanged.
+- Removed unused imports and variables from several test scripts, which clears most lint warnings.
+
 ## [0.2.20] - 2026-11-30
 
 ### Fixed

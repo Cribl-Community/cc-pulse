@@ -2,7 +2,7 @@
 // and the gaps cover the previous period so a 24h demo has an incidents delta.
 // Spec 045 F7: demo.ts user-visible strings use sender wording; data field keys stay asset / asset_src.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -84,8 +84,11 @@ t('normalizeRollup: missing/invalid -> auto', () => [undefined, null, '', 'OFF',
 t('demo install is stored on searchLoad standard (shows the switch Alert)', () => D.demoSettings().searchLoad === 'standard');
 t('demo settings stay valid', () => Object.keys(S.DEFAULT_SETTINGS).every((k) => k in D.demoSettings()));
 {
-  const list = execFileSync('node', ['scripts/check-045.mjs', '--list'], { cwd: root, encoding: 'utf8' });
-  t('demo.ts: no asset prose in user-visible strings', () => !list.split('\n').some((l) => l.startsWith('src/lib/demo.ts:')));
+  // check-045.mjs is a development gate that is not part of the public source: run the sweep where it exists.
+  if (existsSync(join(root, 'scripts/check-045.mjs'))) {
+    const list = execFileSync('node', ['scripts/check-045.mjs', '--list'], { cwd: root, encoding: 'utf8' });
+    t('demo.ts: no asset prose in user-visible strings', () => !list.split('\n').some((l) => l.startsWith('src/lib/demo.ts:')));
+  } else console.log('skip check-045 --list (development gate, not in this tree)');
   t('demo.ts: entity rows still use the asset field', () => D.entities().every((r) => typeof r.asset === 'string') && D.entities()[0].key_src !== undefined);
 }
 if (fail) process.exit(1);

@@ -14,7 +14,7 @@ const bundle = (src, out) => {
 const D = await bundle('src/lib/deploy.ts', 'd.mjs');
 const R = await bundle('src/lib/routes.ts', 'r.mjs');
 const C = await bundle('src/lib/cadence.ts', 'c.mjs');
-const K = await bundle('src/lib/kql.ts', 'k.mjs');
+await bundle('src/lib/kql.ts', 'k.mjs');
 
 let fail = 0;
 const t = (msg, ok) => { if (ok !== true) { fail++; console.log('FAIL ' + msg); } else console.log('ok ' + msg); };
@@ -84,7 +84,6 @@ for (const [load, cron, earliest, keep] of [['hourly', '35 * * * *', '-90m', 3],
   t(`${load} default route search earliest ${earliest}`, def?.earliest === earliest);
   t(`${load} default route query drops the rows it already returned`, (def?.query ?? '').includes(ANTI('pulse_route_default_missing')));
   const dig = saved('pulse_route_r1_digest');
-  const digLine = dig?.query?.split('\n')[0] ?? '';
   t(`${load} digest route has no alerted_at clause`, !(dig?.query ?? '').includes('alerted_at'));
 }
 

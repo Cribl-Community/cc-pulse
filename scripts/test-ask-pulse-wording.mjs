@@ -1,6 +1,6 @@
 // Spec 045 F8 (D5): Ask Pulse system prompt, example questions, and Ask bar placeholders use sender wording.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,10 +33,13 @@ const noComments = qsrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\
 const stripped = noComments.replace(/\.\s*asset|\[e\.asset\]|\basset\b(?=[,)\]:])/g, '');
 t('questions.ts has no asset prose outside field refs', () => !/\bassets?\b/i.test(stripped));
 
-const list = execFileSync('node', ['scripts/check-045.mjs', '--list'], { cwd: root, encoding: 'utf8' });
-for (const f of ['src/lib/ai.ts', 'src/lib/questions.ts', 'src/components/AskBar.tsx']) {
-  t(`${f}: not on check-045 --list`, () => !list.split('\n').some((l) => l.startsWith(`${f}:`)));
-}
+// check-045.mjs is a development gate that is not part of the public source: run the sweep where it exists.
+if (existsSync(join(root, 'scripts/check-045.mjs'))) {
+  const list = execFileSync('node', ['scripts/check-045.mjs', '--list'], { cwd: root, encoding: 'utf8' });
+  for (const f of ['src/lib/ai.ts', 'src/lib/questions.ts', 'src/components/AskBar.tsx']) {
+    t(`${f}: not on check-045 --list`, () => !list.split('\n').some((l) => l.startsWith(`${f}:`)));
+  }
+} else console.log('skip check-045 --list (development gate, not in this tree)');
 
 if (fail) process.exit(1);
 console.log('ask-pulse-wording: ok');

@@ -24,6 +24,13 @@ const ALERT_GUARD_WHY =
 
 export const RELEASES: Release[] = [
   {
+    version: '0.2.21',
+    date: '2026-11-30',
+    summary: 'Maintenance release: the public repository\'s automated tests now run on the public source alone. No change to what Pulse does.',
+    changes: [],
+    readsOld: true,
+  },
+  {
     version: '0.2.20',
     date: '2026-11-30',
     summary: 'A new install alerts from the start (raw until the rollup is ready), Rollup moved under Advanced, and alert emails no longer repeat the long results URL.',

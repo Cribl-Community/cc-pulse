@@ -2,7 +2,6 @@
 // snapshotWins is tested as a table; the provider wiring is checked at source level (the provider needs a browser).
 // Run: node scripts/test-snapshotstate.mjs   (also run by `npm test`)
 import { readFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 
 let fails = 0;
