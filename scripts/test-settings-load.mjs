@@ -13,7 +13,7 @@ const { normalizeSettings, effectiveRollup, DEFAULT_SETTINGS } = await import(jo
 let fails = 0;
 const t = (name, ok) => { if (ok) console.log('✔ ' + name); else { fails++; console.log('✘ ' + name); } };
 
-t('missing searchLoad -> standard', normalizeSettings({}).searchLoad === 'standard');
+t('missing searchLoad -> the 15-minute default', normalizeSettings({}).searchLoad === 'fast');
 t('unknown searchLoad -> standard', normalizeSettings({ searchLoad: 'bogus' }).searchLoad === 'standard');
 t('valid searchLoad kept', normalizeSettings({ searchLoad: 'daily' }).searchLoad === 'daily');
 {

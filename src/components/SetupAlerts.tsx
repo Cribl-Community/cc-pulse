@@ -1,5 +1,4 @@
-import { Link as RouterLink } from 'react-router-dom';
-import { Checkbox, IconButton, Link, Menu, Switch, Tag, Text } from '@capra/core';
+import { IconButton, Link, Menu, Switch, Tag, Text } from '@capra/core';
 import { EllipsisVertical } from '@capra/icons';
 import { Section } from './ui';
 import { LOAD_ITEMS, loadLabel } from '../lib/loadLabels';
@@ -8,8 +7,6 @@ import { deployedLine } from '../lib/deployStatus';
 
 type Props = {
   settings: AppSettings;
-  alertsOn: boolean;
-  onAlertsOn: (on: boolean) => void;
   enabled: boolean;
   onEnabled: (on: boolean) => void;
   /** Lane phase while a fleet run exists: done, running, failed, or skipped. */
@@ -37,17 +34,16 @@ function searchLoadLabel(load: AppSettings['searchLoad']): string {
   return LOAD_ITEMS.find((i) => i.id === load)?.label ?? loadLabel(load);
 }
 
-/** Cribl Search alerts on Setup: compact read-only card; search load is edited on the Alerts tab. */
-export function SetupAlerts({ settings, alertsOn, onAlertsOn, enabled, onEnabled, phase: lanePhase, info, onBackups, onDiagnostics, failure, onDetails }: Props) {
+/** Cribl Search alerts on Setup → Search: compact card (the search load and the channels are edited right below it). */
+export function SetupAlerts({ settings, enabled, onEnabled, phase: lanePhase, info, onBackups, onDiagnostics, failure, onDetails }: Props) {
   // Spec 062 D1: a failed lane with a known step reads `failed at "<step>": <message> — details` (a link to the run view).
   const failedAt = lanePhase === 'failed' && failure && onDetails ? failure : undefined;
   const phase = failedAt ? '' : lanePhase;
   return (
     <Section span={12} className="setup-alerts-card" title={
       <span className="setup-alerts-title">
-        <Checkbox aria-label="include Search in this deploy" checked={alertsOn} onChange={() => onAlertsOn(!alertsOn)} />
         <Text variant="body-md-semibold">Cribl Search alerts</Text>
-        <Text variant="body-sm-normal" color="subtle">saved searches, notifications and lookups {'\u2014'} same plan, after the groups</Text>
+        <Text variant="body-sm-normal" color="subtle">saved searches, notifications and lookups {'\u2014'} Deploy Search installs them</Text>
         <span className="sp" />
         {info && info.outdated > 0 ? <Tag size="sm" color="warning">{`${info.outdated} searches outdated`}</Tag> : null}
         {failedAt && onDetails ? <span className="setup-alerts-failure">
@@ -67,8 +63,7 @@ export function SetupAlerts({ settings, alertsOn, onAlertsOn, enabled, onEnabled
       </span>
     }>
       <div className="setup-alerts-line2">
-        <Text>{`Reads ${settings.dataset} \u00b7 Notify ${notifyLine(settings)} \u00b7 `}</Text>
-        <Link as={RouterLink} to="/settings/alerts">change in Alerts</Link>
+        <Text>{`Reads ${settings.dataset} \u00b7 Notify ${notifyLine(settings)}`}</Text>
         {info ? <><Text>{' \u00b7 '}</Text><Text>{`${info.saved} saved searches \u00b7 ${info.lookups} lookups`}</Text></> : null}
         <Text>{` \u00b7 Search load: ${searchLoadLabel(settings.searchLoad)}`}</Text>
         {info?.deployedBy ? <Text>{` \u00b7 ${deployedLine(info.deployedBy, info.deployedAt)}`}</Text> : null}

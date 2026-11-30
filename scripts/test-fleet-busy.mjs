@@ -8,13 +8,14 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { findPlaywright } from './lib/find-playwright.mjs';
+import { toDeploy } from './lib/setup-views.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 let fail = 0;
 const ok = (cond, msg) => { console.log(`${cond ? '✔' : '✘'} ${msg}`); if (!cond) fail++; };
 
 const setupSrc = readFileSync(join(root, 'src/pages/Setup.tsx'), 'utf8');
-ok(/disabled=\{blocked \|\| upToDate \|\| busy\}/.test(setupSrc), 'Setup disables Deploy everything while the runner is busy');
+ok(/disabled=\{st\.blocked \|\| st\.upToDate \|\| busy\}/.test(setupSrc), 'Setup disables Deploy everything while the runner is busy');
 const runnerSrc = readFileSync(join(root, 'src/components/FleetRunner.tsx'), 'utf8');
 ok((runnerSrc.match(/disabled=\{busy\}/g) ?? []).length === 2, 'FleetRunner disables Retry and Skip while busy');
 
@@ -82,6 +83,9 @@ const fakes = {
   name: 'fakes',
   setup(b) {
     b.onResolve({ filter: /\/plan$/ }, (args) => (args.importer.endsWith('FleetRunner.tsx') ? { path: 'plan', namespace: 'fake' } : undefined));
+      // Spec 068: the Search view hosts the Alerts page (own tests: test-alerts-*); these tests are about Setup.
+      b.onResolve({ filter: /\/Alerts$/ }, (args) => (args.importer.endsWith('Setup.tsx') ? { path: 'Alerts', namespace: 'alerts-stub' } : undefined));
+      b.onLoad({ filter: /.*/, namespace: 'alerts-stub' }, () => ({ loader: 'js', contents: 'export function Alerts() { return null; }' }));
     b.onResolve({ filter: /\/api$/ }, (args) => (args.importer.endsWith('Setup.tsx') ? { path: 'api', namespace: 'fake' } : undefined));
     b.onResolve({ filter: /\/state$/ }, (args) => (args.importer.endsWith('Setup.tsx') ? { path: 'state', namespace: 'fake' } : undefined));
     b.onLoad({ filter: /.*/, namespace: 'fake' }, (args) => ({ loader: 'js', resolveDir: root, contents: FAKES[args.path] }));
@@ -217,6 +221,7 @@ try {
   const include = setup.getByRole('row').filter({ has: setup.getByText('prod-us', { exact: true }) }).getByRole('checkbox');
   await include.waitFor({ timeout: 15000 });
   await include.click({ force: true });
+  await toDeploy(setup); // spec 068 D3: nothing is deployed, so Deploy everything is step 3 of the guide
   const deploy = setup.getByRole('button', { name: 'Deploy everything', exact: true });
   ok(await deploy.isEnabled(), 'Setup: Deploy everything is enabled before a run');
   await deploy.click();

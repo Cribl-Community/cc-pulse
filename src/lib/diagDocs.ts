@@ -159,7 +159,7 @@ Answer in this shape, short:
 - **Evidence:** the file and the line or JSON path (e.g. \`search/jobs.json\` → \`[3].error\`, or the log entry time
   and channel), quoted briefly.
 - **Fix:** what the user does in Pulse — *Deploy Search from Setup*, *Deploy from Setup* (a group), a setting under
-  *Settings → Alerts*, a grant an admin adds — or **"send this bundle to the Pulse maintainer"** when the cause is in
+  *Settings → Setup → Search*, a grant an admin adds — or **"send this bundle to the Pulse maintainer"** when the cause is in
   Pulse itself or the evidence is not enough.
 - **Also seen:** other failures found on the way, one line each.
 `;

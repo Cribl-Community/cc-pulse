@@ -83,10 +83,10 @@ export function snapshotWins(liveAtMs: number | undefined, asOfS: number): boole
 }
 
 const REASON_MESSAGE: Record<SnapshotReason, string> = {
-  'no-search': 'The Pulse snapshot search pulse_state does not exist: re-apply Settings → Alerts',
-  disabled: 'The Pulse snapshot search is not scheduled: re-apply Settings → Alerts',
-  exports: 'The Pulse snapshot search still exports to a lookup: re-apply Settings → Alerts',
-  'other-dataset': 'The Pulse snapshot reads another dataset: re-apply Settings → Alerts',
+  'no-search': 'The Pulse snapshot search pulse_state does not exist: re-apply Settings → Setup → Search',
+  disabled: 'The Pulse snapshot search is not scheduled: re-apply Settings → Setup → Search',
+  exports: 'The Pulse snapshot search still exports to a lookup: re-apply Settings → Setup → Search',
+  'other-dataset': 'The Pulse snapshot reads another dataset: re-apply Settings → Setup → Search',
   rollup: "The Pulse snapshot reads the rollup, which is not in use right now, so it can't be used. Compute now runs the sender search once.",
   empty: "The Pulse snapshot has no results yet, so it can't be used. Compute now runs the sender search once.",
   truncated: "The Pulse snapshot hit its row limit, so it can't be used. Compute now runs the sender search once.",

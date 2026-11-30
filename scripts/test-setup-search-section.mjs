@@ -12,10 +12,10 @@ const ok = (c, m) => { console.log(`${c ? '✔' : '✘'} ${m}`); if (!c) fail++;
 
 ok(/<Section span=\{12\}/.test(src), 'Section span 12');
 ok(/setup-alerts-card/.test(src) && /max-height:\s*120px/.test(css), 'card capped at 120px');
-ok(/aria-label="include Search in this deploy"/.test(src) && /setup-alerts-title/.test(src), 'include checkbox on the title line');
+ok(!/include Search in this deploy/.test(src) && /setup-alerts-title/.test(src), 'no include checkbox on the title line (spec 068 D5)');
 ok(/saved searches, notifications and lookups/.test(src), 'title-line subtle plan text');
 ok(/Reads \$\{settings\.dataset\} \\u00b7 Notify/.test(src), 'Reads … · Notify … line');
-ok(/<Link as=\{RouterLink\} to="\/settings\/alerts">change in Alerts/.test(src) && !/<a[ >]/.test(src), 'Capra Link, no bare <a');
+ok(!/RouterLink|change in Alerts/.test(src) && !/<a[ >]/.test(src), 'Capra Link only, no bare <a, no link to the old Alerts tab');
 ok(/saved searches \\u00b7 \$\{info\.lookups\} lookups/.test(src), 'counts on line 2');
 ok(/Search load:/.test(src) && /LOAD_ITEMS/.test(src), 'Search load shown as text');
 ok(!/SelectField/.test(src) && !/label="Search load"/.test(src), 'no Search load select on Setup');
@@ -23,6 +23,6 @@ ok(/info\.outdated > 0/.test(src) && /searches outdated/.test(src), 'outdated Ta
 ok(!/roll-call time on the Alerts tab/.test(src), 'no Economy roll-call link on Setup');
 ok(!/#[0-9a-fA-F]{3,8}\b/.test(src), 'no hex colors');
 ok(/setSearchInfo\(f\.search\)/.test(page) && /info=\{searchInfo\}/.test(page), 'Setup feeds loadFleet search info');
-ok(/alerts:\s*alertsOn/.test(page), 'unticking include marks alerts off in the plan');
+ok(/alerts:\s*inp\.alerts/.test(page), 'the scope decides whether alerts are in the plan');
 ok(!/saveSettings\(/.test(page), 'Setup does not call saveSettings');
 process.exit(fail ? 1 : 0);

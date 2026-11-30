@@ -82,6 +82,8 @@ const STATE = `export function usePulse() { return globalThis.__PULSE; }`;
 const SPY = `
 import { fleetPlan as real } from ${JSON.stringify(join(root, 'src/lib/fleetPlan.ts'))};
 export function fleetPlan(targets, settings, opts) {
+  // Spec 068: Setup builds a plan per scope; the search-only one has no groups. Record the groups' plan.
+  if (!targets.length && opts && opts.alerts !== false) return real(targets, settings, opts);
   const result = real(targets, settings, opts);
   const snap = targets.map((t) => ({ group: t.group, mode: t.mode, inputs: [...(t.inputs || [])] }));
   globalThis.__FLEET = snap;
@@ -101,6 +103,9 @@ await build({
   plugins: [{
     name: 'fakes',
     setup(b) {
+      // Spec 068: the Search view hosts the Alerts page (own tests: test-alerts-*); these tests are about Setup.
+      b.onResolve({ filter: /\/Alerts$/ }, (args) => (args.importer.endsWith('Setup.tsx') ? { path: 'Alerts', namespace: 'alerts-stub' } : undefined));
+      b.onLoad({ filter: /.*/, namespace: 'alerts-stub' }, () => ({ loader: 'js', contents: 'export function Alerts() { return null; }' }));
       b.onResolve({ filter: /\/api$/ }, (args) => (args.importer.endsWith('Setup.tsx') ? { path: 'api', namespace: 'fake' } : undefined));
       b.onResolve({ filter: /\/state$/ }, (args) => (args.importer.endsWith('Setup.tsx') ? { path: 'state', namespace: 'fake' } : undefined));
       b.onResolve({ filter: /\/fleetPlan$/ }, (args) => (args.importer.endsWith('Setup.tsx') ? { path: 'fleetPlan', namespace: 'fake' } : undefined));

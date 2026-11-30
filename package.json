@@ -1,7 +1,7 @@
 {
   "name": "cc-pulse",
   "private": true,
-  "version": "0.2.22",
+  "version": "0.2.23",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -13,7 +13,7 @@
     "test": "node scripts/test-identity.mjs && node scripts/test-cadence.mjs"
   },
   "dependencies": {
-    "@capra/core": "^1.21.0",
+    "@capra/core": "^1.23.0",
     "@capra/dx-tokens-postcss-plugin": "^0.4.0",
     "@capra/icons": "^1.11.1",
     "@capra/theme": "^1.7.1",

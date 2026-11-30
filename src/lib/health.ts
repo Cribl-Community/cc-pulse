@@ -244,7 +244,7 @@ export function healthChecks(input: HealthInput): HealthCheck[] {
       const all = [...(input.targets ?? []), ...(input.routeTargets ?? []), ...(input.email?.trim() ? ['system_email'] : [])];
       out.push(all.some((x) => x !== 'system_notifications')
         ? mk(id, 'alerts', t, 'ok', 'An alert target other than in-product notifications is set.')
-        : mk(id, 'alerts', t, 'warn', 'Alerts only reach in-product notifications.', { label: 'Add a channel', to: '/settings/alerts' }));
+        : mk(id, 'alerts', t, 'warn', 'Alerts only reach in-product notifications.', { label: 'Add a channel', to: '/settings/setup?view=search' }));
     }
   }
   {
@@ -255,7 +255,7 @@ export function healthChecks(input: HealthInput): HealthCheck[] {
       const used = [...new Set([...(input.targets ?? []), ...(input.routeTargets ?? []), ...(input.email?.trim() ? ['system_email'] : [])])].filter((x) => x !== 'system_notifications');
       const missing = used.filter((x) => !s.data.includes(x));
       out.push(missing.length
-        ? mk(id, 'alerts', t, 'fail', `Missing in Cribl: ${missing.join(', ')} (deleted in Cribl?).`, { label: 'Open alerts', to: '/settings/alerts' })
+        ? mk(id, 'alerts', t, 'fail', `Missing in Cribl: ${missing.join(', ')} (deleted in Cribl?).`, { label: 'Open alerts', to: '/settings/setup?view=search' })
         : mk(id, 'alerts', t, 'ok', 'Every target in use exists in Cribl.'));
     }
   }

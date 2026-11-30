@@ -93,8 +93,8 @@ try {
 
   /* 5 · Setup builds its plan through withSearchNeeds */
   const setup = noComments(readFileSync(join(root, 'src/pages/Setup.tsx'), 'utf8'));
-  ok(/const fullPlan = withSearchNeeds\(fleetPlan\(targets, settings,[^]*?\), alertsOn \? alertsPlan\(settings, schedulesOn, undefined, \[\], planLink\) : \[\]\);/.test(setup),
-    'Setup: fullPlan = withSearchNeeds(fleetPlan(…), alertsPlan(…))');
+  ok(/const searchFull = alertsPlan\(settings, schedulesOn, undefined, \[\], planLink\);[^]*?const full = withSearchNeeds\(fleetPlan\(inp\.targets, settings,[^]*?\), inp\.alerts \? searchFull : \[\]\);/.test(setup),
+    'Setup: the plan = withSearchNeeds(fleetPlan(…), alertsPlan(…)) per scope (spec 068)');
 
   /* 6 · Spec 043 §6 / AC4, make before break in runAll too (review finding R2): runAll carries on after a failed step,
      so each "Disable … if installed" step of the old load needs every write of the target load. A failed write

@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { findPlaywright } from './lib/find-playwright.mjs';
+import { goTo } from './lib/setup-views.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 let fail = 0;
@@ -111,6 +112,9 @@ await build({
   plugins: [{
     name: 'fakes',
     setup(b) {
+      // Spec 068: the Search view hosts the Alerts page (own tests: test-alerts-*); these tests are about Setup.
+      b.onResolve({ filter: /\/Alerts$/ }, (args) => (args.importer.endsWith('Setup.tsx') ? { path: 'Alerts', namespace: 'alerts-stub' } : undefined));
+      b.onLoad({ filter: /.*/, namespace: 'alerts-stub' }, () => ({ loader: 'js', contents: 'export function Alerts() { return null; }' }));
       b.onResolve({ filter: /\/api$/ }, (args) => (args.importer.endsWith('Setup.tsx') ? { path: 'api', namespace: 'fake' } : undefined));
       b.onResolve({ filter: /\/state$/ }, (args) => (args.importer.endsWith('Setup.tsx') ? { path: 'state', namespace: 'fake' } : undefined));
       b.onResolve({ filter: /\/plan$/ }, (args) => (args.importer.endsWith('FleetRunner.tsx') ? { path: 'plan', namespace: 'fake' } : undefined));
@@ -180,7 +184,8 @@ try {
   await sources.waitFor({ state: 'detached' });
   const body = () => page.locator('body').innerText();
   const prodCell = async () => prodRow.innerText();
-  const searchBlock = async () => slice(await body(), 'Cribl Search alerts', 'Deploy everything');
+  // Spec 068: the Search block is on the Search view, the group cells on Stream, Deploy everything on the guide's last step.
+  const searchBlock = async () => { await goTo(page, 'search'); const t = slice(await body(), 'Cribl Search alerts', 'Previous'); await goTo(page, 'stream'); return t; };
   const listReads = () => page.evaluate(() => globalThis.__API.calls.filter((c) => c[0] === 'listGroups').length);
   ok(/\broute\b/.test(await prodCell()) && !(await prodCell()).includes('up to date'), `before the run the cell is the plan (${flat(await prodCell())})`);
 
@@ -189,6 +194,7 @@ try {
   const dialog = page.getByRole('dialog');
   // Spec 065: Deploy and Retry open the live run view over the page; close it to use the page again.
   const closeRun = async () => { await dialog.waitFor({ timeout: 5000 }); await dialog.getByRole('button', { name: 'Close', exact: true }).click(); await dialog.waitFor({ state: 'hidden', timeout: 5000 }); };
+  await goTo(page, 'overview');
   await deploy.click();
   await dialog.waitFor({ timeout: 5000 });
   await dialog.getByRole('button', { name: 'Deploy', exact: true }).click();
@@ -197,6 +203,7 @@ try {
   await page.waitForFunction(() => globalThis.__REFRESH === 1);
   await closeRun();
   await page.waitForTimeout(200);
+  await goTo(page, 'stream');
   ok((await prodCell()).includes('failed'), `a failed lane keeps its phase (${flat(await prodCell())})`);
   ok(/\bdone(?![a-z])/.test(await searchBlock()), 'Search shows done while prod-us still has a Retry');
   ok(await listReads() === 1, 'a run with a failed lane does not reload the groups yet');
@@ -205,6 +212,7 @@ try {
   await retry.click();
   await page.waitForFunction(() => globalThis.__API.calls.filter((c) => c[0] === 'listGroups').length === 2, null, { timeout: 5000 });
   await closeRun();
+  await goTo(page, 'stream');
   await page.waitForFunction(() => document.body.innerText.includes('up to date'), null, { timeout: 5000 });
   const after = await prodCell();
   ok(after.includes('up to date') && !/\bdone\b/.test(after) && !after.includes('failed'),
@@ -221,9 +229,12 @@ try {
   await sources.waitFor({ state: 'detached' });
   await page.waitForFunction(() => !document.body.innerText.includes('up to date'), null, { timeout: 5000 });
   ok(/\broute\b/.test(await prodCell()), `a new change shows its plan (${flat(await prodCell())})`);
+  await goTo(page, 'overview');
   await deploy.click();
   await dialog.waitFor({ timeout: 5000 });
   await dialog.getByRole('button', { name: 'Deploy', exact: true }).click();
+  await closeRun();
+  await goTo(page, 'stream');
   await page.waitForFunction(() => globalThis.__API.calls.filter((c) => c[0] === 'listGroups').length === 3, null, { timeout: 5000 });
   await page.waitForFunction(() => document.body.innerText.includes('up to date'), null, { timeout: 5000 });
   const clean = await prodCell();

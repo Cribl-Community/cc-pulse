@@ -74,7 +74,7 @@ function returned(url, C, props, path) {
 }
 
 /* ── redirects: old routes → /settings/<tab>, query string kept ── */
-for (const tab of ['thresholds', 'policies', 'alerts']) {
+for (const tab of ['thresholds', 'policies']) {
   const m = leaf(`/${tab}`);
   ok(m?.route.element?.type === app.LegacyRedirect && m.route.element.props.tab === tab, `/${tab} routes to the redirect for the ${tab} tab`);
   const q = `?asset=${encodeURIComponent('fw 1')}&tab=rules`;
@@ -87,6 +87,14 @@ for (const tab of ['thresholds', 'policies', 'alerts']) {
   ok(target?.route.element?.type === app.AppRoutes().props.children.find((r) => r.props.path === '/settings/:tab').props.element.type
     && target.params.tab === tab, `/settings/${tab} matches /settings/:tab with tab=${tab}`);
 }
+/* ── spec 068 D1: Alerts is no longer a tab; /alerts and /settings/alerts land on Setup → Search ── */
+const alertsLeaf = leaf('/alerts');
+ok(alertsLeaf?.route.element?.type === app.LegacyAlertsRedirect, '/alerts routes to the Alerts redirect');
+const alertsNav = returned('/alerts?x=1', app.LegacyAlertsRedirect, {});
+ok(alertsNav?.type === Navigate && alertsNav.props.to === '/settings/setup?view=search' && alertsNav.props.replace === true, `/alerts redirects (replace) to /settings/setup?view=search (got ${alertsNav?.props?.to})`);
+const settingsAlerts = returned('/settings/alerts', () => settings.Settings(), {}, '/settings/:tab');
+ok(settingsAlerts?.type === Navigate && settingsAlerts.props.to === '/settings/setup?view=search' && settingsAlerts.props.replace === true, `/settings/alerts redirects (replace) to /settings/setup?view=search (got ${settingsAlerts?.props?.to})`);
+ok(!nav.SETTINGS_TABS.some((t) => t.key === 'alerts') && nav.SETTINGS_TABS.length === 4, 'Settings has four tabs: General, Setup, Thresholds, Policies');
 const deployLeaf = leaf('/deploy');
 ok(deployLeaf?.route.path === '/deploy', '/deploy route still exists');
 const deployQ = '?x=1';
@@ -131,9 +139,11 @@ const CONTENT = {
   setup: 'Set up Pulse',
   thresholds: 'Preview the effect of a rule before it goes live',
   policies: 'Decide when silence is expected',
-  alerts: 'Scheduled detection and notifications in Cribl Search',
 };
-const activeHref = (html) => {
+const activeHref = (html0) => {
+  // Setup has its own TabNav (spec 068): read only the Settings sections one.
+  const from = html0.indexOf('aria-label="Settings sections"');
+  const html = from < 0 ? html0 : html0.slice(from, html0.indexOf('</nav>', from));
   const tags = [...html.matchAll(/<a\b[^>]*>/g)].map((m) => m[0]).filter((t) => /href="\/settings\//.test(t));
   const act = tags.filter((t) => /aria-current="page"|aria-selected="true"|data-active="true"/.test(t));
   return act.map((t) => t.match(/href="([^"]*)"/)[1]);

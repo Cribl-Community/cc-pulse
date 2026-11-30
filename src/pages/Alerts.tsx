@@ -135,7 +135,8 @@ function EmailRow({ email, onSave }: { email: string; onSave: (email: string) =>
   );
 }
 
-export function Alerts() {
+/** Spec 068: Setup's Search view hosts this page's body (`bare`: no toolbar of its own) and its Deploy Search button (`onDeploy`). */
+export function Alerts({ bare = false, onDeploy }: { bare?: boolean; onDeploy?: () => void } = {}) {
   const { settings, setSettings, rollupOldestS } = usePulse();
   const { scope } = useTimeScope();
   const [nowS, setNowS] = useState(() => Date.now() / 1000);
@@ -193,8 +194,7 @@ export function Alerts() {
     { id: '_else', i: routes.length, fixed: true, n: '', name: 'Everything else →', when: settings.notify.recovery === false ? 'opened, reminder (no recoveries)' : '', targets: elseTargets.join(', '), targetList: elseTargets, severity: '', final: false, actions: '' },
   ];
 
-  return (
-    <Page crumbs={[{ label: 'Alerts' }]} sub="Scheduled detection and notifications in Cribl Search">
+  const body = (<>
       <div className="span-12 stack">
         <div className="row">
           {pending === undefined ? null
@@ -202,7 +202,9 @@ export function Alerts() {
             : pending.length === 0 ? <Text color="subtle">Everything here is deployed.</Text>
             : <>
               <Text color="subtle">{`${pending.length} ${pending.length === 1 ? 'change' : 'changes'} not deployed yet: ${pendingList(pending)}`}</Text>
-              <Button variant="secondary" size="sm" onClick={() => navigate('/settings/setup')}>Deploy from Setup</Button>
+              {onDeploy
+                ? <Button variant="secondary" size="sm" onClick={onDeploy}>Deploy Search</Button>
+                : <Button variant="secondary" size="sm" onClick={() => navigate('/settings/setup?view=search')}>Deploy from Setup</Button>}
             </>}
           {outdated > 0 ? <Tag size="sm" color="warning">{`${outdated} searches outdated`}</Tag> : null}
         </div>
@@ -311,6 +313,6 @@ export function Alerts() {
             <NumberField label="Share silent (%)" value={Math.round(L.SRC_PCT * 100)} min={10} max={100} step={5} onChange={(v) => upd({ learning: { ...L, SRC_PCT: v / 100 } })} /></div></div>
         <Text variant="body-xs-normal" color="subtle">Alert messages include the sender's criticality and owning team from the Senders page (lookup pulse_assets.csv).</Text>
       </div></Section>
-    </Page>
-  );
+  </>);
+  return bare ? body : <Page crumbs={[{ label: 'Alerts' }]} sub="Scheduled detection and notifications in Cribl Search">{body}</Page>;
 }

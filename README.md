@@ -68,13 +68,13 @@ Download the `.tgz` from the [latest release](https://github.com/Cribl-Community
 | Lake dataset | Yes | Where heartbeats are stored | `pulse_metrics` | per-app |
 | Stream destination | Yes | Lake destination created on each group | `pulse_lake` | per-app |
 | Learning rule | No | tolerance = clamp(K × learned gap, min, max) | K 3, 5 min to 4 h | per-app |
-| Grace, lag, volume, collective silence | No | Alert tuning (Alerts page) | grace 0 s, delayed after 15 min | per-app |
+| Grace, lag, volume, collective silence | No | Alert tuning (Setup → Search) | grace 0 s, delayed after 15 min | per-app |
 | Sender key per source | No | Where the sender name lives (Identity page) | `csv:2 \| ip` | per worker group |
 | AI provider | No | Cribl AI (default), Anthropic or OpenAI | Cribl AI | per-app |
 
 Every setting has a safe default, so Deploy works with no configuration.
 
-**Search load** (Settings → Alerts) sets how often Cribl Search runs Pulse's saved searches. Four loads exist, lightest first. **Economy · once a day** runs one roll call a day at the time and in the time zone you choose (who is reporting, who is missing), with no incident alerts; it carries its result forward between runs, and the history charts read raw data on demand instead of running on every tick. **Every hour** runs 145 searches a day and alerts about 90 minutes after a sender goes silent. **Every 15 minutes (recommended)** runs 600 searches a day and alerts about 27 minutes after. **Every 5 minutes (experimental)** runs 1,752 searches a day, about 3× every 15 minutes, and alerts about 11 minutes after; it sits under *Advanced*, you tick *I understand every 5 minutes is experimental* to choose it, and an install already on it sees a switch prompt in Settings → Alerts. Cribl Search is shared by everyone on the org: when it is busy, Pulse's searches start late and alerts arrive later than the schedule says, so 5 minutes is for short tests on a small fleet, not for production. The heartbeat stays at 60 seconds on purpose: a slower heartbeat changes no worker CPU or memory and only saves a little Lake storage, while the Search runs are where the cost is, so the load is what changes. Picking a load writes nothing to Cribl until you deploy from Setup; until then Cribl Search keeps the schedule it has. Searches that a load does not use are disabled, never deleted.
+**Search load** (Settings → Setup → Search) sets how often Cribl Search runs Pulse's saved searches. Four loads exist, lightest first. **Economy · once a day** runs one roll call a day at the time and in the time zone you choose (who is reporting, who is missing), with no incident alerts; it carries its result forward between runs, and the history charts read raw data on demand instead of running on every tick. **Every hour** runs 145 searches a day and alerts about 90 minutes after a sender goes silent. **Every 15 minutes (recommended)** runs 600 searches a day and alerts about 27 minutes after. **Every 5 minutes (experimental)** runs 1,752 searches a day, about 3× every 15 minutes, and alerts about 11 minutes after; it sits under *Advanced*, you tick *I understand every 5 minutes is experimental* to choose it, and an install already on it sees a switch prompt in Settings → Setup → Search. Cribl Search is shared by everyone on the org: when it is busy, Pulse's searches start late and alerts arrive later than the schedule says, so 5 minutes is for short tests on a small fleet, not for production. The heartbeat stays at 60 seconds on purpose: a slower heartbeat changes no worker CPU or memory and only saves a little Lake storage, while the Search runs are where the cost is, so the load is what changes. Picking a load writes nothing to Cribl until you deploy from Setup; until then Cribl Search keeps the schedule it has. Searches that a load does not use are disabled, never deleted.
 
 ## How To Use
 
@@ -87,7 +87,7 @@ Open **Settings → Setup**, tick the worker groups you want Pulse on, choose **
 Setup is one page that shows the worker groups, the Cribl Search alerts and the deploy controls.
 
 * **Worker groups table.** Each row is a worker group. Ticking a row *selects* the group (include). The **All / Pick** cell opens the sources Drawer: **All** covers every source in the group, and **Pick** lets you tick individual sources (Apply saves the choice, Cancel leaves the row as it was). A filter box narrows the table, **New groups default** sets whether newly created groups are included, and **Refresh** reloads the fleet.
-* **Cribl Search alerts.** The *include Search in this deploy* checkbox controls whether the saved searches and notifications are installed. The card's title row holds the **Schedules enabled** switch. The line under it shows what the searches read, where they notify, how many saved searches and lookups there are, and the Search load. A warning appears when some searches are outdated. *change in Alerts* opens the Alerts page. The ⋯ menu holds **Backups…** and **Download diagnostics…**.
+* **Cribl Search alerts.** **Deploy Search** installs the saved searches and notifications; **Deploy everything** on Overview installs them with the groups. The card's title row holds the **Schedules enabled** switch. The line under it shows what the searches read, where they notify, how many saved searches and lookups there are, and the Search load. A warning appears when some searches are outdated. The ⋯ menu holds **Backups…** and **Download diagnostics…**.
 * **Summary bar.** Shows what the current selection will do: the ticked groups, their sources and, when Search is ticked, the alerts. After a deploy it also shows *Last deploy &lt;time&gt; UTC* and **Show the past run**.
 * **Show the plan** opens the run view: a table per lane with the step, its status, how long it took and its result. Before a deploy every step is waiting. The button shows how many steps there are.
 * **Deploy everything** asks for confirmation, then opens that same view and applies the plan. While the steps run the view says *Do not close this tab yet*, and the browser asks before the tab is closed. A failed row shows the error, with *Copy the error*, *Retry from here* and *Skip*. When the run finishes, Setup keeps it: **Show the past run** opens the last one.
@@ -171,11 +171,11 @@ When you choose Anthropic or OpenAI, Ask Pulse sends that provider your question
 
 ## Notification channels
 
-Pulse sends alerts to **Cribl notification targets**, the same targets Stream, Edge, Search, Monitors and Insights use. Each Cribl notification has exactly one target, so one failing channel can't silence the others. The targets you switch on in *Settings → Alerts → Channels* are set on separate notifications, one per target.
+Pulse sends alerts to **Cribl notification targets**, the same targets Stream, Edge, Search, Monitors and Insights use. Each Cribl notification has exactly one target, so one failing channel can't silence the others. The targets you switch on in *Settings → Setup → Search → Channels* are set on separate notifications, one per target.
 
 ### Presets
 
-Add a channel from *Settings → Alerts → Channels → Add channel*. Pulse offers four presets:
+Add a channel from *Settings → Setup → Search → Channels → Add channel*. Pulse offers four presets:
 
 | Preset | Cribl type | What you enter |
 |---|---|---|
@@ -215,7 +215,7 @@ Create AWS SNS targets in Cribl, under **Settings → Notification targets**. Pu
 
 ### Alert routing
 
-By default every alert goes to the targets under *Everything else*. Routes let you send some alerts elsewhere. Configure them in *Settings → Alerts → Routing*.
+By default every alert goes to the targets under *Everything else*. Routes let you send some alerts elsewhere. Configure them in *Settings → Setup → Search → Routing*.
 
 - **Routes are ordered.** Pulse checks them top to bottom. You can have up to 5 routes. Use the up and down arrows to reorder them.
 - **Matchers** decide whether a route applies. A route can match on:
@@ -315,7 +315,7 @@ Delivery is confirmed against the alert search's own results. The writer compare
 
 ### Settings
 
-Settings → Alerts controls three options:
+Settings → Setup → Search controls three options:
 
 - **Send recovery notifications** (default on). When off, the default route sends only `opened` and `reminder` events. Routes that have no `when.events` of their own follow the same default. Resolved and expired rows are not sent.
 - **Remind every (hours)** (`notify.remindH`, default 0). When above 0, an open incident sends a `reminder` every that many hours. 0 turns reminders off.
@@ -465,7 +465,7 @@ Apache License 2.0. See [LICENSE](./LICENSE).
 |---|---|
 | App Name | Pulse |
 | App ID | cc-pulse |
-| Version | 0.2.22 |
+| Version | 0.2.23 |
 | Author | Simon Duchene - sduchene@cribl.io |
 | Support Model | community |
 | Support Label | Community, best effort |

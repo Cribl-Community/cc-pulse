@@ -9,7 +9,7 @@ import { hostMode } from './lib/host';
 import { MarketplaceUpdate } from './components/MarketplaceUpdate';
 import { SetupGuide } from './components/SetupGuide';
 import { useScopeNotice } from './scopeContext';
-import type { SettingsTab } from './lib/nav';
+import { setupPath, type SettingsTab } from './lib/nav';
 
 const Overview = lazy(() => import('./pages/Overview').then((m) => ({ default: m.Overview })));
 const Groups = lazy(() => import('./pages/Groups').then((m) => ({ default: m.Groups })));
@@ -33,6 +33,11 @@ const NAV = [
 export function LegacyRedirect({ tab }: { tab: SettingsTab }) {
   const { search } = useLocation();
   return <Navigate to={`/settings/${tab}${search}`} replace />;
+}
+
+/** Spec 068: the Alerts page is Setup's Search view — /alerts lands there. */
+export function LegacyAlertsRedirect() {
+  return <Navigate to={setupPath('search')} replace />;
 }
 
 /** Spec 041: /deploy no longer has a tab — land on Setup, keeping the query string. */
@@ -62,7 +67,7 @@ export function AppRoutes() {
       <Route path="/settings/:tab" element={<Settings />} />
       <Route path="/thresholds" element={<LegacyRedirect tab="thresholds" />} />
       <Route path="/policies" element={<LegacyRedirect tab="policies" />} />
-      <Route path="/alerts" element={<LegacyRedirect tab="alerts" />} />
+      <Route path="/alerts" element={<LegacyAlertsRedirect />} />
       <Route path="/deploy" element={<LegacyDeployRedirect />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

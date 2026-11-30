@@ -52,9 +52,9 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { Setup } from ${JSON.stringify(join(root, 'src/pages/Setup.tsx'))};
 createRoot(document.getElementById('root')).render(
-  h(MemoryRouter, null, h(Suspense, { fallback: 'loading' }, h(Setup))));
+  h(MemoryRouter, { initialEntries: ['/?view=search'] }, h(Suspense, { fallback: 'loading' }, h(Setup))));
 `);
-  const fakes = { state: STATE, api: API, fleet: FLEET };
+  const fakes = { state: STATE, api: API, fleet: FLEET, alerts: 'export function Alerts() { return null; }' }; // spec 068: the Search view hosts Alerts (own tests)
   await build({
     entryPoints: [entry], bundle: true, format: 'iife', platform: 'browser', outfile: join(dir, 'app.js'), logLevel: 'error', jsx: 'automatic',
     loader: { '.css': 'empty', '.svg': 'empty', '.png': 'empty', '.woff': 'empty', '.woff2': 'empty', '.ttf': 'empty' },
@@ -66,7 +66,7 @@ createRoot(document.getElementById('root')).render(
       name: 'fakes',
       setup(b) {
         const mine = (args) => args.importer.endsWith('Setup.tsx');
-        const map = { state: /\/state$/, api: /\/api$/, fleet: /\/setupFleet$/ };
+        const map = { state: /\/state$/, api: /\/api$/, fleet: /\/setupFleet$/, alerts: /\/Alerts$/ };
         for (const [k, filter] of Object.entries(map)) {
           b.onResolve({ filter }, (args) => (mine(args) ? { path: k, namespace: 'fake' } : undefined));
         }

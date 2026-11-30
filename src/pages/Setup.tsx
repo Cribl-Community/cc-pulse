@@ -27,9 +27,13 @@ import { alertsPlan } from '../lib/deploy';
 import { APP_VERSION } from '../lib/appVersion';
 import { normalizeLoad } from '../lib/cadence';
 import { openReview } from '../lib/deployStatus';
-import { Alert, Button, Drawer, EmptyState, IconButton, Menu, Modal, Table, Tag, Text, TextField, ToggleButtonGroup, type Key, type TagColor } from '@capra/core';
+import { useSearchParams } from 'react-router-dom';
+import { Alert, Button, Drawer, EmptyState, IconButton, Menu, Modal, Step as StepItem, Stepper, TabNav, Table, Tag, Text, TextField, ToggleButtonGroup, type Key, type TagColor } from '@capra/core';
 import { ChevronDown, EllipsisVertical, ReloadOutlined, SearchOutlined } from '@capra/icons';
 import { Deploy } from './Deploy';
+import { Alerts } from './Alerts';
+import { GUIDE_STEPS, guideIndex, isSetupView, setupPath, SETUP_VIEWS, type SetupView } from '../lib/nav';
+import { planInputs, SCOPE_BUTTON, scopeBlocked, type DeployScope } from '../lib/deployScope';
 import { filterGroups } from '../lib/setupFilter';
 import { FleetRunner } from '../components/FleetRunner';
 import { useMountedLoad } from '../components/useMountedLoad';
@@ -271,7 +275,7 @@ function liveDrawerGroup(g: GroupRow, extra: Src[], fleet: { group: string; inpu
 export function Setup() {
   const { settings, fleet, refresh, deployments, setup: setupState, newestDeployment, setSettings, stateSource, stateReason, rollupVerdict, rollupOldestS, loading: pulseLoading,
     rollupReadyAtS, rollupReady, stateReadsRollup, stateRollupOk } = usePulse();
-  const { scope } = useTimeScope();
+  const { scope: timeScope } = useTimeScope();
   // Spec 063: the deployed mode (what pulse_state reads), its rollup_ok and the warm-up end, from data already loaded.
   const rv = rollupView({ setting: effectiveRollup(settings), stateReadsRollup, stateRollupOk, verdict: rollupVerdict, readyAtS: rollupReadyAtS, ready: rollupReady });
   /** Spec 044 §4: the snapshot the Overview reads, for lake.fresh, search.rollup and identity.sources (no request). */
@@ -306,8 +310,11 @@ export function Setup() {
   const [copyTo, setCopyTo] = useState<string[]>([]);
   const [dropped, setDropped] = useState<number | null>(null);
   const [packExtra, setPackExtra] = useState<Record<string, Src[]>>({});
-  const [alertsOn, setAlertsOn] = useState(true);
   const [schedulesOn, setSchedulesOn] = useState(true);
+  // Spec 068 D4: what the next Deploy deploys. Each Deploy button sets it, so the plan, the confirmation and the run view agree.
+  const [scope, setScope] = useState<DeployScope>('all');
+  const [guideOff, setGuideOff] = useState(false);
+  const [params, setParams] = useSearchParams();
   const [ask, setAsk] = useState(false);
   // Successful pack reads for this visit only. Leaving Settings unmounts Setup, so the next
   // visit reads again (a pack added later, or a source the first read missed). A rejected
@@ -389,23 +396,25 @@ export function Setup() {
   });
   const targets = demo ? (demoFleet && demoChoices ? demoTargets(demoFleet, demoChoices) : []) : liveTargets;
   const planLink = { origin: hostOrigin(), base: window.CRIBL_BASE_PATH };
-  // No backup, no write (§7): the Search steps get back the needs fleetPlan replaces (search/backup among them).
-  const fullPlan = withSearchNeeds(fleetPlan(targets, settings, {
-    alerts: alertsOn,
-    enabled: schedulesOn,
-    link: planLink,
-  }), alertsOn ? alertsPlan(settings, schedulesOn, undefined, [], planLink) : []);
   // Keep mine (§4): alertsPlan(…, { keep }) decides which Search steps go; the fleet plan drops exactly those.
   const keepIds = review.model.edited.filter((r) => review.keep.has(r.id)).map(keepStepId);
+  const searchFull = alertsPlan(settings, schedulesOn, undefined, [], planLink);
+  const searchKept = keepIds.length ? alertsPlan(settings, schedulesOn, undefined, [], planLink, { keep: keepIds }) : null;
+  // One plan per scope (spec 068 D4). No backup, no write (§7): the Search steps get back the needs fleetPlan replaces (search/backup among them).
   // The kept plan's steps themselves, not only their ids: a kept notification has no step of its own, so the Search
   // lane runs the kept plan's code, which skips that write.
-  const plan = alertsOn && keepIds.length
-    ? withKept(fullPlan, alertsPlan(settings, schedulesOn, undefined, [], planLink).map((st) => st.id),
-      alertsPlan(settings, schedulesOn, undefined, [], planLink, { keep: keepIds }))
-    : fullPlan;
-  const blocked = plan.invalid.length > 0 || (!alertsOn && targets.length === 0);
-  // Every ticked group is up to date and Search is not in this deploy: there is nothing to run.
-  const upToDate = !blocked && plan.steps.length === 0;
+  const planFor = (sc: DeployScope) => {
+    const inp = planInputs(sc, targets);
+    const full = withSearchNeeds(fleetPlan(inp.targets, settings, { alerts: inp.alerts, enabled: schedulesOn, link: planLink }), inp.alerts ? searchFull : []);
+    return inp.alerts && searchKept ? withKept(full, searchFull.map((st) => st.id), searchKept) : full;
+  };
+  const plans: Record<DeployScope, ReturnType<typeof planFor>> = { all: planFor('all'), stream: planFor('stream'), search: planFor('search') };
+  const plan = plans[scope];
+  const scopeState = (sc: DeployScope) => {
+    const blocked = scopeBlocked(sc, plans[sc].invalid.length, targets.length);
+    // Every ticked group is up to date and Search is not in this deploy: there is nothing to run.
+    return { blocked, upToDate: !blocked && plans[sc].steps.length === 0 };
+  };
   const shown = filterGroups(rows ?? [], q, (g) => g.id);
 
   function packList(g: GroupRow): Promise<Src[]> {
@@ -537,7 +546,7 @@ export function Setup() {
     const ev = evPerSec(fleet, g.id, keys);
     const p = pulseLabel(g.pulse);
     const none = !g.workerCount;
-    const does = none ? NO_WORKERS : planText(g.id, c.on, plan);
+    const does = none ? NO_WORKERS : planText(g.id, c.on, plans.stream);
     return {
       id: g.id, group: g.id, workers: String(g.workerCount), pulse: p.label, tone: p.tone,
       sources: none ? DASH : c.mode === 'all' ? `All sources (${all.length})` : `${c.picked.length} of ${all.length}`, mode: c.mode,
@@ -645,7 +654,7 @@ export function Setup() {
   // Spec 063 D4: say it before it happens when the deploy would publish rollup mode over a rollup still filling.
   const pauseRow = demo ? null : warmupPauseRow({ search: searchInPlan, setting: effectiveRollup(settings), recordedMode: deployStatus?.recordedMode,
     verdict: rollupVerdict, ready: rollupReady, readyAtS: rollupReadyAtS, nowS: guideNow / 1000, lookbackS: lookbackSeconds(settings.learning.LOOKBACK) });
-  const modalRows = [...confirmRows(plan.lanes, targets, settings.destination), ...(pauseRow ? [pauseRow] : []),
+  const modalRows = [...confirmRows(plan.lanes, planInputs(scope, targets).targets, settings.destination), ...(pauseRow ? [pauseRow] : []),
     ...changeRows(searchInPlan ? review.model : { ...review.model, upgrade: null, edited: [] }, review.keep, APP_VERSION)];
   const groupLanes = plan.lanes.filter((l) => l.id !== 'search' && l.id !== 'shared' && l.steps.length > 0).map((l) => l.id);
   // What the confirmation reads when it opens (GET / one search, never a write): the commits, the open incidents.
@@ -659,39 +668,52 @@ export function Setup() {
     target: normalizeLoad(settings.searchLoad),
     open: confirmRead?.open ?? 0,
   });
-  // Summary bar: demo reads the pure setupRows summary; live counts the ticked groups the same way.
-  const liveCounts = { groups: 0, sources: 0 };
-  const liveSummary = (() => {
-    if (!rows) return '';
+  // Summary bars: demo reads the pure setupRows summary; live counts the ticked groups the same way.
+  const liveTotals = (() => {
+    const t = { groups: 0, sources: 0, cpu: 0 };
+    if (!rows) return t;
     const ticked = rows.filter((g) => g.workerCount > 0 && choice[g.id]?.on);
-    let sources = 0;
-    let cpu = 0;
     for (const g of ticked) {
       const c = choice[g.id] ?? { on: false, mode: 'selected' as Mode, picked: [] as string[] };
       const classified = packExtra[g.id];
       const tickablePack = g.packIds.length === 0 ? 0 : classified === undefined ? null : classified.filter((s) => s.tickable).length;
-      sources += watchedSourceCount({
+      t.sources += watchedSourceCount({
         mode: c.mode === 'all' ? 'all' : 'pick',
         pickCount: c.picked.length,
         ownInputs: g.own.filter((s) => s.tickable).length,
         tickablePack,
       });
       const keys = c.mode === 'all' ? listed(g, packExtra).filter((s) => s.tickable).map((s) => s.key) : c.picked;
-      cpu += evPerSec(fleet, g.id, keys) * CPU_PER_EVS;
+      t.cpu += evPerSec(fleet, g.id, keys) * CPU_PER_EVS;
     }
-    liveCounts.groups = ticked.length;
-    liveCounts.sources = sources;
-    return summaryLine({ groups: ticked.length, sources, alerts: alertsOn, cpu });
+    t.groups = ticked.length;
+    return t;
   })();
-  const demoSummary = demo && demoFleet && demoChoices ? buildSummary(demoFleet, { ...demoChoices, search: alertsOn }, settings) : null;
-  const watched = demoSummary ? { groups: demoSummary.groups, sources: demoSummary.sources } : liveCounts;
-  const baseSummary = demo ? demoSummary?.text ?? '' : liveSummary;
+  const demoSummary = demo && demoFleet && demoChoices ? buildSummary(demoFleet, { ...demoChoices, search: true }, settings) : null;
+  const watched = demoSummary ? { groups: demoSummary.groups, sources: demoSummary.sources } : { groups: liveTotals.groups, sources: liveTotals.sources };
+  /** The worker-group part of the summary, with or without the `alerts` word (Stream says none, Overview says it). */
+  const baseSummaryFor = (alerts: boolean) => (demo
+    ? (demoFleet && demoChoices ? buildSummary(demoFleet, { ...demoChoices, search: alerts }, settings).text : '')
+    : rows ? summaryLine({ groups: liveTotals.groups, sources: liveTotals.sources, alerts, cpu: liveTotals.cpu }) : '');
   // Spec 044 §3: the summary bar repeats the two choices (load, alert destinations).
   const loadChosen = isLoadChosen(settings, installed);
-  const summaryText = baseSummary ? `${baseSummary} · ${summaryTail(settings.searchLoad, loadChosen, settings.notify?.targets ?? [], settings.notify?.email ?? '')}` : '';
+  const tail = summaryTail(settings.searchLoad, loadChosen, settings.notify?.targets ?? [], settings.notify?.email ?? '');
+  const summaryOf = (sc: DeployScope): string => {
+    if (sc === 'search') return tail;
+    const base = baseSummaryFor(sc === 'all');
+    return base && sc === 'all' ? `${base} \u00b7 ${tail}` : base;
+  };
   const planLanes = plan.lanes.filter((l) => l.steps.length > 0);
+
+  // Spec 068 D2/D3: the view is `?view=`. A first run (nothing deployed yet) is guided: Stream, Search, then Deploy.
+  const guided = !guideOff && !pulseLoading && !newestDeployment;
+  const rawView = params.get('view');
+  const view: SetupView = isSetupView(rawView) ? rawView : guided ? 'stream' : 'overview';
+  const go = (v: SetupView) => setParams((p) => { const n = new URLSearchParams(p); n.set('view', v); return n; });
+  const step = guideIndex(view);
+  const SUB: Record<SetupView, string> = { overview: 'One plan for the whole fleet', stream: 'The worker groups Pulse watches', search: 'Scheduled detection and notifications in Cribl Search' };
   return (
-    <Page crumbs={[{ label: 'Setup' }]} sub="One plan for the whole fleet">
+    <Page crumbs={[{ label: 'Setup' }]} sub={SUB[view]}>
       <FleetRunner demo={demo} lanes={plan.lanes} steps={plan.steps} rows={modalRows} open={ask} onStart={() => openRun('live')}
         intro={firstConfirmPage(loadChosen) === 'load' ? {
           title: 'How often should Pulse check?',
@@ -712,32 +734,55 @@ export function Setup() {
           };
           const live = items.map((it) => { const ph = phase(it.id); return ph ? { ...it, does: ph, actions: [ph] } : it; });
           const selectedKeys = new Set<Key>(live.filter((v) => v.selected).map((v) => v.id));
+          /** One lane's bar (spec 068 D4): its summary, Show the plan, and its Deploy button. The scope is set by the click, never while a run is busy. */
+          const deployBar = (sc: DeployScope) => {
+            const st = scopeState(sc);
+            const pl = plans[sc];
+            return (
+        <div className="setup-summary-bar" data-scope={sc}>
+          <div className="setup-summary-row">
+            <span className="nowrap">{summaryOf(sc)}</span>
+            <span className="sp" />
+            <div className="row">
+              <Button variant="secondary" onClick={() => { if (!busy) setScope(sc); openRun('live'); }}>{`Show the plan (${pl.steps.length} steps)`}</Button>
+              <Button variant="primary" disabled={st.blocked || st.upToDate || busy} onClick={() => { setScope(sc); setAsk(true); }}>{SCOPE_BUTTON[sc]}</Button>
+            </div>
+          </div>
+          <span className="ellip muted">{st.upToDate ? (sc === 'all' ? 'Everything is up to date' : 'Up to date') : pl.invalid.map((b) => `${b.group}: ${b.reason}`).join('; ')}</span>
+          {/* Spec 062 D3: `Last deploy <time> UTC: <outcome>` from the kept run (runs/last), read on load and updated as runs start and end. */}
+          {lastRun && <div className="row">
+            <Text variant="body-sm-normal" color="subtle">{busy && !lastRun.endedAt ? 'Deploy running…' : lastDeployLine(lastRun)}</Text>
+            <Button size="sm" variant="tertiary" onClick={() => openRun('last', firstFailed(lastRun)?.id)}>Show the past run</Button>
+          </div>}
+        </div>);
+          };
+          /** The guide's footer (Setup Config template): Previous on the left, Skip the guide and Next on the right; the last step is Deploy. */
+          const guideNav = guided && (
+        <div className="span-12 setup-guide-nav">
+          <div>{step > 0 && <Button variant="secondary" onClick={() => go(GUIDE_STEPS[step - 1].view)}>Previous</Button>}</div>
+          <div className="row">
+            <Button variant="tertiary" onClick={() => { setGuideOff(true); go('overview'); }}>Skip the guide</Button>
+            {step < GUIDE_STEPS.length - 1 && <Button variant="primary" onClick={() => go(GUIDE_STEPS[step + 1].view)}>Next</Button>}
+          </div>
+        </div>);
           return (
       <>
       <div className="span-12 setup-title-row">
         <Text as="h2" variant="heading-sm">Set up Pulse</Text>
         <Button variant="secondary" leadingIcon={ReloadOutlined} onClick={reloadAll}>Refresh</Button>
       </div>
-      {/* Demo: the setup state is 'demo' (no nudges), so a scenario picker shows each nudge in its waiting or ready state. */}
-      {demo ? <DemoNextSteps onAction={(n) => { if (n.id === 'wait-heartbeats') { reloadAll(); return true; } }} />
-        : <NextStepsCard items={steps.list} onDismiss={steps.onDismiss}
-        onAction={(n) => { if (n.id === 'add-channel') { void openAddChannel(); return true; } if (n.id === 'wait-heartbeats') { reloadAll(); return true; } }} />}
-      {/* Spec 044 §4: the Health check (#health), once deployed; GETs only, never a search job. */}
-      {newestDeployment && !demo && rows && <HealthSection args={{
-        groups: watchedHealthGroups(rows.map((g) => g.id), deployments),
-        packs: Object.fromEntries(rows.map((g) => [g.id, g.pulse ?? null])), bundledPackVersion: PACK_VERSION, snapshot: healthSnap,
-        load: settings.searchLoad, rollCall: settings.rollCall, rollupMode: rv.rollupMode, rollupReadyAtMs: rv.rollupReadyAtMs, targets: settings.notify?.targets ?? [],
-        routeTargets: (settings.notify?.routes ?? []).flatMap((r) => r.targets), email: settings.notify?.email ?? '', rollup: settings.rollup, rollupOldestS,
-        lookback: settings.learning.LOOKBACK, tz: scope.tz, settings, link: planLink }} />}
+      {guided
+        ? <div className="span-12 setup-stepper">
+          <Stepper aria-label="Setup steps">
+            {GUIDE_STEPS.map((g, i) => <StepItem key={g.view} title={g.title} subtitle={g.subtitle} variant={i < step ? 'complete' : i === step ? 'current' : 'waiting'} />)}
+          </Stepper>
+        </div>
+        : <div className="span-12">
+          <TabNav aria-label="Setup views" activeKey={view} items={SETUP_VIEWS.map((v) => ({ key: v.key, name: v.name, href: setupPath(v.key) }))} />
+        </div>}
       {channelIds && <AddChannelModal existingIds={channelIds} onClose={() => setChannelIds(null)} initial={channelInitial}
         onCreated={async (id) => { setSettings(await addNotifyTarget(settings, id)); }}
         email={settings.notify?.email ?? ''} onEmail={async (recipients) => { setSettings(await setNotifyEmail(settings, recipients)); }} />}
-      {/* Spec 044 §3: the Before you deploy card (no navigation; both Modals are rendered by this page). */}
-      <BeforeDeployCard load={settings.searchLoad} chosen={loadChosen} installed={installed} targets={settings.notify?.targets ?? []} email={settings.notify?.email ?? ''}
-        routes={settings.notify?.routes?.length ?? 0} kept={kept} deployed={!!newestDeployment} groups={watched.groups} sources={watched.sources}
-        rollCall={settings.rollCall} onChoose={() => setLoadOpen(true)}
-        onUseRecommended={() => { void saveLoad({ searchLoad: RECOMMENDED_LOAD, searchLoadChosenAt: new Date().toISOString(), rollCall: settings.rollCall }); }}
-        onAddChannel={() => { void openAddChannel(); }} onEmail={() => { void openAddChannel('email'); }} onKeep={() => { void keepInProduct(); }} />
       {loadOpen && <LoadChoiceModal current={settings.searchLoad} chosen={loadChosen} rollCall={settings.rollCall}
         groups={watched.groups} sources={watched.sources} onSave={saveLoad} onClose={() => setLoadOpen(false)} />}
       {/* The version line: Running Pulse <APP_VERSION> · deployed: … · Search: … (+ Review changes when anything waits). */}
@@ -754,65 +799,109 @@ export function Setup() {
         <Button variant="secondary" size="sm" onClick={review.show}>Review changes</Button>
       </div>}
       <ReviewDrawer open={review.open} model={review.model} keep={review.keep} onKeep={review.setKeep} onClose={review.hide} />
-      <Section span={12} title={<span className="setup-groups-title">Worker groups<Text variant="body-sm-normal" color="subtle">{`tick every group Pulse should watch \u00b7 ${groupCount} groups`}</Text></span>}
-        action={<div className="setup-groups-toolbar">
-          <div className="setup-groups-filter">
-            <TextField aria-label="Filter groups" leadingSlot={<SearchOutlined />} placeholder="Filter groups" value={q} onChange={setQ} />
+
+      {view === 'overview' && <>
+        {/* Demo: the setup state is 'demo' (no nudges), so a scenario picker shows each nudge in its waiting or ready state. */}
+        {demo ? <DemoNextSteps onAction={(n) => { if (n.id === 'wait-heartbeats') { reloadAll(); return true; } }} />
+          : !guided && <NextStepsCard items={steps.list} onDismiss={steps.onDismiss}
+          onAction={(n) => { if (n.id === 'add-channel') { void openAddChannel(); return true; } if (n.id === 'wait-heartbeats') { reloadAll(); return true; } }} />}
+        {/* Spec 044 §4: the Health check (#health), once deployed; GETs only, never a search job. */}
+        {newestDeployment && !demo && rows && <HealthSection args={{
+          groups: watchedHealthGroups(rows.map((g) => g.id), deployments),
+          packs: Object.fromEntries(rows.map((g) => [g.id, g.pulse ?? null])), bundledPackVersion: PACK_VERSION, snapshot: healthSnap,
+          load: settings.searchLoad, rollCall: settings.rollCall, rollupMode: rv.rollupMode, rollupReadyAtMs: rv.rollupReadyAtMs, targets: settings.notify?.targets ?? [],
+          routeTargets: (settings.notify?.routes ?? []).flatMap((r) => r.targets), email: settings.notify?.email ?? '', rollup: settings.rollup, rollupOldestS,
+          lookback: settings.learning.LOOKBACK, tz: timeScope.tz, settings, link: planLink }} />}
+        <Section span={6} title="Stream" action={<Button size="sm" variant="tertiary" onClick={() => go('stream')}>Open Stream</Button>}>
+          <div className="stack-sm">
+            <Text>{baseSummaryFor(false) || 'Reading the worker groups\u2026'}</Text>
+            <Text variant="body-sm-normal" color="subtle">{plans.stream.steps.length ? `${plans.stream.steps.length} steps to deploy` : targets.length ? 'Up to date' : 'No worker group ticked'}</Text>
           </div>
-          <div className="setup-new-groups">
-            <Menu trigger={<Button variant="secondary" trailingIcon={ChevronDown}>{fresh === 'all' ? 'New groups: All' : 'New groups: Pick'}</Button>}>
-              <Menu.Item as="button" label="All" onPress={() => setFresh('all')} />
-              <Menu.Item as="button" label="Pick" onPress={() => setFresh('selected')} />
-            </Menu>
+        </Section>
+        <Section span={6} title="Search" action={<Button size="sm" variant="tertiary" onClick={() => go('search')}>Open Search</Button>}>
+          <div className="stack-sm">
+            <Text>{tail}</Text>
+            <Text variant="body-sm-normal" color="subtle">{`${searchInfo ? `${searchInfo.saved} saved searches \u00b7 ${searchInfo.lookups} lookups \u00b7 ` : ''}${plans.search.steps.length ? `${plans.search.steps.length} steps to deploy` : 'Up to date'}`}</Text>
           </div>
-        </div>}>
-        {err && <div className="err">{err}</div>}
-        {groupsErr
-          ? <Alert appearance="danger" action={{ label: 'Retry', onClick: reloadAll }}>{groupsErr}</Alert>
-          : emptyLive
-          ? <EmptyState title="No worker group yet" description="Pulse lists the worker groups of this Cribl Stream leader here. Add a worker group in Stream, then come back." />
-          : <Table density="compact" appearance="flat" aria-label="Worker groups" items={live} visibleColumns={vis(COLS)} isLoading={loading}
-            selectionMode="multiple" selectedKeys={selectedKeys} onSelectionChange={onSelect}
-            // Selection is Include: Escape (e.g. closing the Drawer, focus back in the Table) must not drop every group
-            // from the deploy. Capra spreads it to the react-aria Table but does not type it.
-            {...{ escapeKeyBehavior: 'none' as const }}
-            sortDescriptor={{ column: 'group', direction: sortDir }} onSortChange={(d) => setSortDir(d.direction === 'descending' ? 'descending' : 'ascending')}
-            columns={cols([
-          { id: 'group', label: 'Group', allowsSorting: true, render: (_v: string, r: View) => (
-            <Text variant="body-sm-semibold">{r.id}</Text>) },
-          { id: 'workers', label: 'Workers' },
-          { id: 'pulse', label: 'Pulse now', render: (_v: string, r: View) => (
-            r.pulse === 'not installed' ? <Text>{r.pulse}</Text> : <Tag color={r.tone}>{r.pulse}</Tag>) },
-          { id: 'sources', label: 'Sources to watch', render: (_v: string, r: View) => (r.isDisabled ? <Text color="subtle">{DASH}</Text> : (
-            <div className="setup-sources-cell">
-              {/* A click on the Pick already selected comes through as an empty set: it opens the Drawer too (demo and live). */}
-              <ToggleButtonGroup size="sm" aria-label={`Sources to watch on ${r.id}`} disallowEmptySelection={false} selectedKeys={[r.mode]}
-                onSelectionChange={(keys) => {
-                  const k = [...keys][0];
-                  if (k === 'all' || k === 'selected') onMode(r.id, k);
-                  else if (r.mode === 'selected') openDrawer(r.id);
-                }}
-                items={[{ key: 'all', text: 'All' }, { key: 'selected', text: 'Pick' }]} />
-              {r.mode === 'selected'
-                ? <Button size="sm" variant="tertiary" onClick={() => openDrawer(r.id)}>{r.sources}</Button>
-                : <Text variant="body-sm-normal" color="subtle">{r.sources}</Text>}
-            </div>)) },
-          { id: 'volume', label: 'Volume' },
-          { id: 'cpu', label: 'Worker CPU' },
-          { id: 'does', label: 'What the deploy does', render: (_v: string, r: View) => (
-            <div className="setup-deploy-tags">{r.actions.map((a) => (SUBTLE_DEPLOY.has(a)
-              ? <Text key={a} variant="body-sm-normal" color="subtle">{a}</Text>
-              : <Tag key={a}>{a}</Tag>))}</div>) },
-          { id: 'actions', label: '', render: (_v: string, r: View) => (
-            <Menu trigger={<IconButton icon={EllipsisVertical} aria-label={`More actions for ${r.id}`} variant="tertiary" size="sm" disabled={r.isDisabled} />}>
-              <Menu.Item as="button" label={REDEPLOY} disabled={r.isDisabled} onPress={() => setDeployDrawer(r.id)} />
-              {editsOf(r.id).length > 0 && <Menu.Item as="button" label={REPLACE_EDITS} onPress={() => setReplaceFor(r.id)} />}
-            </Menu>) },
-        ])} />}
-      </Section>
-      {/* Demo: the Health check runs on the demo groups' local input (demoHealthInput), with no request. It sits
-          under the worker groups so the demo table stays the page's first table. */}
-      {demo && <HealthSection args={{ groups: [] }} />}
+        </Section>
+        <div className="span-12 stack">{deployBar('all')}{guideNav}</div>
+        {/* Demo: the Health check runs on the demo groups' local input (demoHealthInput), with no request. */}
+        {demo && <HealthSection args={{ groups: [] }} />}
+      </>}
+
+      {view === 'stream' && <>
+        <Section span={12} title={<span className="setup-groups-title">Worker groups<Text variant="body-sm-normal" color="subtle">{`tick every group Pulse should watch \u00b7 ${groupCount} groups`}</Text></span>}
+          action={<div className="setup-groups-toolbar">
+            <div className="setup-groups-filter">
+              <TextField aria-label="Filter groups" leadingSlot={<SearchOutlined />} placeholder="Filter groups" value={q} onChange={setQ} />
+            </div>
+            <div className="setup-new-groups">
+              <Menu trigger={<Button variant="secondary" trailingIcon={ChevronDown}>{fresh === 'all' ? 'New groups: All' : 'New groups: Pick'}</Button>}>
+                <Menu.Item as="button" label="All" onPress={() => setFresh('all')} />
+                <Menu.Item as="button" label="Pick" onPress={() => setFresh('selected')} />
+              </Menu>
+            </div>
+          </div>}>
+          {err && <div className="err">{err}</div>}
+          {groupsErr
+            ? <Alert appearance="danger" action={{ label: 'Retry', onClick: reloadAll }}>{groupsErr}</Alert>
+            : emptyLive
+            ? <EmptyState title="No worker group yet" description="Pulse lists the worker groups of this Cribl Stream leader here. Add a worker group in Stream, then come back." />
+            : <Table density="compact" appearance="flat" aria-label="Worker groups" items={live} visibleColumns={vis(COLS)} isLoading={loading}
+              selectionMode="multiple" selectedKeys={selectedKeys} onSelectionChange={onSelect}
+              // Selection is Include: Escape (e.g. closing the Drawer, focus back in the Table) must not drop every group
+              // from the deploy. Capra spreads it to the react-aria Table but does not type it.
+              {...{ escapeKeyBehavior: 'none' as const }}
+              sortDescriptor={{ column: 'group', direction: sortDir }} onSortChange={(d) => setSortDir(d.direction === 'descending' ? 'descending' : 'ascending')}
+              columns={cols([
+            { id: 'group', label: 'Group', allowsSorting: true, render: (_v: string, r: View) => (
+              <Text variant="body-sm-semibold">{r.id}</Text>) },
+            { id: 'workers', label: 'Workers' },
+            { id: 'pulse', label: 'Pulse now', render: (_v: string, r: View) => (
+              r.pulse === 'not installed' ? <Text>{r.pulse}</Text> : <Tag color={r.tone}>{r.pulse}</Tag>) },
+            { id: 'sources', label: 'Sources to watch', render: (_v: string, r: View) => (r.isDisabled ? <Text color="subtle">{DASH}</Text> : (
+              <div className="setup-sources-cell">
+                {/* A click on the Pick already selected comes through as an empty set: it opens the Drawer too (demo and live). */}
+                <ToggleButtonGroup size="sm" aria-label={`Sources to watch on ${r.id}`} disallowEmptySelection={false} selectedKeys={[r.mode]}
+                  onSelectionChange={(keys) => {
+                    const k = [...keys][0];
+                    if (k === 'all' || k === 'selected') onMode(r.id, k);
+                    else if (r.mode === 'selected') openDrawer(r.id);
+                  }}
+                  items={[{ key: 'all', text: 'All' }, { key: 'selected', text: 'Pick' }]} />
+                {r.mode === 'selected'
+                  ? <Button size="sm" variant="tertiary" onClick={() => openDrawer(r.id)}>{r.sources}</Button>
+                  : <Text variant="body-sm-normal" color="subtle">{r.sources}</Text>}
+              </div>)) },
+            { id: 'volume', label: 'Volume' },
+            { id: 'cpu', label: 'Worker CPU' },
+            { id: 'does', label: 'What the deploy does', render: (_v: string, r: View) => (
+              <div className="setup-deploy-tags">{r.actions.map((a) => (SUBTLE_DEPLOY.has(a)
+                ? <Text key={a} variant="body-sm-normal" color="subtle">{a}</Text>
+                : <Tag key={a}>{a}</Tag>))}</div>) },
+            { id: 'actions', label: '', render: (_v: string, r: View) => (
+              <Menu trigger={<IconButton icon={EllipsisVertical} aria-label={`More actions for ${r.id}`} variant="tertiary" size="sm" disabled={r.isDisabled} />}>
+                <Menu.Item as="button" label={REDEPLOY} disabled={r.isDisabled} onPress={() => setDeployDrawer(r.id)} />
+                {editsOf(r.id).length > 0 && <Menu.Item as="button" label={REPLACE_EDITS} onPress={() => setReplaceFor(r.id)} />}
+              </Menu>) },
+          ])} />}
+        </Section>
+        <div className="span-12 stack">{guided ? null : deployBar('stream')}{guideNav}</div>
+      </>}
+
+      {view === 'search' && <>
+        {/* Spec 044 §3: the Before you deploy card (no navigation; both Modals are rendered by this page). */}
+        <BeforeDeployCard load={settings.searchLoad} chosen={loadChosen} installed={installed} targets={settings.notify?.targets ?? []} email={settings.notify?.email ?? ''}
+          routes={settings.notify?.routes?.length ?? 0} kept={kept} deployed={!!newestDeployment} groups={watched.groups} sources={watched.sources}
+          rollCall={settings.rollCall} onChoose={() => setLoadOpen(true)}
+          onUseRecommended={() => { void saveLoad({ searchLoad: RECOMMENDED_LOAD, searchLoadChosenAt: new Date().toISOString(), rollCall: settings.rollCall }); }}
+          onAddChannel={() => { void openAddChannel(); }} onEmail={() => { void openAddChannel('email'); }} onKeep={() => { void keepInProduct(); }} />
+        <SetupAlerts settings={settings} enabled={schedulesOn} onEnabled={setSchedulesOn} phase={phase('search')} info={searchInfo} onBackups={() => setShowBackups(true)} onDiagnostics={() => setShowDiag(true)}
+          failure={failure('search')} onDetails={(id) => openRun('live', id)} />
+        <Alerts bare onDeploy={() => { setScope('search'); setAsk(true); }} />
+        <div className="span-12 stack">{guided ? null : deployBar('search')}{guideNav}</div>
+      </>}
+
       {showDiag && <DiagnosticsModal onClose={() => setShowDiag(false)} rollupReadyAtS={rollupReadyAtS} />}
       {showBackups && <BackupsDrawer demo={demo} searchLoad={settings.searchLoad} onClose={() => setShowBackups(false)} onDone={() => { rereadStatus(); void refresh(); }} />}
       {replaceFor && <ReplaceEdits key={replaceFor} group={replaceFor} edits={editsOf(replaceFor)} demo={demo} searchLoad={settings.searchLoad}
@@ -826,44 +915,24 @@ export function Setup() {
         copyTo={copyTo} onToggleCopy={(id) => setCopyTo((t) => (t.includes(id) ? t.filter((x) => x !== id) : [...t, id]))}
         onCopy={copySources} dropped={dropped}
         onApply={applyDrawer} onCancel={() => setDrawer(null)} />}
-      <div className="span-12 stack">
-        <SetupAlerts settings={settings} alertsOn={alertsOn} onAlertsOn={setAlertsOn} enabled={schedulesOn} onEnabled={setSchedulesOn} phase={phase('search')} info={searchInfo} onBackups={() => setShowBackups(true)} onDiagnostics={() => setShowDiag(true)}
-          failure={failure('search')} onDetails={(id) => openRun('live', id)} />
-        <div className="setup-summary-bar">
-          <div className="setup-summary-row">
-            <span className="nowrap">{summaryText}</span>
-            <span className="sp" />
-            <div className="row">
-              <Button variant="secondary" onClick={() => openRun('live')}>{`Show the plan (${plan.steps.length} steps)`}</Button>
-              <Button variant="primary" disabled={blocked || upToDate || busy} onClick={() => setAsk(true)}>Deploy everything</Button>
-            </div>
-          </div>
-          <span className="ellip muted">{upToDate ? 'Everything is up to date' : plan.invalid.map((b) => `${b.group}: ${b.reason}`).join('; ')}</span>
-          {/* Spec 062 D3: `Last deploy <time> UTC: <outcome>` from the kept run (runs/last), read on load and updated as runs start and end. */}
-          {lastRun && <div className="row">
-            <Text variant="body-sm-normal" color="subtle">{busy && !lastRun.endedAt ? 'Deploy running…' : lastDeployLine(lastRun)}</Text>
-            <Button size="sm" variant="tertiary" onClick={() => openRun('last', firstFailed(lastRun)?.id)}>Show the past run</Button>
-          </div>}
-        </div>
-        <LeaveGuard active={busy} />
-        <Modal isOpen={showPlan} title={planSource === 'last' ? 'The past run' : busy ? 'Deploying…' : runLog?.endedAt ? 'The deploy' : 'The plan'} size="lg"
-          confirmButtonText="Close" cancelButtonText={null} onConfirm={() => setShowPlan(false)} onClose={() => setShowPlan(false)}>
-          {/* Spec 065: the live run opens on Deploy; it says not to close the tab while the steps run from this page. */}
-          {planSource === 'live' && busy && <Alert appearance="warning" title="Do not close this tab yet">
-            Pulse runs each step from this page. Closing or reloading the tab stops the deploy where it is: the steps already done stay done, and you can retry the rest. You can close this window, the deploy keeps going.
-          </Alert>}
-          {planSource === 'live' && !busy && runLog?.endedAt && (() => {
-            const failed = runLog.steps.filter((x) => x.status === 'failed');
-            return failed.length
-              ? <Alert appearance="danger" title={`The deploy failed at "${failed[0].title}"`}>{`${failed[0].msg ?? ''} Retry it from the failed row below.`}</Alert>
-              : <Alert appearance="success" title="The deploy is done">{`${runLog.steps.filter((x) => x.status === 'done').length} steps done. You can close this tab.`}</Alert>;
-          })()}
-          {planSource === 'last' && lastRun
-            ? <RunView log={lastRun} focus={planFocus} />
-            : <RunView log={runLog} lanes={planLanes.map((l) => ({ id: l.id, title: l.title }))} focus={planFocus} busy={busy}
-              onRetry={(id) => { void retryFrom(id); }} onSkip={(id) => { void skipStep(id); }} />}
-        </Modal>
-      </div>
+      <LeaveGuard active={busy} />
+      <Modal isOpen={showPlan} title={planSource === 'last' ? 'The past run' : busy ? 'Deploying…' : runLog?.endedAt ? 'The deploy' : 'The plan'} size="lg"
+        confirmButtonText="Close" cancelButtonText={null} onConfirm={() => setShowPlan(false)} onClose={() => setShowPlan(false)}>
+        {/* Spec 065: the live run opens on Deploy; it says not to close the tab while the steps run from this page. */}
+        {planSource === 'live' && busy && <Alert appearance="warning" title="Do not close this tab yet">
+          Pulse runs each step from this page. Closing or reloading the tab stops the deploy where it is: the steps already done stay done, and you can retry the rest. You can close this window, the deploy keeps going.
+        </Alert>}
+        {planSource === 'live' && !busy && runLog?.endedAt && (() => {
+          const failed = runLog.steps.filter((x) => x.status === 'failed');
+          return failed.length
+            ? <Alert appearance="danger" title={`The deploy failed at "${failed[0].title}"`}>{`${failed[0].msg ?? ''} Retry it from the failed row below.`}</Alert>
+            : <Alert appearance="success" title="The deploy is done">{`${runLog.steps.filter((x) => x.status === 'done').length} steps done. You can close this tab.`}</Alert>;
+        })()}
+        {planSource === 'last' && lastRun
+          ? <RunView log={lastRun} focus={planFocus} />
+          : <RunView log={runLog} lanes={planLanes.map((l) => ({ id: l.id, title: l.title }))} focus={planFocus} busy={busy}
+            onRetry={(id) => { void retryFrom(id); }} onSkip={(id) => { void skipStep(id); }} />}
+      </Modal>
       </>
           );
         }}

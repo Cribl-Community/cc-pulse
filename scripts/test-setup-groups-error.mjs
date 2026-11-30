@@ -66,6 +66,9 @@ await build({
     name: 'fakes',
     setup(b) {
       const mine = (args) => args.importer.endsWith('Setup.tsx');
+      // Spec 068: the Search view hosts the Alerts page (own tests: test-alerts-*); these tests are about Setup.
+      b.onResolve({ filter: /\/Alerts$/ }, (args) => (args.importer.endsWith('Setup.tsx') ? { path: 'Alerts', namespace: 'alerts-stub' } : undefined));
+      b.onLoad({ filter: /.*/, namespace: 'alerts-stub' }, () => ({ loader: 'js', contents: 'export function Alerts() { return null; }' }));
       b.onResolve({ filter: /\/api$/ }, (args) => (mine(args) ? { path: 'api', namespace: 'fake' } : undefined));
       b.onResolve({ filter: /\/state$/ }, (args) => (mine(args) ? { path: 'state', namespace: 'fake' } : undefined));
       b.onResolve({ filter: /\/setupFleet$/ }, (args) => (mine(args) ? { path: 'fleet', namespace: 'fake' } : undefined));

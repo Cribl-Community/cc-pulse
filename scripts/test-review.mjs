@@ -83,7 +83,7 @@ try {
     ok(!/kvPut|kvGet|method:\s*'(PUT|POST|PATCH|DELETE)'|localStorage|sessionStorage|indexedDB|setInterval/.test(t), `${p}: Keep mine is not persisted, nothing is written`);
   }
   const setup = noComments(src('src/pages/Setup.tsx'));
-  ok(/withKept\(fullPlan, alertsPlan\([^)]*\)\.map[^]*?alertsPlan\([^)]*\{ keep: keepIds \}\)/.test(setup), "Setup: the deployed plan comes from alertsPlan's keep option");
+  ok(/const searchKept = keepIds\.length \? alertsPlan\([^)]*\{ keep: keepIds \}\) : null;[^]*?withKept\(full, searchFull\.map/.test(setup), "Setup: the deployed plan comes from alertsPlan's keep option");
   ok(/<ReviewDrawer open=\{review\.open\} model=\{review\.model\} keep=\{review\.keep\} onKeep=\{review\.setKeep\}/.test(setup), 'Setup renders the Drawer with page-state Keep mine');
 
   /* 3 · the side-by-side line diff, Capra tokens only */

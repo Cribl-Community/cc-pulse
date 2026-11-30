@@ -37,7 +37,7 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { Setup } from ${JSON.stringify(join(root, 'src/pages/Setup.tsx'))};
 createRoot(document.getElementById('root')).render(
-  h(MemoryRouter, null, h(Suspense, { fallback: 'loading' }, h(Setup))));
+  h(MemoryRouter, { initialEntries: ['/?view=search'] }, h(Suspense, { fallback: 'loading' }, h(Setup))));
 `);
 
 const API = `
@@ -70,6 +70,9 @@ await build({
     name: 'fakes',
     setup(b) {
       const mine = (args) => args.importer.endsWith('Setup.tsx');
+      // Spec 068: the Search view hosts the Alerts page (own tests: test-alerts-*); these tests are about Setup.
+      b.onResolve({ filter: /\/Alerts$/ }, (args) => (args.importer.endsWith('Setup.tsx') ? { path: 'Alerts', namespace: 'alerts-stub' } : undefined));
+      b.onLoad({ filter: /.*/, namespace: 'alerts-stub' }, () => ({ loader: 'js', contents: 'export function Alerts() { return null; }' }));
       b.onResolve({ filter: /\/api$/ }, (args) => (mine(args) ? { path: 'api', namespace: 'fake' } : undefined));
       b.onResolve({ filter: /\/state$/ }, (args) => (mine(args) ? { path: 'state', namespace: 'fake' } : undefined));
       b.onResolve({ filter: /\/setupFleet$/ }, (args) => (mine(args) ? { path: 'fleet', namespace: 'fake' } : undefined));
@@ -108,7 +111,7 @@ try {
   const page = await browser.newPage();
   page.on('pageerror', (e) => console.log('PAGEERROR', e.message));
   await page.goto(`file://${join(dir, 'index.html')}`);
-  await page.getByRole('row').filter({ has: page.getByText('prod-us', { exact: true }) }).first().waitFor({ timeout: 15000 });
+  await page.getByText('Cribl Search alerts', { exact: true }).waitFor({ timeout: 15000 }); // the Search view (spec 068)
   // No Refresh is pressed: this is the first paint.
   const counts = page.getByText('7 saved searches · 2 lookups', { exact: true });
   await counts.waitFor({ timeout: 5000 });

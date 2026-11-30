@@ -59,7 +59,7 @@ export function BeforeDeployCard({ load, chosen, installed, targets, email = '',
           <div className="before-deploy-tile">
             <Text variant="body-md-semibold">What to watch</Text>
             <Text>{`${groups} ${groups === 1 ? 'group' : 'groups'} · ${sources} ${sources === 1 ? 'source' : 'sources'}`}</Text>
-            <Text variant="body-sm-normal" color="subtle">Pick them in the table below.</Text>
+            <Text variant="body-sm-normal" color="subtle">Pick them under Stream.</Text>
           </div>
         </div>
       </Card.Content>

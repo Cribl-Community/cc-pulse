@@ -24,6 +24,15 @@ const ALERT_GUARD_WHY =
 
 export const RELEASES: Release[] = [
   {
+    version: '0.2.23',
+    date: '2026-11-30',
+    summary: 'Setup and Alerts are one page: Overview, Stream and Search views, a guided first run, and a Deploy button per scope.',
+    changes: [
+      { where: 'settings', what: 'Alerts moved from Settings into Setup → Search; /alerts and /settings/alerts open it. Deploy Stream, Deploy Search and Deploy everything replace the "include Search in this deploy" tick.', action: 'none' },
+    ],
+    readsOld: true,
+  },
+  {
     version: '0.2.22',
     date: '2026-11-30',
     summary: 'Maintenance release: the public repository can now package a release on its own. No change to what Pulse does.',

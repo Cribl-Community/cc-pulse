@@ -54,7 +54,7 @@ export function nudges(input: GuidanceInput): Nudge[] {
   if (all.every((t) => t === IN_PRODUCT) && !email?.trim()) {
     out.push({ id: 'add-channel', tone: 'info', title: "Alerts only reach Cribl's in-product notifications",
       body: 'Add email, Slack, Teams, PagerDuty or a webhook so someone sees them, then deploy from Setup.',
-      action: { label: 'Add a channel', to: '/settings/alerts' }, dismissible: true, key: '1' });
+      action: { label: 'Add a channel', to: '/settings/setup?view=search' }, dismissible: true, key: '1' });
   }
 
   if (setup === 'ready') {

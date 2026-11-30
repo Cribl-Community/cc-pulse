@@ -272,6 +272,9 @@
 .before-deploy-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: token('spacing.md'); }
 .before-deploy-tile { display: flex; flex-direction: column; gap: token('spacing.sm'); padding: token('spacing.md'); border: 1px solid token('color.border.neutral.default'); border-radius: 8px; min-width: 0; }
 .before-deploy-warn { background: token('color.background.warning.subtle'); }
+/* Spec 068: the first-run guide (Capra Stepper) and its Previous / Skip / Next footer. */
+.setup-stepper { min-width: 0; }
+.setup-guide-nav { display: flex; align-items: center; justify-content: space-between; gap: token('spacing.sm'); }
 .setup-summary-bar { display: flex; flex-direction: column; gap: token('spacing.xs'); min-width: 0; }
 .setup-summary-row { display: flex; align-items: center; gap: token('spacing.sm'); min-width: 0; }
 /* Sources to watch: All/Pick and the count share one line. Deploy actions wrap between tags. */

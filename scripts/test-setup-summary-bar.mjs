@@ -8,7 +8,7 @@ const css = readFileSync(new URL('../src/App.css', import.meta.url), 'utf8');
 let fail = 0;
 const ok = (c, m) => { console.log(`${c ? 'ok' : 'FAIL'} ${m}`); if (!c) fail++; };
 
-ok(/Show the plan \(\$\{plan\.steps\.length\} steps\)/.test(setup), 'Show the plan label carries the step count');
+ok(/Show the plan \(\$\{pl\.steps\.length\} steps\)/.test(setup), 'Show the plan label carries the step count');
 // Spec 062 D1: the plan modal is the run view, one table per lane under the lane's title.
 const runView = readFileSync(new URL('../src/components/RunView.tsx', import.meta.url), 'utf8');
 ok(/<RunView log=\{runLog\} lanes=\{planLanes\.map\(\(l\) => \(\{ id: l\.id, title: l\.title \}\)\)\}/.test(setup) && /<Text as="h3" variant="heading-xs">\{g\.title\}<\/Text>/.test(runView),
@@ -22,11 +22,11 @@ ok(/className="setup-groups-toolbar"/.test(setup), 'worker groups toolbar has se
 ok(/className="setup-new-groups"/.test(setup), 'New groups control has setup-new-groups class');
 ok(/<Menu\b/.test(setup) && /New groups: All/.test(setup) && /New groups: Pick/.test(setup) && !/name="new-groups"/.test(setup), 'New groups is a Menu, not a radio group');
 ok(/className="setup-summary-bar"/.test(setup) && /className="setup-summary-row"/.test(setup), 'summary uses setup-summary-bar and setup-summary-row');
-ok(/className="nowrap">\{summaryText\}/.test(setup), 'summary text is in a nowrap span');
-const summaryBlock = setup.slice(setup.indexOf('setup-summary-bar'), setup.indexOf('setup-summary-bar') + 600);
-ok(/setup-summary-row[\s\S]*?\{summaryText\}/.test(summaryBlock), 'summary text sits in setup-summary-row');
-ok(/setup-summary-row[\s\S]*?<\/div>[\s\S]*?plan\.invalid/.test(summaryBlock), 'blocking reason is outside setup-summary-row');
-ok(!/<span[^>]*>[^<]*\{summaryText\}[^<]*plan\.invalid/.test(setup), 'summary text and invalid reason are not in the same element');
+ok(/className="nowrap">\{summaryOf\(sc\)\}/.test(setup), 'summary text is in a nowrap span');
+const summaryBlock = setup.slice(setup.indexOf('setup-summary-bar'), setup.indexOf('setup-summary-bar') + 1500);
+ok(/setup-summary-row[\s\S]*?\{summaryOf\(sc\)\}/.test(summaryBlock), 'summary text sits in setup-summary-row');
+ok(/setup-summary-row[\s\S]*?<\/div>[\s\S]*?pl\.invalid/.test(summaryBlock), 'blocking reason is outside setup-summary-row');
+ok(!/<span[^>]*>[^<]*\{summaryOf\(sc\)\}[^<]*pl\.invalid/.test(setup), 'summary text and invalid reason are not in the same element');
 const toolbarRule = css.match(/\.setup-groups-toolbar\s*\{([^}]*)\}/)?.[1] ?? '';
 ok(/flex-wrap:\s*nowrap/.test(toolbarRule), '.setup-groups-toolbar is nowrap');
 const newGroupsRule = css.match(/\.setup-new-groups\s*\{([^}]*)\}/)?.[1] ?? '';

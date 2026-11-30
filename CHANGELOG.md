@@ -3,6 +3,16 @@
 All notable Pulse changes are documented here. The public repository and the
 GitHub Release for each version carry the matching section.
 
+## [0.2.23] - 2026-11-30
+
+### Changed
+
+- **Setup and Alerts are one page.** Setup has three views: *Overview* (health, a Stream card, a Search card, Deploy
+  everything), *Stream* (the worker groups, Deploy Stream) and *Search* (alerts, channels, routing, Deploy Search).
+  Until something is deployed, Setup walks you through it as a three-step guide. Alerts is no longer a Settings tab:
+  `/alerts` and `/settings/alerts` open Setup → Search. The *include Search in this deploy* tick is gone: pick the
+  Deploy button for what you want to install.
+
 ## [0.2.22] - 2026-11-30
 
 ### Fixed

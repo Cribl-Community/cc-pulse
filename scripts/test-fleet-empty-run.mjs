@@ -14,8 +14,8 @@ let fail = 0;
 const ok = (cond, msg) => { console.log(`${cond ? '✔' : '✘'} ${msg}`); if (!cond) fail++; };
 
 const setupSrc = readFileSync(join(root, 'src/pages/Setup.tsx'), 'utf8');
-ok(/plan\.steps\.length === 0/.test(setupSrc), 'Setup checks the flattened plan for steps');
-ok(/disabled=\{blocked \|\| upToDate\b/.test(setupSrc), 'Deploy everything is disabled when the plan has no steps');
+ok(/plans\[sc\]\.steps\.length === 0/.test(setupSrc), 'Setup checks the flattened plan for steps');
+ok(/disabled=\{st\.blocked \|\| st\.upToDate\b/.test(setupSrc), 'Deploy everything is disabled when the plan has no steps');
 
 const pwPath = findPlaywright();
 ok(!!pwPath, 'Playwright is available');
@@ -67,6 +67,9 @@ const fakes = {
   name: 'fakes',
   setup(b) {
     b.onResolve({ filter: /\/plan$/ }, (args) => (args.importer.endsWith('FleetRunner.tsx') ? { path: 'plan', namespace: 'fake' } : undefined));
+      // Spec 068: the Search view hosts the Alerts page (own tests: test-alerts-*); these tests are about Setup.
+      b.onResolve({ filter: /\/Alerts$/ }, (args) => (args.importer.endsWith('Setup.tsx') ? { path: 'Alerts', namespace: 'alerts-stub' } : undefined));
+      b.onLoad({ filter: /.*/, namespace: 'alerts-stub' }, () => ({ loader: 'js', contents: 'export function Alerts() { return null; }' }));
     b.onResolve({ filter: /\/api$/ }, (args) => (args.importer.endsWith('Setup.tsx') ? { path: 'api', namespace: 'fake' } : undefined));
     b.onResolve({ filter: /\/state$/ }, (args) => (args.importer.endsWith('Setup.tsx') ? { path: 'state', namespace: 'fake' } : undefined));
     b.onLoad({ filter: /.*/, namespace: 'fake' }, (args) => ({ loader: 'js', resolveDir: root, contents: FAKES[args.path] }));
@@ -112,7 +115,7 @@ import { createElement as h, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { Setup } from ${JSON.stringify(join(root, 'src/pages/Setup.tsx'))};
-createRoot(document.getElementById('root')).render(h(MemoryRouter, null, h(Suspense, { fallback: 'loading' }, h(Setup))));
+createRoot(document.getElementById('root')).render(h(MemoryRouter, { initialEntries: ['/?view=stream'] }, h(Suspense, { fallback: 'loading' }, h(Setup))));
 `);
 await bundle(setupEntry, join(dir, 'setup.js'));
 const LEARN = { K: 3, MIN_GAP: 300, MAX_GAP: 14400, LEARN_MIN: 10, LOOKBACK: '-24h', GRACE_S: 0, LAG_MAX: 900, FUTURE_S: 300, VOL_MIN: 0.3, SRC_MIN: 3, SRC_PCT: 0.5 };
@@ -125,6 +128,7 @@ const fixture = {
   kv: { 'deployments/prod-us': { group: 'prod-us', inputs: ['syslog:a'], filter: '', at: '2026-11-01T00:00:00Z', pack: '1.3.0', dataset: DS, destination: DEST } },
 };
 const pulse = {
+  newestDeployment: { at: '2026-11-01T00:00:00Z' }, // deployed: the tabs, not the guide (spec 068)
   settings: { dataset: DS, destination: DEST, routeFilter: 'true', rollup: 'off', refresh: '5m', notify: { targets: ['slack_noc'], email: '', routes: [] }, learning: LEARN },
   fleet: [],
 };
@@ -174,22 +178,19 @@ try {
   const include = page.getByRole('row').filter({ has: page.getByText('prod-us', { exact: true }) }).getByRole('checkbox');
   await include.waitFor({ timeout: 15000 });
   await include.click({ force: true });
-  const deploy = page.getByRole('button', { name: 'Deploy everything', exact: true });
+  const deploy = page.getByRole('button', { name: 'Deploy Stream', exact: true });
   const body = () => page.locator('body').innerText();
-  ok(await deploy.isEnabled(), 'Deploy everything is enabled while Search is in the deploy');
-  ok(!(await body()).includes('Everything is up to date'), 'no up-to-date reason while the plan has steps');
-  await page.getByRole('checkbox', { name: 'include Search in this deploy', exact: true }).uncheck();
   ok(/\bup to date\b/.test(await body()), 'prod-us is up to date');
-  ok(await deploy.isDisabled(), 'Deploy everything is disabled when the plan has no steps');
-  ok((await body()).includes('Everything is up to date'), 'the disabled button says Everything is up to date');
+  ok(await deploy.isDisabled(), 'Deploy Stream is disabled when the plan has no steps');
+  ok((await body()).includes('Up to date'), 'the disabled button says Up to date');
   await page.locator('[aria-label="Sources to watch on prod-us"]').getByText('Pick', { exact: true }).click();
   const sources = page.getByRole('dialog', { name: 'Sources on prod-us' });
   await sources.waitFor({ timeout: 15000 });
   await sources.getByRole('checkbox', { name: /^syslog:b ·/ }).click();
   await sources.getByRole('button', { name: 'Apply', exact: true }).click();
   await sources.waitFor({ state: 'detached' });
-  await page.waitForFunction(() => !document.body.innerText.includes('Everything is up to date'), null, { timeout: 5000 });
-  ok(await deploy.isEnabled(), 'a source change enables Deploy everything again');
+  await page.waitForFunction(() => !document.body.innerText.includes('Up to date'), null, { timeout: 5000 });
+  ok(await deploy.isEnabled(), 'a source change enables Deploy Stream again');
 } catch (e) {
   fail++;
   console.log('✘ browser pass threw', e?.message || e);

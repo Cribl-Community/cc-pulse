@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { findPlaywright } from './lib/find-playwright.mjs';
+import { previousStep, toDeploy, toSearch } from './lib/setup-views.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const setupSrc = readFileSync(join(root, 'src/pages/Setup.tsx'), 'utf8');
@@ -19,9 +20,9 @@ const ok = (cond, msg) => { console.log(`${cond ? '✔' : '✘'} ${msg}`); if (!
 const diff = (p) => execFileSync('git', ['diff', 'HEAD', '--', p], { cwd: root, encoding: 'utf8' });
 
 ok((setupSrc.match(/^export /gm) ?? []).length === 1 && /export function Setup\(/.test(setupSrc), 'Setup.tsx exports only Setup');
-ok(/FleetRunner/.test(setupSrc) && /confirmRows\(plan\.lanes, targets, settings\.destination\)/.test(setupCode), 'rows are confirmRows of the fleet plan');
+ok(/FleetRunner/.test(setupSrc) && /confirmRows\(plan\.lanes, planInputs\(scope, targets\)\.targets, settings\.destination\)/.test(setupCode), 'rows are confirmRows of the fleet plan');
 ok(/steps=\{plan\.steps\}/.test(setupSrc), 'confirm runs the fleet plan steps');
-ok(/onClick=\{\(\) => setAsk\(true\)\}/.test(setupCode), 'Deploy everything only opens the modal');
+ok(/onClick=\{\(\) => \{ setScope\(sc\); setAsk\(true\); \}\}/.test(setupCode), 'a Deploy button only sets its scope and opens the modal');
 ok(!/runAll|retryLane|skipLane/.test(setupCode), 'Setup does not call plan functions itself');
 ok(/onClose=\{\(\) => setAsk\(false\)\}/.test(setupCode) && /onDone=\{\(\) => \{ rereadStatus\(\); void refresh\(\); \}\} onSettle=\{reloadRows\}/.test(setupCode),
   'cancel does not refresh; a settled run does (and reads the deploy status again, R10)');
@@ -101,6 +102,9 @@ await build({
   plugins: [{
     name: 'fakes',
     setup(b) {
+      // Spec 068: the Search view hosts the Alerts page (own tests: test-alerts-*); these tests are about Setup.
+      b.onResolve({ filter: /\/Alerts$/ }, (args) => (args.importer.endsWith('Setup.tsx') ? { path: 'Alerts', namespace: 'alerts-stub' } : undefined));
+      b.onLoad({ filter: /.*/, namespace: 'alerts-stub' }, () => ({ loader: 'js', contents: 'export function Alerts() { return null; }' }));
       b.onResolve({ filter: /\/api$/ }, (args) => (args.importer.endsWith('Setup.tsx') ? { path: 'api', namespace: 'fake' } : undefined));
       b.onResolve({ filter: /\/state$/ }, (args) => (args.importer.endsWith('Setup.tsx') ? { path: 'state', namespace: 'fake' } : undefined));
       b.onResolve({ filter: /\/plan$/ }, (args) => (args.importer.endsWith('FleetRunner.tsx') ? { path: 'plan', namespace: 'fake' } : undefined));
@@ -166,6 +170,8 @@ try {
   await row('prod-us').getByRole('checkbox').waitFor({ timeout: 15000 });
   await tick('prod-us');
   await tick('dmz');
+  // Spec 068 D3: nothing is deployed, so Setup is the guide: groups on step 1, Deploy everything on step 3.
+  await toDeploy(page);
   const deploy = page.getByRole('button', { name: 'Deploy everything', exact: true });
   ok(await deploy.isEnabled(), 'Deploy everything is enabled for two valid groups and Search');
 
@@ -188,14 +194,8 @@ try {
   for (const banned of ['kvPut', 'commitGroup', 'deployGroup', 'runSearch'])
     ok(!apiFns.includes(banned), `Cancel does not call ${banned}`);
 
-  await page.getByRole('checkbox', { name: 'include Search in this deploy', exact: true }).uncheck();
-  await deploy.click();
-  await dialog.waitFor({ timeout: 5000 });
-  const noSearch = await dialog.innerText();
-  ok(noSearch.includes('prod-us') && noSearch.includes('dmz') && !noSearch.includes('Cribl Search'), 'alerts off drops the Cribl Search row');
-  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await dialog.waitFor({ state: 'hidden' });
-  await page.getByRole('checkbox', { name: 'include Search in this deploy', exact: true }).check();
+  // Spec 068 D5: the include-Search tick is gone; Deploy Stream and Deploy Search are covered by test-setup-scopes.
+  ok(await page.getByRole('checkbox', { name: 'include Search in this deploy', exact: true }).count() === 0, 'there is no include-Search tick');
 
   await deploy.click();
   await dialog.waitFor();
@@ -213,10 +213,17 @@ try {
   ok(writes.filter((w) => !runLogPut(w)).length === 0, `the confirmed run is the plan, not a write outside it (${writes.filter((w) => !runLogPut(w)).join(', ') || 'none'})`);
   ok(writes.some((w) => /\/kvstore\/runs\/last$/.test(w)), 'the run is kept in app KV runs/last');
 
-  const body = await page.locator('body').innerText();
+  // Spec 065: Deploy opens the live run view; once the run ends it says how it went (prod-us failed here).
+  const runText = await dialog.innerText();
+  ok(/The deploy failed at|Deploying|Do not close this tab yet/.test(runText), `Deploy opens the run view (${runText.slice(0, 120).replace(/\n/g, ' | ')})`);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await dialog.waitFor({ state: 'hidden', timeout: 5000 });
+  // The guide: Search (step 2) shows the Search block, Stream (step 1) the group cells.
+  await toSearch(page);
+  const search = (await page.locator('body').innerText()).split('Previous')[0];
+  await previousStep(page, 'stream');
   const prod = await row('prod-us').innerText();
   const dmz = await row('dmz').innerText();
-  const search = slice(body, 'Cribl Search alerts', 'Deploy everything');
   ok(prod.includes('failed') && !/\bdone\b/.test(prod), `prod-us cell stays failed (${prod.replace(/\n/g, ' | ')})`);
   ok(/\bdone\b/.test(dmz) && !dmz.includes('failed'), `dmz cell reaches done while prod-us is failed (${dmz.replace(/\n/g, ' | ')})`);
   ok(/\bdone(?![a-z])/.test(search) && !search.includes('failed'), `the Search block shows done (${search.slice(0, 300).replace(/\n/g, ' | ')})`);
@@ -224,11 +231,7 @@ try {
   ok(await page.getByRole('button', { name: 'Retry dmz', exact: true }).count() === 0, 'a done group has no Retry button');
   ok(await page.getByRole('button', { name: 'Retry search', exact: true }).count() === 0, 'a done search lane has no Retry search');
 
-  // Spec 065: Deploy opens the live run view; once the run ends it says how it went (prod-us failed here).
-  const runText = await dialog.innerText();
-  ok(/The deploy failed at|Deploying|Do not close this tab yet/.test(runText), `Deploy opens the run view (${runText.slice(0, 120).replace(/\n/g, ' | ')})`);
-  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-  await dialog.waitFor({ state: 'hidden', timeout: 5000 });
+  await toDeploy(page);
   await deploy.click();
   await dialog.waitFor({ timeout: 5000 });
   const again = await dialog.innerText();

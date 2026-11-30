@@ -55,10 +55,10 @@ t('order: empty before stale', () => reason({ rows: [], nowS: 1e9 }) === 'empty'
 t('use asOf = max (mixed string/number)', () => { const v = S.snapshotVerdict(a); return v.use === true && v.asOf === 1100; });
 
 const REASONS = ['no-search', 'disabled', 'exports', 'other-dataset', 'rollup', 'empty', 'truncated', 'stale'];
-t('reasonMessage other-dataset exact', () => S.reasonMessage('other-dataset') === 'The Pulse snapshot reads another dataset: re-apply Settings → Alerts');
+t('reasonMessage other-dataset exact', () => S.reasonMessage('other-dataset') === 'The Pulse snapshot reads another dataset: re-apply Settings → Setup → Search');
 t('reasonMessage: every reason has a non-empty message', () => REASONS.every((r) => typeof S.reasonMessage(r) === 'string' && S.reasonMessage(r).trim().length > 0));
 t('reasonMessage: messages are distinct', () => new Set(REASONS.map((r) => S.reasonMessage(r))).size === REASONS.length);
-t('reasonMessage: no-search, disabled, exports say re-apply Settings → Alerts', () => ['no-search', 'disabled', 'exports'].every((r) => S.reasonMessage(r).includes('re-apply Settings → Alerts')));
+t('reasonMessage: no-search, disabled, exports say re-apply Settings → Setup → Search', () => ['no-search', 'disabled', 'exports'].every((r) => S.reasonMessage(r).includes('re-apply Settings → Setup → Search')));
 
 if (fail) { console.log(`${fail} failed`); process.exit(1); }
 console.log('test-snapshot: ok');

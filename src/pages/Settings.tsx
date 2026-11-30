@@ -9,12 +9,11 @@ import { Alert, Button, Collapse, PasswordField, SelectField, TabNav, Text, Text
 import { MODELS, normalizeRollup, saveAi, saveSettings, validDestination, type AiProvider } from '../lib/settings';
 import { refreshHelper, rollupLine } from '../lib/loadLabels';
 import { DEFAULT_REFRESH, type RefreshChoice } from '../lib/refresh';
-import { SETTINGS_TABS, isSettingsTab, settingsPath, type SettingsTab } from '../lib/nav';
+import { SETTINGS_TABS, isSettingsTab, settingsPath, setupPath, type SettingsTab } from '../lib/nav';
 import { usePulse } from '../state';
 import { useSetupGuide } from '../lib/setupGuide';
 import { Thresholds } from './Thresholds';
 import { Policies } from './Policies';
-import { Alerts } from './Alerts';
 import { Setup } from './Setup';
 
 const REFRESH_ITEMS = [{ id: '1m', label: 'Every 1 minute' }, { id: '2m', label: 'Every 2 minutes' }, { id: '5m', label: 'Every 5 minutes' }, { id: '15m', label: 'Every 15 minutes' }, { id: 'manual', label: 'Manual' }];
@@ -27,8 +26,8 @@ const ROLLUP_ITEMS = [{ id: 'auto', label: 'Auto' }, { id: 'off', label: 'Off' }
 const PROVIDERS = [{ id: 'cribl', label: 'Cribl AI (this organization’s AI Settings)' }, { id: 'anthropic', label: 'Anthropic' }, { id: 'openai', label: 'OpenAI' }];
 
 /* Spec 013 §1: Settings hosts the config pages as header tabs, one route each: /settings/<tab>.
-   Tabs: SETTINGS_TABS in lib/nav (General · Setup · Thresholds · Policies · Alerts). */
-const TAB_CONTENT: Record<SettingsTab, ComponentType> = { general: General, setup: Setup, thresholds: Thresholds, policies: Policies, alerts: Alerts };
+   Tabs: SETTINGS_TABS in lib/nav (General · Setup · Thresholds · Policies). Spec 068: Alerts moved into Setup → Search. */
+const TAB_CONTENT: Record<SettingsTab, ComponentType> = { general: General, setup: Setup, thresholds: Thresholds, policies: Policies };
 
 /** Capra TabNav for Settings. Each tab is its own path, so the selected tab comes from the URL. */
 export function SettingsTabs({ active }: { active: SettingsTab }) {
@@ -39,6 +38,7 @@ export function SettingsTabs({ active }: { active: SettingsTab }) {
 export function Settings() {
   const { tab } = useParams();
   const { search } = useLocation();
+  if (tab === 'alerts') return <Navigate to={setupPath('search')} replace />;
   if (tab === 'deploy') return <Navigate to={settingsPath('setup', search)} replace />;
   if (!isSettingsTab(tab)) return <Navigate to={settingsPath('general', search)} replace />;
   const Content = TAB_CONTENT[tab];
@@ -85,7 +85,7 @@ function General() {
           <div className="stack-sm">
             <SelectField label="Rollup" items={ROLLUP_ITEMS} value={settings.rollup ?? 'auto'}
               onChange={(k) => k && setSettings({ ...settings, rollup: normalizeRollup(String(k)) })}
-              helperText="Leave on Auto: Pulse reads raw data until the 5-minute rollup is ready, then offers the switch. Off always reads raw data — use it if the rollup misbehaves, or if Alerts → Search load shows the rollup costs more than it saves." />
+              helperText="Leave on Auto: Pulse reads raw data until the 5-minute rollup is ready, then offers the switch. Off always reads raw data — use it if the rollup misbehaves, or if Setup → Search → Search load shows the rollup costs more than it saves." />
             {rollupLine(settings.searchLoad)
               ? <Text variant="body-xs-normal" color="subtle">{rollupLine(settings.searchLoad)}</Text>
               : rollupVerdict && <Text variant="body-xs-normal" color="subtle">{rollupVerdict.use ? 'Rollup: in use' : `Rollup: ${ROLLUP_REASON[rollupVerdict.reason]}`}</Text>}

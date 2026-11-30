@@ -27,7 +27,7 @@ t('runsPerDay from cadenceOf', /runsPerDay/.test(lib + card) && /cadenceOf\(/.te
 t('card never navigates', !/navigate\(|useNavigate|\/settings\/alerts/.test(card + lib));
 t('Setup renders both Modals', /<LoadChoiceModal/.test(setup) && /<AddChannelModal/.test(setup) && /<BeforeDeployCard/.test(setup));
 t('keep writes add-channel key 1 via KV helper', /dismissNudge\('add-channel', '1'\)/.test(readFileSync(join(root, 'src/components/useKeepInProduct.ts'), 'utf8')) && /useKeepInProduct\(/.test(setup));
-t('card sits above the worker groups', setup.indexOf('<BeforeDeployCard') < setup.indexOf('title={<span className="setup-groups-title">'));
+t('card sits on the Search view, above the Alerts body (spec 068)', setup.indexOf("view === 'search' && <>") < setup.indexOf('<BeforeDeployCard') && setup.indexOf('<BeforeDeployCard') < setup.indexOf('<Alerts bare'));
 t('summary bar repeats choices', /summaryTail\(/.test(setup));
 t('choices only initialised from rows', (setup.match(/setChoices\(reseed/g) ?? []).length === 1 && !/setChoices\(null\)/.test(setup));
 t('modal save does not touch choices', !/saveLoad[^\n]*setChoices/.test(setup));

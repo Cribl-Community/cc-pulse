@@ -388,7 +388,7 @@ function stateSnap(s: AppSettings): { latest: boolean; snap: string; bare: strin
 function ledgerAsset(s: AppSettings) {
   const L = s.learning;
   const rh = s.notify?.remindH ?? 0;
-  // Grace before alerting (Settings → Alerts): an asset opens only once it has stayed silent GRACE_S past its
+  // Grace before alerting (Settings → Setup → Search): an asset opens only once it has stayed silent GRACE_S past its
   // tolerance: silent_s > tolerance_s + GRACE_S, with silent_s = computed_at - last_seen - 60 as body() computes it at
   // the snapshot's computed_at (the 60 is folded into the constant), so a blip that recovers sooner never opens. Only
   // the opening test uses it: an open incident still resolves as soon as the asset is back. The writer no longer

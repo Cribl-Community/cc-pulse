@@ -23,7 +23,7 @@ ok(/fleetPlan\(/.test(code), 'Setup.tsx calls fleetPlan');
 ok(!/\buseEffect\b/.test(code), 'Setup.tsx has no effect');
 ok(/useChanged\(/.test(code), 'selection reset uses useChanged during render');
 ok(/density="compact"/.test(src) && /appearance="flat"/.test(src), 'Table is compact and flat');
-ok(/One plan for the whole fleet/.test(src) && /Deploy everything/.test(src), 'subtitle and Deploy everything stay');
+ok(/One plan for the whole fleet/.test(src) && /SCOPE_BUTTON\[sc\]/.test(src), 'subtitle stays and each lane has its Deploy button (spec 068)');
 ok((src.match(/^export /gm) ?? []).length === 1 && /export function Setup\(/.test(src), 'Setup.tsx exports only Setup');
 ok(/More actions for/.test(src) && /Dataset and full re-deploy/.test(src), 'Setup row menu opens per-group dataset and re-deploy');
 // spec 043 F8 rewrites setPackVar in api.ts; nothing else there may change.
@@ -43,7 +43,7 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router-dom';
 import { Setup } from ${JSON.stringify(join(root, 'src/pages/Setup.tsx'))};
 createRoot(document.getElementById('root')).render(
-  h(MemoryRouter, null, h(Suspense, { fallback: 'loading' }, h(Setup))));
+  h(MemoryRouter, { initialEntries: ['/?view=stream'] }, h(Suspense, { fallback: 'loading' }, h(Setup))));
 `);
 
 const API = `
@@ -73,6 +73,9 @@ await build({
   plugins: [{
     name: 'fakes',
     setup(b) {
+      // Spec 068: the Search view hosts the Alerts page (own tests: test-alerts-*); these tests are about Setup.
+      b.onResolve({ filter: /\/Alerts$/ }, (args) => (args.importer.endsWith('Setup.tsx') ? { path: 'Alerts', namespace: 'alerts-stub' } : undefined));
+      b.onLoad({ filter: /.*/, namespace: 'alerts-stub' }, () => ({ loader: 'js', contents: 'export function Alerts() { return null; }' }));
       b.onResolve({ filter: /\/api$/ }, (args) => (args.importer.endsWith('Setup.tsx') ? { path: 'api', namespace: 'fake' } : undefined));
       b.onResolve({ filter: /\/state$/ }, (args) => (args.importer.endsWith('Setup.tsx') ? { path: 'state', namespace: 'fake' } : undefined));
       b.onLoad({ filter: /.*/, namespace: 'fake' }, (args) => ({
@@ -111,6 +114,7 @@ const fixture = {
   kv: { 'deployments/prod-us': rec('prod-us', ['syslog:a']), 'deployments/allg': rec('allg', []) },
 };
 const pulse = {
+  newestDeployment: { at: '2026-11-01T00:00:00Z' }, // something is deployed: the tabs, not the first-run guide (spec 068 D3)
   settings: {
     dataset: DS, destination: DEST, routeFilter: 'true', rollup: 'off', refresh: '5m',
     notify: { targets: [], email: '', routes: [] },
@@ -139,7 +143,7 @@ try {
   await rowOf('prod-us').first().waitFor({ timeout: 15000 });
   const text = async () => page.locator('body').innerText();
   const body = await text();
-  ok(body.includes(DS), `shows the dataset (${DS})`);
+  ok(body.includes('prod-us') && body.includes('Worker groups'), 'the Stream view shows the worker groups');
   ok(body.includes('1.3.0') && body.includes('1.2.0') && body.includes('not installed'), 'Pulse version or not installed');
   ok(body.includes('Workers') && body.includes('All') && body.includes('Pick'), 'workers and All/Pick are on the page');
   // Include is the Table's row selection (spec 039): the row's selection checkbox.
@@ -164,8 +168,8 @@ try {
   const kvKeys = await page.evaluate(() => globalThis.__API.calls.filter((c) => c[0] === 'kvGet').map((c) => c[1]));
   ok(kvKeys.every((k) => k.startsWith('deployments/')), `kv reads are deployment records (${kvKeys.join(',')})`);
 
-  const deploy = page.getByRole('button', { name: 'Deploy everything', exact: true });
-  ok(await deploy.isEnabled(), 'Deploy everything is enabled when Search is in the deploy and no group is ticked');
+  const deploy = page.getByRole('button', { name: 'Deploy Stream', exact: true });
+  ok(await deploy.isDisabled(), 'Deploy Stream is disabled while no group is ticked (spec 068 D4)');
   ok((await text()).includes('\u2014'), 'an unticked group shows an em dash');
 
   // A row's All / Pick is a ToggleButtonGroup (spec 039): the selected button's text.
@@ -191,18 +195,18 @@ try {
   ok(now.includes('1.5k ev/s'), `volume is events_1h / 3600 for the ticked key (got ${(now.match(/[\d.,]+k ev\/s|\d+ ev\/s/g) || []).join(' ')})`);
   ok(now.includes('< 0.01 core'), 'CPU is ev/s times CPU_PER_EVS, formatted');
   ok(!now.includes('99999'), 'a neighbouring input id is not counted');
-  ok(!(await deploy.isDisabled()), 'Deploy everything enables when a valid group is selected');
+  ok(await deploy.isDisabled(), 'Deploy Stream stays disabled when the only ticked group is up to date');
 
   await tick('fresh');
   now = await text();
   ok(!now.includes('pick at least one source'), 'a ticked All group does not ask to pick sources');
   ok(now.includes('All sources (1)'), 'a ticked fresh group shows All sources (1)');
-  ok(!(await deploy.isDisabled()), 'Deploy everything stays enabled when fresh is ticked on All');
+  ok(!(await deploy.isDisabled()), 'Deploy Stream enables when a group with something to deploy is ticked');
 
   await tick('fresh');
   now = await text();
   ok(now.includes('not in this deploy'), 'unticking fresh shows not in this deploy');
-  ok(!(await deploy.isDisabled()), 'Deploy everything stays enabled after unticking fresh');
+  ok(await deploy.isDisabled(), 'Deploy Stream is disabled again after unticking fresh');
 
   await chooseNewGroups('Pick');
   ok(await rowMode('fresh') === 'Pick' && (await rowMode('prod-us')) === 'Pick' && (await rowMode('allg')) === 'All', 'Pick menu moves only groups with no record to Pick');

@@ -1,0 +1,1 @@
+import{f as e,zi as t,zr as n}from"./identity-BnaA2-I8.js";var r=e();function i(){let e=t();return(0,r.jsx)(n,{variant:`primary`,onClick:()=>e(`/settings/setup`),children:`Set up Pulse`})}export{i as t};

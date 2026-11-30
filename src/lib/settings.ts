@@ -34,7 +34,7 @@ export const normalizeChosenAt = (v: unknown): string | undefined =>
 export const isLoadChosen = (s: { searchLoadChosenAt?: string }, installed: InstalledLoad | null): boolean =>
   !!normalizeChosenAt(s.searchLoadChosenAt) || installed != null;
 /**
- * Applies a settings patch. A patch that sets `searchLoad` is the user choosing the load (Settings → Alerts),
+ * Applies a settings patch. A patch that sets `searchLoad` is the user choosing the load (Settings → Setup → Search),
  * so it also stamps `searchLoadChosenAt` (spec 044 D7): the first deploy then skips the load page instead of
  * preselecting the recommended load over the user's pick.
  */
@@ -89,7 +89,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   notify: { targets: ['system_notifications'], email: '', routes: [], remindH: 0, recovery: true, quietM: 0 },
   refresh: DEFAULT_REFRESH,
   rollup: 'auto',
-  searchLoad: 'standard',
+  searchLoad: 'fast',
   rollCall: { hour: 7, minute: 0, tz: browserTz(), allClear: false },
 };
 export const MODELS: Record<AiProvider, string[]> = {
@@ -158,7 +158,7 @@ export const normalizeSettings = (s: Partial<AppSettings> | null | undefined): A
   s = s ?? {};
   const { searchLoadChosenAt: rawChosen, ...rest } = s;
   const chosen = normalizeChosenAt(rawChosen);
-  return { ...DEFAULT_SETTINGS, ...rest, ...(chosen ? { searchLoadChosenAt: chosen } : {}),rollup: normalizeRollup(s.rollup), searchLoad: normalizeLoad(s.searchLoad), rollCall: normalizeRollCall(s.rollCall), learning: { ...DEFAULT_SETTINGS.learning, ...(s.learning ?? {}) }, notify: { ...DEFAULT_SETTINGS.notify, ...(s.notify ?? {}), routes: normalizeRoutes(s.notify?.routes), remindH: normalizeRemindH(s.notify?.remindH), quietM: normalizeQuietM(s.notify?.quietM), recovery: s.notify?.recovery !== false } };
+  return { ...DEFAULT_SETTINGS, ...rest, ...(chosen ? { searchLoadChosenAt: chosen } : {}),rollup: normalizeRollup(s.rollup), searchLoad: s.searchLoad === undefined ? DEFAULT_SETTINGS.searchLoad : normalizeLoad(s.searchLoad), rollCall: normalizeRollCall(s.rollCall), learning: { ...DEFAULT_SETTINGS.learning, ...(s.learning ?? {}) }, notify: { ...DEFAULT_SETTINGS.notify, ...(s.notify ?? {}), routes: normalizeRoutes(s.notify?.routes), remindH: normalizeRemindH(s.notify?.remindH), quietM: normalizeQuietM(s.notify?.quietM), recovery: s.notify?.recovery !== false } };
 };
 export const loadSettings = async (): Promise<AppSettings> => normalizeSettings(await kvGet<Partial<AppSettings>>('settings/app', {}));
 export const saveSettings = (s: AppSettings) => kvPut('settings/app', s);
