@@ -3,6 +3,14 @@
 All notable Pulse changes are documented here. The public repository and the
 GitHub Release for each version carry the matching section.
 
+## [0.2.22] - 2026-11-30
+
+### Fixed
+
+- The repository now includes `scripts/package.mjs`, which `npm run package` runs, so the release workflow can build the
+  package from the public source alone. 0.2.21 fixed the test and lint failures but could not package. Pulse itself
+  is unchanged.
+
 ## [0.2.21] - 2026-11-30
 
 ### Fixed
