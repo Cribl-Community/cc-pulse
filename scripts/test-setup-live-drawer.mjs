@@ -70,11 +70,11 @@ await build({
 });
 
 const DS = 'pulse_metrics_pq';
-const rec = (group, inputs) => ({ group, inputs, filter: '', at: '2026-11-01T00:00:00Z', pack: '1.3.0', dataset: DS, destination: 'pulse_lake_pq' });
+const rec = (group, inputs) => ({ group, inputs, filter: '', at: '2026-11-01T00:00:00Z', pack: '1.4.0', dataset: DS, destination: 'pulse_lake_pq' });
 const fixture = {
   calls: [],
   groups: [{ id: 'prod-us', workerCount: 4 }, { id: 'allg', workerCount: 1 }],
-  packs: { 'prod-us': [{ id: 'cribl-pulse', version: '1.3.0' }, { id: 'pp', version: '1.0.0' }], allg: [{ id: 'cribl-pulse', version: '1.3.0' }] },
+  packs: { 'prod-us': [{ id: 'cribl-pulse', version: '1.4.0' }, { id: 'pp', version: '1.0.0' }], allg: [{ id: 'cribl-pulse', version: '1.4.0' }] },
   inputs: { 'prod-us': [{ id: 'a', type: 'syslog' }, { id: 'b', type: 'tcp' }], allg: [{ id: 'a', type: 'syslog' }] },
   packInputs: { 'prod-us/pp': [{ id: 'in1', type: 'syslog' }] },
   kv: { 'deployments/prod-us': rec('prod-us', ['syslog:a']), 'deployments/allg': rec('allg', []) },

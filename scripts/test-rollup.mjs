@@ -127,9 +127,10 @@ for (const ds of ['pulse_metrics', 'my_custom_ds']) {
   const [head, tail] = bAuto.split('| union (');
   t('body auto reads the deduped rollup up to the cut', () => head.startsWith('dataset="pulse_metrics_5m"') && head.includes(`| where bucket < ${cut}`)
     && head.includes('summarize events=max(events), bytes=max(bytes), active_min=max(active_min), first_min=min(first_min), last_min=max(last_min),') && /written_at=max\(written_at\)\n\s*by worker_group, input, asset, bucket/.test(head));
-  t('no KQL the org rejects (arg_max, max_by, take_any(*), mv-expand of a dynamic literal; probed 2026-11-13)', () => {
-    const all = [bAuto, ...K.savedSearches(auto).map((x) => x.query)].join('\n');
-    return !/arg_max|max_by|take_any\(\*\)|mv-expand (?!k\b)/.test(all);
+  t('no KQL the org rejects or never ran (arg_max, max_by, any take_any, mv-expand of a dynamic literal; probed 2026-11-13)', () => {
+    const daily = { ...auto, notify: {}, searchLoad: 'daily', rollCall: { hour: 6, tz: 'UTC', allClear: false } };
+    const all = [bAuto, ...K.savedSearches(auto).map((x) => x.query), ...K.savedSearches(daily).map((x) => x.query)].join('\n');
+    return K.savedSearches(daily).some((x) => x.id === 'pulse_roll_call') && !/arg_max|max_by|take_any|mv-expand (?!k\b|mw_sc\b)/.test(all);
   });
   t('body auto unions the raw tail from the cut', () => tail !== undefined && tail.startsWith('dataset="pulse_metrics" _metric=="pulse.heartbeat"') && tail.includes(`| where _time >= ${cut}`));
   const tailLeg = tail.slice(0, tail.indexOf('by worker_group, input, asset, bucket)'));

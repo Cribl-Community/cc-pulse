@@ -33,9 +33,9 @@ globalThis.fetch = async (u) => {
   seen.push(url);
   let body = { items: [] };
   if (url.includes('/master/groups')) body = { items: GROUPS };
-  else if (/\/m\/g\d+\/packs/.test(url)) body = { items: [{ id: 'cribl-pulse', version: '1.3.0' }, { id: 'cc-paloalto' }, { id: 'cc-aws' }] };
+  else if (/\/m\/g\d+\/packs/.test(url)) body = { items: [{ id: 'cribl-pulse', version: '1.4.0' }, { id: 'cc-paloalto' }, { id: 'cc-aws' }] };
   else if (/\/m\/g\d+\/system\/inputs/.test(url)) body = { items: [{ id: 'in_syslog', type: 'syslog' }] };
-  else if (url.endsWith(LOOKUPS)) body = { items: [{ id: 'pulse_assets.csv' }, { id: 'pulse_maintenance.csv' }, { id: 'pulse_overrides.csv' }, { id: 'someone_else.csv' }] };
+  else if (url.endsWith(LOOKUPS)) body = { items: [{ id: 'pulse_assets.csv' }, { id: 'pulse_names.csv' }, { id: 'pulse_maintenance.csv' }, { id: 'pulse_overrides.csv' }, { id: 'someone_else.csv' }] };
   // Anything else under /lookups (e.g. the old /search/lookups) is not the lookups API: a policiesOnly 403.
   else if (url.includes('lookups')) return new Response('{"message":"Forbidden"}', { status: 403 });
   return new Response(JSON.stringify(body), { status: 200 });
@@ -57,7 +57,7 @@ try {
   ok(seen.some((u) => u.endsWith(LOOKUPS)), `groups: false still reads the lookups at ${LOOKUPS}`);
   const lookupReads = seen.filter((u) => u.includes('lookups'));
   ok(lookupReads.length > 0 && lookupReads.every((u) => u.endsWith(LOOKUPS)), `every lookups read uses ${LOOKUPS}, none /search/lookups (${lookupReads.join(', ')})`);
-  ok(s.search.lookups === 3, `the lookups count is the app's 3 lookups, not 0 (${s.search.lookups})`);
+  ok(s.search.lookups === 4, `the lookups count is the app's 4 lookups, not 0 (${s.search.lookups})`);
   ok(seen.length < 10, `groups: false on 10 groups sends a handful of requests, not ~100 (${seen.length})`);
 
   seen = [];

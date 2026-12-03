@@ -19,6 +19,7 @@ const Asset = lazy(() => import('./pages/Asset').then((m) => ({ default: m.Asset
 const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })));
 const Incidents = lazy(() => import('./pages/Incidents').then((m) => ({ default: m.Incidents })));
 const Identity = lazy(() => import('./pages/Identity').then((m) => ({ default: m.Identity })));
+const Docs = lazy(() => import('./pages/Docs').then((m) => ({ default: m.Docs })));
 
 /* Spec 013 §1: five primary items; config lives under the Settings footer item as tabs. */
 const NAV = [
@@ -26,7 +27,7 @@ const NAV = [
   { to: '/incidents', label: 'Incidents', icon: HistoryOutlined },
   { to: '/senders', label: 'Senders', icon: DatabaseOutlined },
   { to: '/groups', label: 'Worker groups', icon: WorkersOutlined },
-  { to: '/identity', label: 'Identity', icon: IdCard },
+  { to: '/sender-names', label: 'Sender names', icon: IdCard },
 ];
 
 /** Old config routes (still linked from alerts and docs) → their Settings tab, keeping the query string. */
@@ -53,6 +54,12 @@ export function LegacySendersRedirect() {
   return <Navigate to={`/senders${asset ? `/${encodeURIComponent(asset)}` : ''}${search}`} replace />;
 }
 
+/** The Identity page is now Sender names — old /identity links (alerts, docs, bookmarks) land there, keeping the query string. */
+export function LegacyIdentityRedirect() {
+  const { search } = useLocation();
+  return <Navigate to={`/sender-names${search}`} replace />;
+}
+
 /** The route table. Hook-free so tests can read it with createRoutesFromChildren. */
 export function AppRoutes() {
   return (
@@ -62,13 +69,15 @@ export function AppRoutes() {
       <Route path="/senders" element={<Assets />} /><Route path="/senders/:sender" element={<Asset />} />
       <Route path="/assets" element={<LegacySendersRedirect />} />
       <Route path="/assets/:asset" element={<LegacySendersRedirect />} />
-      <Route path="/incidents" element={<Incidents />} /><Route path="/identity" element={<Identity />} />
+      <Route path="/incidents" element={<Incidents />} /><Route path="/sender-names" element={<Identity />} />
+      <Route path="/identity" element={<LegacyIdentityRedirect />} />
       <Route path="/settings" element={<LegacyRedirect tab="general" />} />
       <Route path="/settings/:tab" element={<Settings />} />
       <Route path="/thresholds" element={<LegacyRedirect tab="thresholds" />} />
       <Route path="/policies" element={<LegacyRedirect tab="policies" />} />
       <Route path="/alerts" element={<LegacyAlertsRedirect />} />
       <Route path="/deploy" element={<LegacyDeployRedirect />} />
+      <Route path="/docs/:slug?" element={<Docs />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
@@ -88,7 +97,7 @@ export function Shell() {
           </VerticalNavigation.ItemList>
           <VerticalNavigation.Footer>
             <VerticalNavigation.Item as={Link} to="/settings/general" icon={<Cog />} label="Settings" isActive={active('/settings')} />
-            <VerticalNavigation.Item href="https://github.com/Cribl-Community/cc-pulse/blob/main/docs/README.md" target="_blank" icon={<Book />} label="Documentation" />
+            <VerticalNavigation.Item as={Link} to="/docs" icon={<Book />} label="Documentation" isActive={active('/docs')} />
           </VerticalNavigation.Footer>
         </VerticalNavigation>
         <main className="main">

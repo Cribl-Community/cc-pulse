@@ -27,7 +27,7 @@ import { alertsPlan } from '../lib/deploy';
 import { APP_VERSION } from '../lib/appVersion';
 import { normalizeLoad } from '../lib/cadence';
 import { openReview } from '../lib/deployStatus';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Alert, Button, Drawer, EmptyState, IconButton, Menu, Modal, Step as StepItem, Stepper, TabNav, Table, Tag, Text, TextField, ToggleButtonGroup, type Key, type TagColor } from '@capra/core';
 import { ChevronDown, EllipsisVertical, ReloadOutlined, SearchOutlined } from '@capra/icons';
 import { Deploy } from './Deploy';
@@ -330,7 +330,11 @@ export function Setup() {
   const [planSource, setPlanSource] = useState<'live' | 'last'>('live');
   const [planFocus, setPlanFocus] = useState<string | undefined>(undefined);
   const [lastRun, setLastRun] = useState<RunLog | null>(null);
-  const openRun = (source: 'live' | 'last', focus?: string) => { setPlanSource(source); setPlanFocus(focus); setShowPlan(true); };
+  // A run started from this page (Deploy, Retry, Retry from here, Skip): the run view keeps showing it once it ends,
+  // instead of the rebuilt plan with every step waiting, until the window is closed.
+  const [followRun, setFollowRun] = useState(false);
+  const openRun = (source: 'live' | 'last', focus?: string) => { setPlanSource(source); setPlanFocus(focus); setFollowRun(false); setShowPlan(true); };
+  const closeRun = () => { setShowPlan(false); setFollowRun(false); };
   const [sortDir, setSortDir] = useState<'ascending' | 'descending'>('ascending');
   // Drawer "Sources on <group>" (demo and live): the group it is open on, and a counter so each open mounts fresh ticks.
   const [drawer, setDrawer] = useState<{ id: string; n: number } | null>(null);
@@ -714,7 +718,7 @@ export function Setup() {
   const SUB: Record<SetupView, string> = { overview: 'One plan for the whole fleet', stream: 'The worker groups Pulse watches', search: 'Scheduled detection and notifications in Cribl Search' };
   return (
     <Page crumbs={[{ label: 'Setup' }]} sub={SUB[view]}>
-      <FleetRunner demo={demo} lanes={plan.lanes} steps={plan.steps} rows={modalRows} open={ask} onStart={() => openRun('live')}
+      <FleetRunner demo={demo} lanes={plan.lanes} steps={plan.steps} rows={modalRows} open={ask} onStart={() => { openRun('live'); setFollowRun(true); }}
         intro={firstConfirmPage(loadChosen) === 'load' ? {
           title: 'How often should Pulse check?',
           body: <LoadChoiceBody value={pickLoad} onChange={setPickLoad} rollCall={pickRc ?? settings.rollCall} onRollCallChange={setPickRc}
@@ -727,7 +731,10 @@ export function Setup() {
         notes={confirmLines} onReviewAll={() => { setAsk(false); review.show(); }}
         onClose={() => setAsk(false)} onDone={() => { rereadStatus(); void refresh(); }} onSettle={reloadRows}
         onDetails={(id) => openRun('live', id)} onRunLog={setLastRun}>
-        {(views, { busy, log: runLog, retryFrom, skipStep, failure }) => {
+        {(views, { busy, log: planLog, retryFrom, skipStep, failure }) => {
+          // Once a run settles, FleetRunner rebuilds the plan (every step waiting, no start time); the run the view
+          // opened on is the one onRunLog last saved (lastRun), with its end time.
+          const runLog = followRun && !busy && !planLog.startedAt && lastRun?.endedAt ? lastRun : planLog;
           const phase = (id: string) => {
             const p = views.find((v) => v.id === id)?.phase;
             return p === 'done' || p === 'running' || p === 'failed' || p === 'skipped' ? p : '';
@@ -917,7 +924,7 @@ export function Setup() {
         onApply={applyDrawer} onCancel={() => setDrawer(null)} />}
       <LeaveGuard active={busy} />
       <Modal isOpen={showPlan} title={planSource === 'last' ? 'The past run' : busy ? 'Deploying…' : runLog?.endedAt ? 'The deploy' : 'The plan'} size="lg"
-        confirmButtonText="Close" cancelButtonText={null} onConfirm={() => setShowPlan(false)} onClose={() => setShowPlan(false)}>
+        confirmButtonText="Close" cancelButtonText={null} onConfirm={closeRun} onClose={closeRun}>
         {/* Spec 065: the live run opens on Deploy; it says not to close the tab while the steps run from this page. */}
         {planSource === 'live' && busy && <Alert appearance="warning" title="Do not close this tab yet">
           Pulse runs each step from this page. Closing or reloading the tab stops the deploy where it is: the steps already done stay done, and you can retry the rest. You can close this window, the deploy keeps going.
@@ -926,12 +933,14 @@ export function Setup() {
           const failed = runLog.steps.filter((x) => x.status === 'failed');
           return failed.length
             ? <Alert appearance="danger" title={`The deploy failed at "${failed[0].title}"`}>{`${failed[0].msg ?? ''} Retry it from the failed row below.`}</Alert>
-            : <Alert appearance="success" title="The deploy is done">{`${runLog.steps.filter((x) => x.status === 'done').length} steps done. You can close this tab.`}</Alert>;
+            : <Alert appearance="success" title="The deploy is done">{`${runLog.steps.filter((x) => x.status === 'done').length} steps done. You can close this tab.`}{' '}
+              <Link className="lk" to="/sender-names?scan=1">Check sender names</Link>
+            </Alert>;
         })()}
         {planSource === 'last' && lastRun
           ? <RunView log={lastRun} focus={planFocus} />
           : <RunView log={runLog} lanes={planLanes.map((l) => ({ id: l.id, title: l.title }))} focus={planFocus} busy={busy}
-            onRetry={(id) => { void retryFrom(id); }} onSkip={(id) => { void skipStep(id); }} />}
+            onRetry={(id) => { setFollowRun(true); void retryFrom(id); }} onSkip={(id) => { setFollowRun(true); void skipStep(id); }} />}
       </Modal>
       </>
           );

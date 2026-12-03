@@ -2,18 +2,17 @@ output: default
 streamtags: []
 groups: {}
 asyncFuncTimeout: 1000
-description: Per (input, asset) 60s heartbeat as metric events. The asset is resolved even when the host field is missing or useless. Samples for the Key Advisor ride on 3 heartbeats per input per 15 min (no second clone).
+description: Per (input, asset) 60s heartbeat as metric events. The asset is resolved even when the host field is missing or useless. Key Advisor samples come from a live capture in the Pulse app, not from this pipeline.
 functions:
   - id: comment
     filter: "true"
     conf:
       comment: |
-        pulse_heartbeat v1.3 (spec 012). 1 event per (input, asset) per 60 s becomes metric pulse.heartbeat
+        pulse_heartbeat v1.3 (spec 012, spike 071). 1 event per (input, asset) per 60 s becomes metric pulse.heartbeat
         (_value=events, bytes, event_lag_s; dims worker_group, input, asset, asset_src, worker).
         Asset = C.vars.PULSE_KEYS[input] key spec, else auto (host, host fields, syslog header, devname, IP).
         Key specs and fallbacks: see the pack README.
-        Samples for the Key Advisor (raw_sample, fields_json, src_ip) ride on the first 3 heartbeats per
-        input per 15 min, instead of a second pulse_sample route that cloned every event (spec 012 / spike 011).
+        The Key Advisor uses a live capture in the Pulse app; heartbeats do not carry raw samples.
   - id: code
     filter: "true"
     description: "Resolve the asset (__pa) and how it was found (__pas). Must stay in sync with src/lib/identity.ts"
@@ -114,45 +113,6 @@ functions:
       numEventsIdleTimeoutTrigger: 10000
   - id: eval
     filter: "true"
-    description: Keep the heartbeat count before the sample gate (a 2nd Suppress rewrites suppressCount)
-    conf:
-      add:
-        - name: __n
-          value: "1 + (Number(suppressCount) || 0)"
-      remove:
-        - suppressCount
-  - id: suppress
-    filter: C.vars.PULSE_SAMPLE === true
-    description: "Sample gate: 3 heartbeats per input per 15 min also carry a sample (tag only, nothing dropped)"
-    conf:
-      keyExpr: __inputId
-      allow: 3
-      suppressPeriodSec: 900
-      dropEventsMode: false
-      maxCacheSize: 5000
-      cacheIdleTimeoutPeriods: 2
-      numEventsIdleTimeoutTrigger: 10000
-  - id: code
-    filter: C.vars.PULSE_SAMPLE === true && !suppress
-    description: Sample fields for the Key Advisor (runs ~3 times per input per 15 min)
-    conf:
-      maxNumOfIterations: 5000
-      activeLogSampleRate: 1000
-      useUniqueLogChannel: true
-      code: |
-        const f = {};
-        let n = 0;
-        for (const k of Object.keys(__e)) {
-          if (n >= 40 || k.startsWith('__') || k === '_raw' || k === '_time' || k === 'cribl_breaker' || k === 'cribl_pipe' || k === 'suppress' || k === 'suppressCount') continue;
-          const v = __e[k];
-          f[k] = v !== null && typeof v === 'object' ? JSON.stringify(v).slice(0, 400) : String(v).slice(0, 120);
-          n++;
-        }
-        __e.raw_sample = typeof __e._raw === 'string' ? __e._raw.slice(0, 1500) : '';
-        __e.fields_json = JSON.stringify(f);
-        __e.src_ip = __e.__srcIpPort ? String(__e.__srcIpPort).replace(/^\[/, '').replace(/\]?:\d+$/, '') : '';
-  - id: eval
-    filter: "true"
     description: Metric-shaped heartbeat (runs only on the kept events)
     conf:
       add:
@@ -161,7 +121,7 @@ functions:
         - name: _metric_type
           value: "'gauge'"
         - name: _value
-          value: __n
+          value: (1 + (Number(suppressCount) || 0))
         - name: input
           value: "__inputId || 'unknown'"
         - name: asset
@@ -169,7 +129,7 @@ functions:
         - name: asset_src
           value: __pas
         - name: bytes
-          value: "(_raw ? String(_raw).length : 0) * __n"
+          value: "(_raw ? String(_raw).length : 0) * (1 + (Number(suppressCount) || 0))"
         - name: event_lag_s
           value: "_time ? Math.round(Date.now() / 1000 - _time) : null"
         - name: _time
@@ -195,6 +155,3 @@ functions:
         - worker_group
         - worker
         - sourcetype
-        - raw_sample
-        - fields_json
-        - src_ip

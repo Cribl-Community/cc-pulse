@@ -11,6 +11,8 @@ import { flappers, healthOf, incidentsOf, type Health, type Ledger, type Inciden
 import { hourlyByReason, maxHourly, REASON_LABEL, REASONS, type HourBucket, type Reason } from '../lib/incidents';
 import { useTab } from '../lib/layout';
 import { fmtDur, fmtPct, isLive, type Entity } from '../lib/model';
+import type { Inventory } from '../lib/inventory';
+import { senderLabel } from '../lib/senderNames';
 import type { AppSettings } from '../lib/settings';
 import { usePulse } from '../state';
 import { useScopeUrlOnMount, useTimeScope } from '../scopeContext';
@@ -21,13 +23,24 @@ import { formatClock, formatDay, formatHour } from '../lib/timefmt';
 const TABS = [{ key: 'timeline', name: 'Timeline' }, { key: 'least-available', name: 'Least available' }, { key: 'flapping', name: 'Flapping' }];
 const TAB_KEYS = TABS.map((t) => t.key);
 
+function SenderLink({ e, inv, className }: { e: Pick<Entity, 'asset' | 'input' | 'group'>; inv: Inventory; className?: string }) {
+  const { label, received } = senderLabel(e.asset, inv);
+  const link = <Link className={className} to={assetPath(e)}>{label}</Link>;
+  return received ? <>{link}{' '}<Text variant="body-xs-normal" color="subtle">{received}</Text></> : link;
+}
+
+function SenderMark({ asset, inv }: { asset: string; inv: Inventory }) {
+  const { label, received } = senderLabel(asset, inv);
+  return <>{label}{received ? <>{' '}<Text variant="body-xs-normal" color="subtle">{received}</Text></> : null}</>;
+}
+
 /** "What happened": every silence past tolerance in the range, newest first, shared causes merged (spec 009).
  *  Header TabNav (spec 013 §9): Timeline (the hourly chart + feed) · Least available (a Drill) · Flapping, bound to the
  *  URL's ?tab= via Page's `tabs` prop (PageTabs renders the Capra TabNav and useTab reads the active 'tab' here). */
 export function Incidents() {
   useScopeUrlOnMount();
   useHistoryOnOpen(); // Economy: opening Incidents is the ask for the gap ledger (spec 033 §5)
-  const { fleet, ledger, settings, loading, error, updatedAt, refresh, win } = usePulse();
+  const { fleet, ledger, settings, inventory, loading, error, updatedAt, refresh, win } = usePulse();
   const [tab] = useTab(TAB_KEYS, 'timeline');
   const busy = !ledger && loading && !updatedAt;
   const { scope } = useTimeScope(), phrase = rangePhrase(scope);
@@ -52,16 +65,16 @@ export function Incidents() {
         delta={availDelta} deltaHint={vs}
         tag={avail !== undefined && avail >= 0.999 ? { label: 'Healthy', color: 'success' } : undefined} />
 
-      {tab === 'timeline' && <Timeline list={list} loading={busy} error={error} onRetry={refresh} />}
-      {tab === 'least-available' && <LeastAvailable fleet={fleet} ledger={ledger} loading={busy} error={error} onRetry={refresh} />}
-      {tab === 'flapping' && <Flapping flap={flap} settings={settings} loading={busy} error={error} onRetry={refresh} />}
+      {tab === 'timeline' && <Timeline list={list} inventory={inventory} loading={busy} error={error} onRetry={refresh} />}
+      {tab === 'least-available' && <LeastAvailable fleet={fleet} ledger={ledger} inventory={inventory} loading={busy} error={error} onRetry={refresh} />}
+      {tab === 'flapping' && <Flapping flap={flap} settings={settings} inventory={inventory} loading={busy} error={error} onRetry={refresh} />}
     </Page>);
 }
 
 /* ---------- Timeline: "Incidents over <range>" chart + the feed (spec 013 §9) ---------- */
 type SectionIO = { loading: boolean; error?: unknown; onRetry: () => void };
 
-function Timeline({ list, loading, error, onRetry }: { list: Incident[] } & SectionIO) {
+function Timeline({ list, inventory, loading, error, onRetry }: { list: Incident[]; inventory: Inventory } & SectionIO) {
   const [show, setShow] = useState<'all' | 'open'>('all');
   const cta = usePulse().setup === 'not-deployed' ? <SetupPulseButton /> : undefined;
   const gap = useSnapshotGap(); // R1: rejected snapshot, no rows: no incident list is not "every silence stayed within tolerance"
@@ -81,7 +94,7 @@ function Timeline({ list, loading, error, onRetry }: { list: Incident[] } & Sect
       empty={!loading && !error && !shown.length ? gap ?? { title: show === 'open' ? 'No open incident' : `No incident ${phrase}`, description: 'Every silence stayed within its learned tolerance.', cta } : false}>
       <div className="feed">{days.map((d) => <div key={d}>
         <div className="feed-day">{d}</div>
-        {shown.filter((i) => day(i.start) === d).map((i) => <Event key={i.id} i={i} />)}</div>)}</div>
+        {shown.filter((i) => day(i.start) === d).map((i) => <Event key={i.id} i={i} inventory={inventory} />)}</div>)}</div>
     </Section>
   </>);
 }
@@ -108,15 +121,16 @@ function HourlyChart({ buckets }: { buckets: HourBucket[] }) {
   </div>);
 }
 
-function Event({ i }: { i: Incident }) {
+function Event({ i, inventory }: { i: Incident; inventory: Inventory }) {
   const tz = useTimeScope().scope.tz, clock = (t: number) => formatClock(t, tz);
   const lead = i.entities[0], many = i.entities.length > 1;
-  const names = i.entities.slice(0, 3).map((e) => e.asset).join(', ') + (i.entities.length > 3 ? ` and ${i.entities.length - 3} more` : '');
+  const nameList = i.entities.slice(0, 3).map((e, j) => <span key={e.key}>{j ? ', ' : null}<SenderMark asset={e.asset} inv={inventory} /></span>);
+  const more = i.entities.length > 3 ? ` and ${i.entities.length - 3} more` : '';
   return (<div className="feed-ev">
     <time>{clock(i.start)}</time>
     <span className={`feed-dot ${i.ongoing ? 'st-missing' : 'st-ok'}`} />
     <div className="feed-main">
-      <Text>{many ? <><b>{i.entities.length} senders</b> stopped together on {srcName(lead.input)}: {names}</> : <><Link className="lk" to={assetPath(lead)}>{lead.asset}</Link> {i.ongoing ? 'went silent' : `was silent for ${fmtDur(i.secs)}`}</>}</Text>
+      <Text>{many ? <><b>{i.entities.length} senders</b> stopped together on {srcName(lead.input)}: {nameList}{more}</> : <><SenderLink e={lead} inv={inventory} className="lk" /> {i.ongoing ? 'went silent' : `was silent for ${fmtDur(i.secs)}`}</>}</Text>
       <Text variant="body-xs-normal" color="subtle">{srcName(lead.input)} on {lead.group}{i.end ? `, recovered at ${clock(i.end)}` : `, silent ${fmtDur(i.secs)} so far`}{many ? '. A shared cause is likely: deploy, network segment or forwarder' : ''}</Text>
     </div>
     {i.ongoing ? <StateTag state={lead.state} /> : <StateTag state="ok" label="Recovered" />}
@@ -126,7 +140,7 @@ function Event({ i }: { i: Incident }) {
 /* ---------- Least available: a Drill (spec 013 §6, §9) ---------- */
 type Worst = Entity & { h: Health };
 
-function LeastAvailable({ fleet, ledger, loading, error, onRetry }: { fleet: Entity[]; ledger?: Ledger } & SectionIO) {
+function LeastAvailable({ fleet, ledger, inventory, loading, error, onRetry }: { fleet: Entity[]; ledger?: Ledger; inventory: Inventory } & SectionIO) {
   const nav = useNavigate(), { scope } = useTimeScope();
   const { win, truncated } = usePulse(), gapsCut = !!truncated?.gaps;
   const worst = useMemo<Worst[]>(() => (ledger
@@ -135,30 +149,30 @@ function LeastAvailable({ fleet, ledger, loading, error, onRetry }: { fleet: Ent
   const [picked, setPicked] = useState<string>();
   const active = worst.find((w) => w.key === picked) ?? worst[0];
   const incidents = useMemo(() => (ledger && active ? incidentsOf(fleet, ledger, win).filter((i) => i.entities.some((e) => e.key === active.key)) : []), [fleet, ledger, active, win]);
-  const rows: RankedRow[] = worst.map((w) => ({ key: w.key, name: w.asset, sub: `${srcName(w.input)} · ${w.h.incidents} incident${w.h.incidents === 1 ? '' : 's'}`, value: 1 - w.h.availability, display: fmtPct(w.h.availability) }));
+  const rows: RankedRow[] = worst.map((w) => ({ key: w.key, name: <SenderMark asset={w.asset} inv={inventory} />, sub: `${srcName(w.input)} · ${w.h.incidents} incident${w.h.incidents === 1 ? '' : 's'}`, value: 1 - w.h.availability, display: fmtPct(w.h.availability) }));
 
   return (
     <Section id="incidents-least-available" span={12} incomplete={gapsCut} title="Least available" description={`senders ranked by availability gap, ${rangePhrase(scope)}`}
       loading={loading} error={error} onRetry={onRetry} empty={!loading && !error && !worst.length ? { title: 'No sender went past its tolerance.' } : false}>
       <Drill rows={rows} activeKey={active?.key} onSelect={(r) => setPicked(r.key)} label="Senders by availability gap"
         detail={active ? (<div className="stack">
-          <div className="row"><Text variant="body-md-semibold">{active.asset}</Text><span className="sp" />
+          <div className="row"><Text variant="body-md-semibold"><SenderMark asset={active.asset} inv={inventory} /></Text><span className="sp" />
             <Button size="sm" variant="tertiary" onClick={() => nav(assetPath(active))}>Open sender</Button></div>
           <Text variant="body-xs-normal" color="subtle">{srcName(active.input)} on {active.group} · available {fmtPct(active.h.availability)} · {active.h.incidents} incident{active.h.incidents === 1 ? '' : 's'} · longest {fmtDur(active.h.longest_s)}</Text>
-          <div className="feed">{incidents.map((i) => <Event key={i.id} i={i} />)}</div>
+          <div className="feed">{incidents.map((i) => <Event key={i.id} i={i} inventory={inventory} />)}</div>
         </div>) : <Text color="subtle">No sender went past its tolerance.</Text>} />
     </Section>);
 }
 
 /* ---------- Flapping (spec 013 §9) ---------- */
-function Flapping({ flap, settings, loading, error, onRetry }: { flap: { e: Entity; n: number }[]; settings: AppSettings } & SectionIO) {
+function Flapping({ flap, settings, inventory, loading, error, onRetry }: { flap: { e: Entity; n: number }[]; settings: AppSettings; inventory: Inventory } & SectionIO) {
   const nav = useNavigate(), { scope } = useTimeScope();
   return (
     <Section id="incidents-flapping" span={12} title="Flapping" description="alerts, recovers, alerts again" loading={loading} error={error} onRetry={onRetry}
       empty={!loading && !error && !flap.length ? { title: 'No flapping sender', description: `No sender crossed its tolerance 3 or more times ${rangePhrase(scope)}.` } : false}>
       <div className="stack-sm">
         {flap.map(({ e, n }) => <div key={e.key} className="row">
-          <Link className="lk" to={assetPath(e)}>{e.asset}</Link>
+          <SenderLink e={e} inv={inventory} className="lk" />
           <Text variant="body-xs-normal" color="subtle">{n} incidents, tolerance {fmtDur(e.tolerance_s)}</Text><span className="sp" />
           <Button size="sm" variant="tertiary" onClick={() => nav(`/settings/thresholds?asset=${encodeURIComponent(e.key)}`)}>Tune</Button></div>)}
         <Text variant="body-xs-normal" color="subtle">The same sender crossing its tolerance again and again usually means K × {settings.learning.K} is too tight for its cadence.</Text>

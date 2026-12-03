@@ -5,13 +5,26 @@ import { Page, Section, StateTag, assetPath, srcName } from '../components/ui';
 import { kvPut } from '../lib/api';
 import { CRIT, publishInventory, ruleMatches, saveClusters, saveRules, type ClassRule, type Criticality } from '../lib/inventory';
 import { saveWindows, scopeLabel, status, type Window } from '../lib/maintenance';
-import { fmtDur, isUp } from '../lib/model';
+import { fmtDur, isUp, type Entity } from '../lib/model';
+import type { Inventory } from '../lib/inventory';
+import { clusterMemberError, resolveClusterMembers, senderLabel } from '../lib/senderNames';
 import { NEXT_CYCLE } from '../lib/overrideApply';
 import { usePulse } from '../state';
 
 type Tab = 'maintenance' | 'clusters' | 'rules';
 const when = (t: number) => new Date(t * 1000).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+function SenderLink({ e, inv }: { e: Pick<Entity, 'asset' | 'input' | 'group' | 'key'>; inv: Inventory }) {
+  const { label, received } = senderLabel(e.asset, inv);
+  const link = <Link className="lk" to={assetPath(e)}>{label}</Link>;
+  return received ? <span className="row" style={{ gap: 4 }}>{link}<Text variant="body-xs-normal" color="subtle">{received}</Text></span> : link;
+}
+
+function SenderMark({ asset, inv }: { asset: string; inv: Inventory }) {
+  const { label, received } = senderLabel(asset, inv);
+  return <>{label}{received ? <>{' '}<Text variant="body-xs-normal" color="subtle">{received}</Text></> : null}</>;
+}
 
 /** Specs 006 + 008: maintenance windows, HA clusters and classification rules — the policies that decide who gets paged. */
 export function Policies() {
@@ -108,7 +121,9 @@ function Clusters() {
     finally { setBusy(false); }
   }
   const create = () => {
-    const list = members.split(/[\s,]+/).filter(Boolean); if (!name || list.length < 2) { setMsg({ ok: false, text: 'Give the cluster a name and at least two members.' }); return; }
+    const { members: list, rejected } = resolveClusterMembers(members, fleet, inventory);
+    if (rejected.length) { setMsg({ ok: false, text: clusterMemberError(rejected) }); return; }
+    if (!name || list.length < 2) { setMsg({ ok: false, text: 'Give the cluster a name and at least two members.' }); return; }
     const inv = { ...rawInventory }; list.forEach((a) => { inv[a] = { ...inv[a], cluster: name }; });
     void persist(inv, { ...clusters, [name]: { min_pct: 50 } }, `Cluster ${name} with ${list.length} members. Published to lookup pulse_assets.csv.`);
   };
@@ -121,7 +136,7 @@ function Clusters() {
         const ok = m.length ? (up * 100) / m.length >= min : true;
         return (<Section key={c} title={c} description={clusters[c]?.description ?? `${m.length} members`} action={<StateTag state={!m.length ? 'learning' : up === m.length ? 'ok' : ok ? 'covered' : 'missing'} label={!m.length ? 'No data' : up === m.length ? 'All up' : ok ? 'Degraded, covered' : 'At risk'} />}>
           <div className="stack-sm">
-            <div className="row wrap">{m.map((e) => <span key={e.key} className="row" style={{ gap: 4 }}><Link className="lk" to={assetPath(e)}>{e.asset}</Link><StateTag state={e.state} /></span>)}</div>
+            <div className="row wrap">{m.map((e) => <span key={e.key} className="row" style={{ gap: 4 }}><SenderLink e={e} inv={inventory} /><StateTag state={e.state} /></span>)}</div>
             <div className="row"><Text variant="body-xs-normal" color="subtle">{up} of {m.length} sending. Alerts when fewer than</Text>
               <div style={{ width: 120 }}><NumberField aria-label="Minimum share up" value={min} min={5} max={100} step={5} onChange={(v) => void persist(rawInventory, { ...clusters, [c]: { ...clusters[c], min_pct: v } }, `${c}: alerts below ${v}% of members up.`)} /></div>
               <Text variant="body-xs-normal" color="subtle">% of members send.</Text></div>
@@ -140,7 +155,7 @@ function Clusters() {
 
 /* ---------- classification rules ---------- */
 function Rules() {
-  const { fleet, rules, setRules, rawInventory, clusters, demo, entities } = usePulse();
+  const { fleet, rules, setRules, rawInventory, clusters, demo, entities, inventory } = usePulse();
   const [match, setMatch] = useState('');
   const [input, setInput] = useState('');
   const [team, setTeam] = useState('');
@@ -178,7 +193,7 @@ function Rules() {
         <div className="row2"><SelectField label="Criticality" value={crit} onChange={(k) => k && setCrit(String(k))} items={([1, 2, 3, 4] as Criticality[]).map((c) => ({ id: String(c), label: CRIT[c].long }))} />
           <TextField label="Owning team" value={team} onChange={setTeam} /></div>
         <div className="row2"><TextField label="Environment" value={env} onChange={setEnv} placeholder="prod" /><TextField label="HA cluster" value={cluster} onChange={setCluster} placeholder="optional" /></div>
-        {match && <Text variant="body-xs-normal" color="subtle">Matches {hits.length} sender{hits.length === 1 ? '' : 's'} today{hits.length ? `: ${hits.slice(0, 5).map((e) => e.asset).join(', ')}${hits.length > 5 ? '…' : ''}` : ''}</Text>}
+        {match && <Text variant="body-xs-normal" color="subtle">Matches {hits.length} sender{hits.length === 1 ? '' : 's'} today{hits.length ? ': ' : ''}{hits.length ? hits.slice(0, 5).map((e, i) => <span key={e.key}>{i ? ', ' : null}<SenderMark asset={e.asset} inv={inventory} /></span>) : null}{hits.length > 5 ? '…' : ''}</Text>}
         <div><Button variant="primary" pending={busy} disabled={!match} onClick={() => void persist([...rules, draft], `Rule ${match} added; ${hits.length} senders classified. Published to lookup pulse_assets.csv.`)}>Add rule</Button></div>
       </div>
     </Section>

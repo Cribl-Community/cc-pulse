@@ -116,8 +116,8 @@ const KEY2 = 'syslog:cc-other.in_other';
 const DS = 'pulse_metrics_pq';
 const DEST = 'pulse_lake_pq';
 const yesRoutes = [{ id: 'to-group', filter: 'true', targetContext: 'group', output: '__group' }];
-const rec = (group, inputs) => ({ group, inputs, filter: '', at: '2026-11-01T00:00:00Z', pack: '1.3.0', dataset: DS, destination: DEST });
-const pulsePack = [{ id: 'cribl-pulse', version: '1.3.0' }, { id: PACK }];
+const rec = (group, inputs) => ({ group, inputs, filter: '', at: '2026-11-01T00:00:00Z', pack: '1.4.0', dataset: DS, destination: DEST });
+const pulsePack = [{ id: 'cribl-pulse', version: '1.4.0' }, { id: PACK }];
 const pan = () => [{ id: 'in_pan_syslog', type: 'syslog' }];
 
 const fixture = {

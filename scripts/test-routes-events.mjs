@@ -46,7 +46,7 @@ for (const rollup of ['off', 'auto']) {
       && q.includes(`event == "expired", strcat("Closed: ", ${who}, " left the 24 h window; Pulse stopped tracking it")`));
     t(`[${rollup}] ${id}: resolved names what is back`, q.includes(k === 'missing' ? 'strcat("Resolved: ", asset_s, " is sending to ", input_s, " again", " after ", dur_t)' : 'strcat("Resolved: ", input_s, " is sending again", " after ", dur_t)'));
     t(`[${rollup}] ${id}: opened keeps today's sentence (default branch)`, k === 'missing'
-      ? q.includes('strcat(asset_s, " stopped sending to ", input_s, " (", worker_group_s, ")")), 0, 120)')
+      ? q.includes(`strcat(asset_s, " stopped sending to ", input_s, " (", worker_group_s, ")")), 0, ${R.ALERT_CAPS.missing.lead_s})`)
       : q.includes('" senders at once (", tostring(pct), "%)")), 0, 110)'));
     t(`[${rollup}] ${id}: msg_s adds the resolved tail and start time`, q.includes('" · "') && q.includes('"). Incident started ", strftime(toint(opened_at), "%Y-%m-%dT%H:%M:%SZ"), ".")') && /event == "opened", strcat\(lead_s, /.test(q));
     t(`[${rollup}] ${id}: duration rounds like formatDuration`, q.includes('dur_t = iff(dur_min < 60, strcat(tostring(dur_min), " min"), strcat(tostring(round(dur_min / 60, 1)), " h"))'));

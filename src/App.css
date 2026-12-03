@@ -303,7 +303,7 @@
 .question-head, .question-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: token('spacing.md'); min-width: 0; }
 .question-foot { align-items: center; }
 .question-val { display: inline-flex; align-items: baseline; gap: token('spacing.xs'); }
-.question-top { min-width: 0; overflow: hidden; }
+.question-top { display: inline-flex; align-items: baseline; gap: token('spacing.xs'); min-width: 0; overflow: hidden; }
 
 /* Ranked: rows are buttons; 5px magnitude bar (info.track on neutral.subtle); active row on accent. */
 .ranked { display: flex; flex-direction: column; gap: 2px; }
@@ -370,3 +370,20 @@
 .diff-add { background: token('color.background.success.subtle'); color: token('color.foreground.success.default'); }
 .diff-del { background: token('color.background.danger.subtle'); color: token('color.foreground.danger.default'); }
 .diff-empty { background: token('color.background.neutral.subtle'); }
+
+/* Spec 069: in-app documentation (Built-in Doc): page navigation (vertical TabNav) · reading column (~900px) · sticky 240px "On this page" rail. */
+.docs { display: grid; grid-template-columns: 260px minmax(0, 900px) 240px; gap: token('spacing.xl'); align-items: start; min-height: 100%;
+  padding: token('spacing.lg'); background: token('color.background.application'); color: token('color.foreground.default'); }
+.docs-nav { position: sticky; top: token('spacing.lg'); max-height: calc(100vh - 48px); overflow: auto; }
+.docs-reading { min-width: 0; }
+.docs-reading img { max-width: 100%; height: auto; }
+.docs-toc { position: sticky; top: token('spacing.lg'); width: 240px; max-height: calc(100vh - 48px); overflow: auto; }
+@media (max-width: 1280px) { .docs { grid-template-columns: 220px minmax(0, 1fr); } .docs-toc { display: none; } }
+.pulse-code { position: relative; display: flex; margin: token('spacing.md') 0; border: 1px solid token('color.border.neutral.subtle');
+  border-radius: token('radius.md'); background: token('color.background.neutral.subtle'); overflow: hidden; }
+.pulse-code-gutter, .pulse-code pre, .pulse-code pre code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 20px; }
+.pulse-code-gutter { flex: none; white-space: pre; text-align: right; user-select: none; padding: token('spacing.sm');
+  color: token('color.foreground.subtle'); border-right: 1px solid token('color.border.neutral.subtle'); }
+.pulse-code pre { flex: 1; min-width: 0; margin: 0; padding: token('spacing.sm') token('spacing.md'); overflow: auto; background: transparent; border: 0; border-radius: 0; }
+.pulse-code pre code { padding: 0; background: transparent; color: token('color.foreground.default'); }
+.pulse-code-copy { position: absolute; top: token('spacing.xs'); right: token('spacing.xs'); }

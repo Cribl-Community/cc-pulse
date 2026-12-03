@@ -39,7 +39,7 @@ ok(loadRow?.now === 'Every 5 minutes (experimental)' && loadRow?.after === 'Ever
 const cells = Rv.changeRows(Rv.reviewModel({ pending: [loadRow], drift: [], from: null, to: '0.2.13' }), new Set(), '0.2.13');
 ok(cells.some((c) => c.where === 'Search load' && c.text === 'Every 5 minutes (experimental) → Every 15 minutes'), 'Setup review: "Every 5 minutes (experimental) → Every 15 minutes"');
 ok(SD.pendingPhrase(loadRow) === 'Search load Every 5 minutes (experimental) → Every 15 minutes', 'pending phrase for standard → fast');
-const demo = Rv.demoReviewInput('0.2.13', '1.3.0');
+const demo = Rv.demoReviewInput('0.2.13', '1.4.0');
 ok(demo.pending[0].now === C.LOAD_LABEL.standard && demo.pending[0].after === C.LOAD_LABEL.fast && demo.loadLabel === C.LOAD_LABEL.fast, 'demo review: the standard → fast switch');
 
 /* 3 · the version line and the two-loads alert */

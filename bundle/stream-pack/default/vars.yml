@@ -33,10 +33,3 @@ PULSE_SOURCE_LABEL:
   value: "'(source)'"
   description: "Asset name used when no rule identifies a sender; the source is then watched as a single entity"
   tags: pulse
-PULSE_SAMPLE:
-  type: boolean
-  lib: custom
-  label: "Send samples to the Key Advisor"
-  value: "true"
-  description: "Send 3 truncated events per source every 15 minutes to the Pulse dataset so the app can suggest an asset key"
-  tags: pulse

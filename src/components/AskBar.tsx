@@ -6,6 +6,8 @@ import { useTimeScope } from '../scopeContext';
 import { runSearch, type Row } from '../lib/api';
 import { diagnose } from '../lib/model';
 import { complete, isChange, parseAsk, runQueryAction, systemPrompt, type Action } from '../lib/ai';
+import type { Inventory } from '../lib/inventory';
+import { matchesSender, resolveAskAsset, senderLabel } from '../lib/senderNames';
 import { ackOverride, alertsPlan, deployPlan, setOverride, type Step } from '../lib/deploy';
 import { hostOrigin } from '../lib/host';
 import { saveWindows } from '../lib/maintenance';
@@ -14,6 +16,11 @@ import { usePulse } from '../state';
 import { PlanRunner } from './PlanRunner';
 
 const SUGGESTIONS = ['Why are these senders missing?', 'Which source lost the most senders today?', 'Which P1 senders have no owner?', 'Watch all sources on group 04-2025'];
+
+const ctxSender = (asset: string, inv: Inventory) => {
+  const { label, received } = senderLabel(asset, inv);
+  return received ? `${label} (${received})` : asset;
+};
 
 export function AskBar({ initial, onClose }: { initial?: string; onClose?: () => void } = {}) {
   const { settings, ai, entities, sources, fleet, inventory, windows, setWindows, refresh } = usePulse();
@@ -26,23 +33,31 @@ export function AskBar({ initial, onClose }: { initial?: string; onClose?: () =>
   const [value, setValue] = useState(initial ?? '');
   useEffect(() => { if (initial) void ask(initial); }, []); // eslint-disable-line
 
+  // Display name or received name. The override is always stored under the received name.
+  const askAsset = (name: string, input?: string) =>
+    resolveAskAsset(name, fleet, inventory, input, (q, id, inv) => matchesSender(q, id, inv));
+
   function toSteps(a: Action): Step[] {
     switch (a.type) {
       case 'deploy': return deployPlan(a.group, a.inputs ?? [], settings);
       case 'install_alerts': return alertsPlan(settings, a.enabled !== false, undefined, [], { origin: hostOrigin(), base: window.CRIBL_BASE_PATH });
-      case 'mute': return [{ id: `mute-${a.asset}`, title: `Mute ${a.asset}`, detail: `${a.input}${a.days ? `, for ${a.days} day(s)` : ''}`, volatile: true,
-        run: async () => { await setOverride({ input: a.input, asset: a.asset, action: 'mute', max_gap_s: 0, note: a.note,
-          until: a.days ? new Date(Date.now() + a.days * 864e5).toISOString() : undefined }); return 'muted'; } }];
-      case 'unmute': return [{ id: `unmute-${a.asset}`, title: `Unmute ${a.asset}`, detail: a.input, volatile: true,
-        run: async () => { await setOverride({ input: a.input, asset: a.asset, remove: true }); return 'unmuted'; } }];
-      case 'ack': { const e = fleet.find((x) => x.asset === a.asset && (!a.input || x.input === a.input));
-        return e ? [{ id: `ack-${a.asset}`, title: `Acknowledge ${a.asset}`, detail: `${e.input} — ends when it sends again or after a day`, volatile: true,
+      case 'mute': { const asset = askAsset(a.asset, a.input); if (!asset) return [];
+        return [{ id: `mute-${asset}`, title: `Mute ${ctxSender(asset, inventory)}`, detail: `${a.input}${a.days ? `, for ${a.days} day(s)` : ''}`, volatile: true,
+          run: async () => { await setOverride({ input: a.input, asset, action: 'mute', max_gap_s: 0, note: a.note,
+            until: a.days ? new Date(Date.now() + a.days * 864e5).toISOString() : undefined }); return 'muted'; } }]; }
+      case 'unmute': { const asset = askAsset(a.asset, a.input); if (!asset) return [];
+        return [{ id: `unmute-${asset}`, title: `Unmute ${ctxSender(asset, inventory)}`, detail: a.input, volatile: true,
+          run: async () => { await setOverride({ input: a.input, asset, remove: true }); return 'unmuted'; } }]; }
+      case 'ack': { const asset = askAsset(a.asset, a.input);
+        const e = asset ? fleet.find((x) => x.asset === asset && (!a.input || x.input === a.input)) : undefined;
+        return e ? [{ id: `ack-${e.asset}`, title: `Acknowledge ${ctxSender(e.asset, inventory)}`, detail: `${e.input} — ends when it sends again or after a day`, volatile: true,
           run: async () => { await setOverride(ackOverride(e)); return 'acknowledged'; } }] : []; }
       case 'maintenance': { const start = Math.floor(Date.now() / 1000), end = start + Math.round((a.hours ?? 2) * 3600);
         return [{ id: `mw-${a.scope}`, title: `Maintenance window on ${a.scope}`, detail: `${a.hours ?? 2} h from now — ${a.reason ?? 'maintenance'}`, volatile: true,
           run: async () => { setWindows(await saveWindows([...windows, { id: crypto.randomUUID(), scope: a.scope, start, end, reason: a.reason ?? 'maintenance', created: new Date().toISOString() }])); return 'scheduled'; } }]; }
-      case 'threshold': return [{ id: `thr-${a.asset}`, title: `Tolerance ${a.max_gap_s}s for ${a.asset}`, detail: a.input, volatile: true,
-        run: async () => { await setOverride({ input: a.input, asset: a.asset, action: 'threshold', max_gap_s: a.max_gap_s }); return 'saved'; } }];
+      case 'threshold': { const asset = askAsset(a.asset, a.input); if (!asset) return [];
+        return [{ id: `thr-${asset}`, title: `Tolerance ${a.max_gap_s}s for ${ctxSender(asset, inventory)}`, detail: a.input, volatile: true,
+          run: async () => { await setOverride({ input: a.input, asset, action: 'threshold', max_gap_s: a.max_gap_s }); return 'saved'; } }]; }
       default: return [];
     }
   }
@@ -54,12 +69,12 @@ export function AskBar({ initial, onClose }: { initial?: string; onClose?: () =>
       const count = (s: string) => entities.filter((e) => e.state === s).length;
       const suspicious = fleet.filter((e) => e.state === 'missing' || e.state === 'late').slice(0, 30).map((e) => {
         const inv = inventory[e.asset];
-        return `${e.asset}@${e.input}(${e.group}) ${e.state} ${Math.round(e.silent_s / 60)}min crit=${inv?.criticality ? 'P' + inv.criticality : 'unset'} team=${inv?.team ?? 'unset'} why="${diagnose(e, fleet, settings.learning).short}"`;
+        return `${ctxSender(e.asset, inventory)}@${e.input}(${e.group}) ${e.state} ${Math.round(e.silent_s / 60)}min crit=${inv?.criticality ? 'P' + inv.criticality : 'unset'} team=${inv?.team ?? 'unset'} why="${diagnose(e, fleet, settings.learning, inventory).short}"`;
       }).join('; ');
-      const unowned = fleet.filter((e) => !inventory[e.asset]?.team).map((e) => e.asset);
+      const unowned = fleet.filter((e) => !inventory[e.asset]?.team).map((e) => ctxSender(e.asset, inventory));
       const ctx = `assets=${entities.length} ok=${count('ok')} late=${count('late')} delayed=${count('delayed')} missing=${count('missing')} acked=${count('acked')} maintenance=${count('maintenance')} learning=${count('learning')} muted=${count('muted')}; ` +
         `sources=${sources.map((s) => `${s.input}(${s.worker_group}) ${s.current}/${s.expected}`).join(', ')}; suspicious: ${suspicious || 'none'}; ` +
-        `inventory: ${Object.entries(inventory).slice(0, 60).map(([a, i]) => `${a}=P${i.criticality ?? '?'}/${i.team ?? '?'}`).join(', ') || 'empty'}; no owner: ${[...new Set(unowned)].slice(0, 40).join(', ') || 'none'}`;
+        `inventory: ${Object.entries(inventory).slice(0, 60).map(([a, i]) => `${ctxSender(a, inventory)}=P${i.criticality ?? '?'}/${i.team ?? '?'}`).join(', ') || 'empty'}; no owner: ${[...new Set(unowned)].slice(0, 40).join(', ') || 'none'}`;
       const r = parseAsk(await complete(ai, systemPrompt(settings, ctx, { label: rangeLabel(scope, Math.floor(Date.now() / 1000)), earliest: scope.earliest, latest: scope.latest }), q));
       setAnswer(r.answer);
       const query = r.actions.find((a) => a.type === 'query');

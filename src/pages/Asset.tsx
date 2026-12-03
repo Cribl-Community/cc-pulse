@@ -13,6 +13,7 @@ import { NEXT_CYCLE, type OverrideChange } from '../lib/overrideApply';
 import { rangePhrase, withRange } from '../lib/timescope';
 import { describeRule } from '../lib/identity';
 import { CRIT, critOf } from '../lib/inventory';
+import { senderLabel, senderPlain } from '../lib/senderNames';
 import { STATE_ORDER, diagnose, fmtDur, fmtPct, noEventsText, ruleTolerance } from '../lib/model';
 import { formatClock } from '../lib/timefmt';
 import { entitySeries, seriesEnd } from '../lib/series';
@@ -35,6 +36,9 @@ export function Asset() {
   const mine = useMemo(() => fleet.filter((e) => e.asset === asset).sort((a, b) => STATE_ORDER.indexOf(a.state) - STATE_ORDER.indexOf(b.state)), [fleet, asset]);
   const e = mine.find((x) => x.input === params.get('input') && (!params.get('group') || x.group === params.get('group'))) ?? mine[0];
   const info = inventory[asset];
+  const named = senderLabel(asset, inventory);
+  // Last crumb only: Page promotes it to the single heading and leaves it out of the trail.
+  const senderHeading = <>{named.label}{named.received ? <>{' '}<Text variant="body-xs-normal" color="subtle">{named.received}</Text></> : null}</>;
   const [win, setWin] = useState<'6' | '24'>('24');
   const [series, setSeries] = useState<number[]>();
   const [editing, setEditing] = useState(false);
@@ -52,12 +56,12 @@ export function Asset() {
     entitySeries(settings, e, span, bins).then(setSeries).catch(() => setSeries(new Array(bins).fill(0))); }, [e?.key, span]); // eslint-disable-line
   useEffect(() => { if (e) setTol(e.tolerance_s || 900); }, [e?.key, e?.tolerance_s]); // eslint-disable-line
 
-  if (!e) return (<Page timed crumbs={[{ label: 'Senders', to: '/senders' }, { label: asset }]} description={`Not seen ${phrase}`}>
+  if (!e) return (<Page timed crumbs={[{ label: 'Senders', to: '/senders' }, { label: senderHeading }]} description={`Not seen ${phrase}`}>
     <div className="span-12">{loading && !updatedAt ? <Skeleton /> : gap
       ? <EmptyState title={gap.title} description={gap.description} size="md">{gap.cta}</EmptyState>
-      : <EmptyState title={`${asset} has not sent anything ${phrase}`} description="It may have been retired, renamed, or Pulse is not deployed on its source." size="md" />}</div></Page>);
+      : <EmptyState title={`${senderPlain(asset, inventory)} has not sent anything ${phrase}`} description="It may have been retired, renamed, or Pulse is not deployed on its source." size="md" />}</div></Page>);
 
-  const why = diagnose(e, fleet, settings.learning);
+  const why = diagnose(e, fleet, settings.learning, inventory);
   const siblings = fleet.filter((x) => x.group === e.group && x.input === e.input && x.key !== e.key)
     .sort((a, b) => STATE_ORDER.indexOf(a.state) - STATE_ORDER.indexOf(b.state) || a.asset.localeCompare(b.asset));
   const health = ledger ? healthOf(e, ledger[e.key], hw) : undefined;
@@ -80,7 +84,7 @@ export function Asset() {
   }
 
   return (
-    <Page timed crumbs={[{ label: 'Worker groups', to: '/groups' }, { label: e.group, to: groupPath(e.group) }, { label: srcName(e.input), to: groupPath(e.group, e.input) }, { label: asset }]}
+    <Page timed crumbs={[{ label: 'Worker groups', to: '/groups' }, { label: e.group, to: groupPath(e.group) }, { label: srcName(e.input), to: groupPath(e.group, e.input) }, { label: senderHeading }]}
       description={[info?.team ?? 'No owner set', info?.environment, info?.location, info?.cluster ? `HA cluster ${info.cluster}` : ''].filter(Boolean).join(' · ')}
       actions={<div className="row">
         {e.state === 'missing' && <Button variant="secondary" size="sm" pending={busy === 'ack'} onClick={() => setConfirmAck(true)}>Acknowledge</Button>}
@@ -127,7 +131,7 @@ export function Asset() {
 
       <Section span={4} title="Same source" description={`${srcName(e.input)}${siblings.length > 12 ? `, 12 most urgent of ${siblings.length}` : ''}`}>
         {siblings.length ? <Table density="compact" appearance="flat" items={rowsOf(siblings.slice(0, 12).map((s) => ({ ...s, id: s.key })), ['asset', 'state', 'spark'])} visibleColumns={vis(['asset', 'state', 'spark'])}
-          columns={cols([{ id: 'asset', label: 'Sender', render: (v, s) => <Link className="lk" to={assetPath(s)}>{v}</Link> }, { id: 'state', label: 'State', render: (v) => <StateTag state={v} /> },
+          columns={cols([{ id: 'asset', label: 'Sender', render: (_, s) => { const sib = senderLabel(s.asset, inventory); return <><Link className="lk" to={assetPath(s)}>{sib.label}</Link>{sib.received ? <>{' '}<Text variant="body-xs-normal" color="subtle">{sib.received}</Text></> : null}</>; } }, { id: 'state', label: 'State', render: (v) => <StateTag state={v} /> },
             { id: 'spark', label: 'Activity', render: (_, s) => <ActivitySpark values={activity[s.key]} silentS={s.silent_s} width={90} height={20} /> }])} />
           : <Text color="subtle">The only sender on this source.</Text>}</Section>
 
@@ -138,14 +142,14 @@ export function Asset() {
           {e.overridden && <Button variant="tertiary" size="sm" pending={busy === 'reset'} onClick={() => void act('reset')}>Use the rule</Button>}</div>
       </div></Section>
 
-      {mine.length > 1 && <Section title={`${asset} sends to ${mine.length} sources`}>
+      {mine.length > 1 && <Section title={<>{named.label}{named.received ? <>{' '}<Text variant="body-xs-normal" color="subtle">{named.received}</Text></> : null}{` sends to ${mine.length} sources`}</>}>
         <Table density="compact" appearance="flat" items={rowsOf(mine.map((m) => ({ ...m, id: m.key })), ['input', 'group', 'state', 'silent_s', 'spark'])} visibleColumns={vis(['input', 'group', 'state', 'silent_s', 'spark'])}
           columns={cols([{ id: 'input', label: 'Source', render: (v, m) => <Link className="lk" to={assetPath(m)}>{v}</Link> }, { id: 'group', label: 'Worker group' },
             { id: 'state', label: 'State', render: (v) => <StateTag state={v} /> }, { id: 'silent_s', label: 'Silent', render: (v) => fmtDur(v) },
             { id: 'spark', label: 'Activity', render: (_, m) => <ActivitySpark values={activity[m.key]} silentS={m.silent_s} /> }])} /></Section>}
 
       <AssetInfoDrawer asset={asset} isOpen={editing} onClose={() => setEditing(false)} />
-      <Modal isOpen={confirmAck} title={`Acknowledge ${asset}?`} confirmButtonText="Acknowledge" onClose={() => setConfirmAck(false)} onConfirm={() => { setConfirmAck(false); void act('ack'); }}>
-        <Text>No more alerts for this silence. It ends on its own when {asset} sends again, or after a day. Pulse updates the lookup pulse_overrides.csv.</Text></Modal>
+      <Modal isOpen={confirmAck} title={`Acknowledge ${senderPlain(asset, inventory)}?`} confirmButtonText="Acknowledge" onClose={() => setConfirmAck(false)} onConfirm={() => { setConfirmAck(false); void act('ack'); }}>
+        <Text>No more alerts for this silence. It ends on its own when {senderPlain(asset, inventory)} sends again, or after a day. Pulse updates the lookup pulse_overrides.csv.</Text></Modal>
     </Page>);
 }

@@ -111,9 +111,15 @@ export const ALERT_COLUMNS: Record<RouteKind, { strings: string[]; numbers: stri
   },
 };
 
-/** Max rendered length of each string column (see the contract above). */
+/** Missing-sender label: the first 40 characters of the display name, "…" when it was longer, then
+ *  " (" + the received name + ")". The received name keeps its 32-character budget, so a long display
+ *  cannot cut it. lead_s (120) and others_s (160) are the budgets from before the label grew to fit 80
+ *  characters, so the Cribl source still fits in the headline and the others list is not cut to 48.
+ *  asset_s is 76, the whole label (40 + "…" + " (" + 32 + ")"). The JSON event holds both asset_s and
+ *  lead_s and was 996 characters at asset_s 32; 76 adds 44, and the 4 characters of slack under 1,000
+ *  do not cover it. incident_id_s is 100 (was 140) so the event is exactly 1,000. */
 export const ALERT_CAPS: Record<RouteKind, Record<string, number>> = {
-  missing: { incident_id_s: 140, asset_s: 32, asset_u: 96, input_s: 32, worker_group_s: 32, team_s: 32, others_s: 160, more_s: 200, lead_s: 120, msg_s: 240 },
+  missing: { incident_id_s: 100, asset_s: 76, asset_u: 96, input_s: 32, worker_group_s: 32, team_s: 32, others_s: 160, more_s: 200, lead_s: 120, msg_s: 240 },
   source_down: { incident_id_s: 140, input_s: 32, input_u: 96, worker_group_s: 32, teams_s: 48, missing_s: 160,more_s: 120, lead_s: 110, msg_s: 360 },
   digest: { input_s: 32, input_u: 96, worker_group_s: 32, teams_s: 48, missing_s: 160, signals_s: 60, more_s: 120 },
 };
@@ -182,7 +188,7 @@ export function runSummary(kind: RouteKind, again = false, base = ''): string {
   // The look-ahead lists read the already sanitized columns (asset_s, input_s), so the lists need no second san().
   if (kind === 'missing') {
     return `${lead}${slot}
-| extend others_s = ${nextList('asset_s', 9, 160)}
+| extend others_s = ${nextList('asset_s', 9, ALERT_CAPS.missing.others_s)}
 | extend more_s = iff(n_alerts > 1, substring(strcat("(+", tostring(n_alerts - 1), " more: ", others_s, ")"), 0, 200), "")${PAD_OUT}${cut}`;
   }
   // more_in is its own column: the org answers HTTP 500 to a strcat() that holds the whole next() list expression (probed 2026-11-28).
@@ -357,11 +363,11 @@ export function lifecycleColumns(kind: 'missing' | 'source_down', windowH: numbe
 | extend dur_min = ${min}
 | extend dur_t = iff(dur_min < 60, strcat(tostring(dur_min), " min"), strcat(tostring(round(dur_min / 60, 1)), " h"))
 | extend lead_s = substring(case(event == "resolved", strcat("Resolved: ", ${back}, " after ", dur_t),
-    event == "reminder", strcat("Reminder: ", ${who}, " still silent after ", dur_t),
-    event == "expired", strcat("Closed: ", ${who}, " left the ${windowH} h ${WIN}; Pulse stopped tracking it"),
-    ${opened}), 0, ${C.lead_s})
+event == "reminder", strcat("Reminder: ", ${who}, " still silent after ", dur_t),
+event == "expired", strcat("Closed: ", ${who}, " left the ${windowH} h ${WIN}; Pulse stopped tracking it"),
+${opened}), 0, ${C.lead_s})
 | extend msg_s = substring(case(event == "resolved", strcat(lead_s, " (P", ${crit}, " · ", ${team}, "). Incident started ", strftime(toint(opened_at), "%Y-%m-%dT%H:%M:%SZ"), "."),
-    event == "opened", strcat(lead_s, ${detail}), strcat(lead_s, ".")), 0, ${C.msg_s})`;
+event == "opened", strcat(lead_s, ${detail}), strcat(lead_s, ".")), 0, ${C.msg_s})`;
 }
 
 export function formatFor(targetType: string): 'slack' | 'text' | 'json' {

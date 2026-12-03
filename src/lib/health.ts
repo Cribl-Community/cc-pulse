@@ -270,13 +270,13 @@ export function healthChecks(input: HealthInput): HealthCheck[] {
 
   // ---- identity
   {
-    const id = 'identity.sources', t = 'Sender identity', sn = input.snapshot;
+    const id = 'identity.sources', t = 'Sender names', sn = input.snapshot;
     if (!sn) out.push(unknown(id, 'identity', t, 'no snapshot yet.'));
     else {
       const bad = sn.sources.filter((x) => { const h = sourceIdentity(x.assets).health; return h === 'weak' || h === 'source'; });
       out.push(bad.length
-        ? mk(id, 'identity', t, 'fail', `${bad.length} source${bad.length > 1 ? 's' : ''} Unreliable or Source only: ${bad.slice(0, 3).map((x) => x.name).join(', ')}.`, { label: 'Open Identity', to: '/identity' })
-        : mk(id, 'identity', t, 'ok', 'Every watched source is Identified or By source IP.'));
+        ? mk(id, 'identity', t, 'fail', `${bad.length} Cribl source${bad.length > 1 ? 's' : ''} Unreliable or One per source: ${bad.slice(0, 3).map((x) => x.name).join(', ')}.`, { label: 'Open Sender names', to: '/sender-names' })
+        : mk(id, 'identity', t, 'ok', 'Every watched Cribl source is Identified or By sender IP.'));
     }
   }
   return out;

@@ -1,6 +1,7 @@
 import type { Row } from './api';
 import type { Learning } from './settings';
 import type { Clusters, Inventory } from './inventory';
+import { senderLabel } from './senderNames';
 
 /* Typed view of the entity search rows + the "why" diagnosis shown on every level of the app.
    Suppressed states (maintenance, muted, acked, covered) always win over alarms, so a known cause never pages anyone. */
@@ -82,7 +83,13 @@ export type Diagnosis = { verdict: Verdict; headline: string; short: string; che
 const TOGETHER_S = 120; // stopped within 2 minutes of each other ⇒ probably one cause
 const sn = (input: string) => input.split(':')[1] ?? input; // "syslog:in_syslog:tcp" → "in_syslog"
 
-export function diagnose(e: Entity, all: Entity[], L: Learning): Diagnosis {
+export function diagnose(e: Entity, all: Entity[], L: Learning, inv: Inventory): Diagnosis {
+  // Sentences name neighbors by display name, with the received name in parentheses when they differ (D4 / D5).
+  const mention = (asset: string) => {
+    const named = senderLabel(asset, inv);
+    return named.received ? `${named.label} (${named.received})` : named.label;
+  };
+  const listed = (xs: Entity[]) => `${xs.slice(0, 3).map((x) => mention(x.asset)).join(', ')}${xs.length > 3 ? '…' : ''}`;
   const siblings = all.filter((x) => x.group === e.group && x.input === e.input && x.key !== e.key && isLive(x));
   const silentSib = siblings.filter((x) => x.raw === 'missing' || x.raw === 'late');
   const together = silentSib.filter((x) => Math.abs(x.last_seen - e.last_seen) <= TOGETHER_S);
@@ -104,7 +111,7 @@ export function diagnose(e: Entity, all: Entity[], L: Learning): Diagnosis {
   checks.push({ ok: isUp(e), text: silentTxt });
   const working = siblings.length - silentSib.length;
   if (siblings.length) checks.push({ ok: working > 0, text: working > 0 ? `Source ${sn(e.input)} still receives from ${working} other sender${working > 1 ? 's' : ''}` : `No other sender on ${sn(e.input)} is sending either` });
-  if (together.length) checks.push({ ok: false, text: `${together.length} other sender${together.length > 1 ? 's' : ''} on ${sn(e.input)} stopped within 2 min of this one (${together.slice(0, 3).map((x) => x.asset).join(', ')}${together.length > 3 ? '…' : ''})` });
+  if (together.length) checks.push({ ok: false, text: `${together.length} other sender${together.length > 1 ? 's' : ''} on ${sn(e.input)} stopped within 2 min of this one (${listed(together)})` });
   checks.push({ ok: deadSources.length <= 1, text: deadSources.length > 1 ? `${deadSources.length} sources in ${e.group} have gone fully silent — group-wide` : `Other sources in ${e.group} are sending` });
   if (peers.length) { const up = peers.filter(isUp).length; checks.push({ ok: up > 0, text: `HA cluster ${e.cluster}: ${up} of ${peers.length} other member${peers.length > 1 ? 's' : ''} sending` }); }
   if (e.max_lag_s > 0 || e.lag_now_s > 0) checks.push({ ok: e.lag_now_s <= L.LAG_MAX, text: e.lag_now_s <= L.LAG_MAX ? `Event lag normal (now ${fmtDur(e.lag_now_s)}, worst ${fmtDur(e.max_lag_s)} in the loaded window)` : `Events arrive ${fmtDur(e.lag_now_s)} after they happened — data is late, not lost` });
@@ -124,7 +131,7 @@ export function diagnose(e: Entity, all: Entity[], L: Learning): Diagnosis {
   if (siblings.length && working === 0) return { verdict: 'source', short: `whole source ${sn(e.input)} silent`,
     headline: `Nothing on ${sn(e.input)} is arriving. The Cribl source itself (port, TLS, token, upstream forwarder) is the likely cause, not this host.`, checks, together };
   if (together.length) return { verdict: 'shared', short: `stopped with ${together.length} other${together.length > 1 ? 's' : ''} on ${sn(e.input)}`,
-    headline: `Stopped together with ${together.map((x) => x.asset).slice(0, 3).join(', ')}${together.length > 3 ? '…' : ''}; the rest of ${sn(e.input)} is fine. Look for a shared cause — a deploy, a network segment, a common forwarder.`, checks, together };
+    headline: `Stopped together with ${listed(together)}; the rest of ${sn(e.input)} is fine. Look for a shared cause — a deploy, a network segment, a common forwarder.`, checks, together };
   return { verdict: 'host', short: e.state === 'late' ? `${pct}% of tolerance, alerts at ${fmtDur(e.tolerance_s)}` : 'only this sender is silent',
     headline: e.state === 'late' ? `Quieter than usual: ${pct}% of its tolerance. It alerts if still silent at ${fmtDur(e.tolerance_s)}.`
       : `Only this sender stopped; ${sn(e.input)} is receiving from the others. Look at the host — agent, service, local config, disk.`, checks, together };

@@ -31,7 +31,7 @@ export const AssetLink = ({ e, children }: { e: Pick<Entity, 'asset' | 'input' |
 /** "syslog:in_syslog:tcp" → "in_syslog": the id people recognise from the Sources page. */
 export const srcName = (input: string) => input.split(':')[1] ?? input;
 
-export type Crumb = { label: string; to?: string };
+export type Crumb = { label: ReactNode; to?: string };
 export type PageTab = { key: string; name: string };
 export type PageProps = {
   /** Page title, drawn at heading size. Defaults to the last crumb. */
@@ -250,8 +250,10 @@ export type QuestionProps = {
   unit?: ReactNode;
   /** Range series for the sparkline (Pulse Spark). */
   spark?: number[];
-  /** The top item, drawn as a Tag. */
+  /** The top item, drawn as a Tag. For a sender this is `senderLabel().label`. */
   top?: string;
+  /** Received name beside the tag, only when a display name differs from it. */
+  topReceived?: string;
   /** The drill the View button opens (a filtered list or a tab). */
   to: string;
   span?: number;
@@ -259,7 +261,7 @@ export type QuestionProps = {
 };
 
 /** Hook-free Question markup; `onView` runs when View is clicked. */
-export function QuestionView({ question, value, unit, spark, top, to, span = 4, loading, onView, phrase = 'in range' }: QuestionProps & { onView: (to: string) => void; phrase?: string }) {
+export function QuestionView({ question, value, unit, spark, top, topReceived, to, span = 4, loading, onView, phrase = 'in range' }: QuestionProps & { onView: (to: string) => void; phrase?: string }) {
   return (<div className={`question span-${span}`}>
     <span className="question-title"><Text variant="body-md-semibold">{question}</Text></span>
     {loading ? <Skeleton title={false} paragraph={{ rows: 1 }} /> : (<>
@@ -268,7 +270,7 @@ export function QuestionView({ question, value, unit, spark, top, to, span = 4, 
         <span className="question-spark"><Spark values={spark} label={typeof question === 'string' ? `${question} — ${phrase}` : undefined} /></span>
       </span>
       <span className="question-foot">
-        <span className="question-top">{top ? <Tag size="sm" color="default">{top}</Tag> : null}</span>
+        <span className="question-top">{top ? <Tag size="sm" color="default">{top}</Tag> : null}{top && topReceived ? <Text variant="body-xs-normal" color="subtle">{topReceived}</Text> : null}</span>
         <Button variant="secondary" size="sm" onClick={() => onView(to)}>View</Button>
       </span>
     </>)}

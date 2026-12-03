@@ -141,9 +141,9 @@ const DS = 'pulse_metrics_pq';
 const DEST = 'pulse_lake_pq';
 const fixture = {
   groups: [{ id: 'prod-us', workerCount: 2 }],
-  packs: { 'prod-us': [{ id: 'cribl-pulse', version: '1.3.0' }] },
+  packs: { 'prod-us': [{ id: 'cribl-pulse', version: '1.4.0' }] },
   inputs: { 'prod-us': [{ id: 'a', type: 'syslog' }, { id: 'b', type: 'syslog' }] },
-  kv: { 'deployments/prod-us': { group: 'prod-us', inputs: ['syslog:a'], filter: '', at: '2026-11-01T00:00:00Z', pack: '1.3.0', dataset: DS, destination: DEST } },
+  kv: { 'deployments/prod-us': { group: 'prod-us', inputs: ['syslog:a'], filter: '', at: '2026-11-01T00:00:00Z', pack: '1.4.0', dataset: DS, destination: DEST } },
 };
 const pulse = {
   settings: { dataset: DS, destination: DEST, routeFilter: 'true', rollup: 'off', refresh: '5m', notify: { targets: ['slack_noc'], email: '', routes: [] }, learning: LEARN, searchLoad: 'hourly', searchLoadChosenAt: '2026-01-01T00:00:00.000Z' },

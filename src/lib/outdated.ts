@@ -3,7 +3,7 @@
 import { ROLL_CALL_MESSAGE, savedSearches } from './kql';
 import { classify, hashOf, type DriftObject, type DriftRow, type DriftStatus, type SearchManifest } from './drift';
 import { derivedBuilders, overridesTable, savedBodyFor, type Override } from './deploy';
-import { inventoryTable, type ClassRule, type Clusters, type Inventory } from './inventory';
+import { inventoryTable, namesTable, type ClassRule, type Clusters, type Inventory } from './inventory';
 import { windowsTable, type Window } from './maintenance';
 import { lookupCsv } from './lookupCsv';
 import { defaultSearchId, defaultTargetOrder, isRouteNotification, notificationsFor, rollCallNotifications, routeSearchId, routesFor, routingMode,
@@ -130,6 +130,7 @@ export function desiredLookups(src: LookupSources, nowMs = Date.now()): DriftObj
   return [
     { kind: 'lookup', id: 'pulse_overrides.csv', body: csv(overridesTable(src.overrides ?? [], nowMs)) },
     { kind: 'lookup', id: 'pulse_assets.csv', body: csv(inventoryTable(src.inventory ?? {}, src.clusters ?? {}, src.rules ?? [])) },
+    { kind: 'lookup', id: 'pulse_names.csv', body: csv(namesTable(src.inventory ?? {})) },
     { kind: 'lookup', id: 'pulse_maintenance.csv', body: csv(windowsTable(src.windows ?? [], Math.floor(nowMs / 1000))) },
   ];
 }

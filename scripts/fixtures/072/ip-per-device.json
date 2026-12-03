@@ -1,0 +1,170 @@
+[
+ {
+  "raw": "CEF:0|Vendor|FW|1.0|100|conn|3|src=172.16.1.9 dst=8.8.8.8 dvchost=fw-lyon-01 act=allow",
+  "fields": {
+   "host": "10.0.0.1"
+  },
+  "src_ip": "10.0.0.1"
+ },
+ {
+  "raw": "CEF:0|Vendor|FW|1.0|100|conn|3|src=172.16.2.9 dst=8.8.8.8 dvchost=fw-lyon-02 act=allow",
+  "fields": {
+   "host": "10.0.0.2"
+  },
+  "src_ip": "10.0.0.2"
+ },
+ {
+  "raw": "CEF:0|Vendor|FW|1.0|100|conn|3|src=172.16.3.9 dst=8.8.8.8 dvchost=fw-lyon-03 act=allow",
+  "fields": {
+   "host": "10.0.0.3"
+  },
+  "src_ip": "10.0.0.3"
+ },
+ {
+  "raw": "CEF:0|Vendor|FW|1.0|100|conn|3|src=172.16.4.9 dst=8.8.8.8 dvchost=fw-lyon-04 act=allow",
+  "fields": {
+   "host": "10.0.0.4"
+  },
+  "src_ip": "10.0.0.4"
+ },
+ {
+  "raw": "CEF:0|Vendor|FW|1.0|100|conn|3|src=172.16.5.9 dst=8.8.8.8 dvchost=fw-lyon-05 act=allow",
+  "fields": {
+   "host": "10.0.0.5"
+  },
+  "src_ip": "10.0.0.5"
+ },
+ {
+  "raw": "CEF:0|Vendor|FW|1.0|100|conn|3|src=172.16.6.9 dst=8.8.8.8 dvchost=fw-lyon-06 act=allow",
+  "fields": {
+   "host": "10.0.0.6"
+  },
+  "src_ip": "10.0.0.6"
+ },
+ {
+  "raw": "CEF:0|Vendor|FW|1.0|100|conn|3|src=172.16.7.9 dst=8.8.8.8 dvchost=fw-lyon-07 act=allow",
+  "fields": {
+   "host": "10.0.0.7"
+  },
+  "src_ip": "10.0.0.7"
+ },
+ {
+  "raw": "CEF:0|Vendor|FW|1.0|100|conn|3|src=172.16.8.9 dst=8.8.8.8 dvchost=fw-lyon-08 act=allow",
+  "fields": {
+   "host": "10.0.0.8"
+  },
+  "src_ip": "10.0.0.8"
+ },
+ {
+  "raw": "CEF:0|Vendor|FW|1.0|100|conn|3|src=172.16.9.9 dst=8.8.8.8 dvchost=fw-lyon-09 act=allow",
+  "fields": {
+   "host": "10.0.0.9"
+  },
+  "src_ip": "10.0.0.9"
+ },
+ {
+  "raw": "CEF:0|Vendor|FW|1.0|100|conn|3|src=172.16.10.9 dst=8.8.8.8 dvchost=fw-lyon-10 act=allow",
+  "fields": {
+   "host": "10.0.0.10"
+  },
+  "src_ip": "10.0.0.10"
+ },
+ {
+  "raw": "CEF:0|Vendor|FW|1.0|100|conn|3|src=172.16.11.9 dst=8.8.8.8 dvchost=fw-lyon-11 act=allow",
+  "fields": {
+   "host": "10.0.0.11"
+  },
+  "src_ip": "10.0.0.11"
+ },
+ {
+  "raw": "CEF:0|Vendor|FW|1.0|100|conn|3|src=172.16.12.9 dst=8.8.8.8 dvchost=fw-lyon-12 act=allow",
+  "fields": {
+   "host": "10.0.0.12"
+  },
+  "src_ip": "10.0.0.12"
+ },
+ {
+  "raw": "CEF:0|Vendor|FW|1.0|100|conn|3|src=172.16.1.9 dst=8.8.8.8 dvchost=fw-lyon-01 act=allow",
+  "fields": {
+   "host": "10.0.0.1"
+  },
+  "src_ip": "10.0.0.1"
+ },
+ {
+  "raw": "CEF:0|Vendor|FW|1.0|100|conn|3|src=172.16.2.9 dst=8.8.8.8 dvchost=fw-lyon-02 act=allow",
+  "fields": {
+   "host": "10.0.0.2"
+  },
+  "src_ip": "10.0.0.2"
+ },
+ {
+  "raw": "CEF:0|Vendor|FW|1.0|100|conn|3|src=172.16.3.9 dst=8.8.8.8 dvchost=fw-lyon-03 act=allow",
+  "fields": {
+   "host": "10.0.0.3"
+  },
+  "src_ip": "10.0.0.3"
+ },
+ {
+  "raw": "CEF:0|Vendor|FW|1.0|100|conn|3|src=172.16.4.9 dst=8.8.8.8 dvchost=fw-lyon-04 act=allow",
+  "fields": {
+   "host": "10.0.0.4"
+  },
+  "src_ip": "10.0.0.4"
+ },
+ {
+  "raw": "CEF:0|Vendor|FW|1.0|100|conn|3|src=172.16.5.9 dst=8.8.8.8 dvchost=fw-lyon-05 act=allow",
+  "fields": {
+   "host": "10.0.0.5"
+  },
+  "src_ip": "10.0.0.5"
+ },
+ {
+  "raw": "CEF:0|Vendor|FW|1.0|100|conn|3|src=172.16.6.9 dst=8.8.8.8 dvchost=fw-lyon-06 act=allow",
+  "fields": {
+   "host": "10.0.0.6"
+  },
+  "src_ip": "10.0.0.6"
+ },
+ {
+  "raw": "CEF:0|Vendor|FW|1.0|100|conn|3|src=172.16.7.9 dst=8.8.8.8 dvchost=fw-lyon-07 act=allow",
+  "fields": {
+   "host": "10.0.0.7"
+  },
+  "src_ip": "10.0.0.7"
+ },
+ {
+  "raw": "CEF:0|Vendor|FW|1.0|100|conn|3|src=172.16.8.9 dst=8.8.8.8 dvchost=fw-lyon-08 act=allow",
+  "fields": {
+   "host": "10.0.0.8"
+  },
+  "src_ip": "10.0.0.8"
+ },
+ {
+  "raw": "CEF:0|Vendor|FW|1.0|100|conn|3|src=172.16.9.9 dst=8.8.8.8 dvchost=fw-lyon-09 act=allow",
+  "fields": {
+   "host": "10.0.0.9"
+  },
+  "src_ip": "10.0.0.9"
+ },
+ {
+  "raw": "CEF:0|Vendor|FW|1.0|100|conn|3|src=172.16.10.9 dst=8.8.8.8 dvchost=fw-lyon-10 act=allow",
+  "fields": {
+   "host": "10.0.0.10"
+  },
+  "src_ip": "10.0.0.10"
+ },
+ {
+  "raw": "CEF:0|Vendor|FW|1.0|100|conn|3|src=172.16.11.9 dst=8.8.8.8 dvchost=fw-lyon-11 act=allow",
+  "fields": {
+   "host": "10.0.0.11"
+  },
+  "src_ip": "10.0.0.11"
+ },
+ {
+  "raw": "CEF:0|Vendor|FW|1.0|100|conn|3|src=172.16.12.9 dst=8.8.8.8 dvchost=fw-lyon-12 act=allow",
+  "fields": {
+   "host": "10.0.0.12"
+  },
+  "src_ip": "10.0.0.12"
+ }
+]

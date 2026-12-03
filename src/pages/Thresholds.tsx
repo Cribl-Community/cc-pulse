@@ -4,6 +4,7 @@ import { Alert, Button, EmptyState, SelectField, Skeleton, Text } from '@capra/c
 import { GapReplay, ToleranceScatter, alertsFor, gapsFrom, useLabPoints, type Gap, type Rule } from '../components/charts';
 import { AssetLink, Page, Section, StateTag } from '../components/ui';
 import { critOf } from '../lib/inventory';
+import { senderLabel } from '../lib/senderNames';
 import { useLiveRule } from '../lib/liveRule';
 import { fmtDur, type AssetState } from '../lib/model';
 import { entitySeries, seriesEnd } from '../lib/series';
@@ -61,6 +62,7 @@ export function Thresholds() {
     const s = { ...settings, learning: { ...settings.learning, ...rule } }; setSettings(s); await saveSettings(s); setSaved(true);
   }
   const selGaps = sel && gaps[sel.e.key];
+  const selNamed = sel ? senderLabel(sel.e.asset, inventory) : undefined;
 
   return (
     <Page crumbs={[{ label: 'Thresholds' }]} sub="Preview the effect of a rule before it goes live — nothing changes until you save"
@@ -79,7 +81,7 @@ export function Thresholds() {
       </div></Section>
 
       <Section span={6} title="Every sender against the rule" error={error} onRetry={refresh} description="log scales · above the red line = missing · click a dot to replay it" action={<div className="legend"><span><i className="d-missing" />missing</span><span><i className="d-late" />late</span><span><i className="d-ok" />ok</span><span><i className="lg-live" />live rule</span></div>}>{loading && !updatedAt ? <Skeleton /> : points.length
-          ? <ToleranceScatter points={points} rule={rule} live={live} selected={sel?.e.key} onSelect={(k) => setParams({ asset: k })} />
+          ? <ToleranceScatter points={points} rule={rule} live={live} selected={sel?.e.key} onSelect={(k) => setParams({ asset: k })} inventory={inventory} />
           : <EmptyState title="Nothing to tune yet" description="Senders appear here once they leave the learning phase." size="md" />}</Section>
 
       <div className="span-3 stack"><Section title="Impact vs live"><div className="impact">
@@ -91,10 +93,11 @@ export function Thresholds() {
             {replayAll && replayAll.done < replayAll.total ? `Replaying ${replayAll.done}/${replayAll.total}…` : 'Replay all senders'}</Button>}</div>
       </div></Section>
         <Section title="Changes state">
-          {changed.length ? <div className="changes">{changed.map((p) => <div key={p.e.key} className="change"><AssetLink e={p.e} /><span className="row"><StateTag state={p.now} />→<StateTag state={p.next} /></span></div>)}</div>
+          {changed.length ? <div className="changes">{changed.map((p) => { const { label, received } = senderLabel(p.e.asset, inventory);
+            return <div key={p.e.key} className="change"><AssetLink e={p.e}>{label}</AssetLink>{received ? <Text variant="body-xs-normal" color="subtle">{received}</Text> : null}<span className="row"><StateTag state={p.now} />→<StateTag state={p.next} /></span></div>; })}</div>
             : <Text color="subtle">{dirty ? 'No sender changes state right now.' : 'Move a slider to preview.'}</Text>}</Section></div>
 
-      {sel && <Section span={12} title={`Replay · ${sel.e.asset}`} description={`every silence longer than 2 min ${phrase} — bar width = how long, height = log scale`} action={<>{selGaps && <Text>would alert <b>{alertsFor(selGaps, sel.tol)}×</b> <Text color="subtle">(live rule {alertsFor(selGaps, sel.liveTol)}×)</Text></Text>}</>}>{selGaps ? <GapReplay gaps={selGaps} end={seriesEnd(60)} tol={sel.tol} liveTol={sel.liveTol} /> : <Skeleton />}
+      {sel && selNamed && <Section span={12} title={`Replay · ${selNamed.label}`} description={`${selNamed.received ? `${selNamed.received} · ` : ''}every silence longer than 2 min ${phrase} — bar width = how long, height = log scale`} action={<>{selGaps && <Text>would alert <b>{alertsFor(selGaps, sel.tol)}×</b> <Text color="subtle">(live rule {alertsFor(selGaps, sel.liveTol)}×)</Text></Text>}</>}>{selGaps ? <GapReplay gaps={selGaps} end={seriesEnd(60)} tol={sel.tol} liveTol={sel.liveTol} /> : <Skeleton />}
           <Text variant="body-xs-normal" color="subtle">Learned gap {fmtDur(sel.e.gap_s)} → tolerance {fmtDur(sel.tol)}{sel.e.overridden ? ' (per-sender override — the rule does not apply)' : ''}. Pick another sender by clicking its dot.</Text>
         </Section>}
     </Page>);

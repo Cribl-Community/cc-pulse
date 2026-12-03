@@ -2,7 +2,7 @@
 import type { HealthCheck, HealthLane, HealthStatus } from './health';
 
 export const LANES: HealthLane[] = ['stream', 'lake', 'search', 'alerts', 'identity'];
-export const LANE_LABEL: Record<HealthLane, string> = { stream: 'Stream', lake: 'Lake', search: 'Search', alerts: 'Alerts', identity: 'Identity' };
+export const LANE_LABEL: Record<HealthLane, string> = { stream: 'Stream', lake: 'Lake', search: 'Search', alerts: 'Alerts', identity: 'Sender names' };
 export const STATUS_LABEL: Record<HealthStatus, string> = { ok: 'OK', warn: 'Warning', fail: 'Problem', unknown: 'Not checked' };
 
 const SEVERITY: Record<HealthStatus, number> = { fail: 3, warn: 2, unknown: 1, ok: 0 };

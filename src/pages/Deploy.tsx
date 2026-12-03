@@ -151,7 +151,7 @@ export function Deploy({ group: fixedGroup, embedded }: DeployProps = {}) {
           <Checkbox checked={full} onChange={() => setFull((f) => !f)}>{'Full re-deploy (pack, dataset and destination too)'}</Checkbox>}
         <div className="stack-sm"><Text variant="body-sm-semibold">What Pulse watches on these sources</Text>
           <div className="row wrap"><Tag color="accent">Missing sender</Tag><Tag color="accent">Collective silence</Tag><Tag color="accent">Delayed data</Tag><Tag color="accent">Low volume</Tag><Tag color="accent">Clock ahead</Tag></div>
-          <Text variant="body-xs-normal" color="subtle">{`Pack ${PACK_ID} ${PACK_VERSION} also names senders when the host field is missing, and sends a few samples per source every 15 minutes for the Key Advisor on the Identity page.`}</Text></div>
+          <Text variant="body-xs-normal" color="subtle">{`Pack ${PACK_ID} ${PACK_VERSION} also names senders when the host field is missing. The Key Advisor on the Sender names page reads a live capture from the group.`}</Text></div>
       </div></Section>
       <div className={embedded ? 'span-12' : 'span-7'}><PlanRunner key={`${activeGroup}|${dataset}|${mode}|${picked.join(',')}|${full}`} title={`2 · Plan for ${activeGroup ?? '…'}`} steps={steps} onDone={() => void refresh()} /></div>
   </>);

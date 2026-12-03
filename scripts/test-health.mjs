@@ -16,8 +16,8 @@ const now = Date.parse('2026-11-25T10:00:00Z');
 const ago = (m) => now - m * 60000;
 const data = (d) => ({ data: d });
 const good = {
-  nowMs: now, groups: [{ id: 'g1', deployed: true }], bundledPackVersion: '1.3.0',
-  packs: data({ g1: '1.3.0' }),
+  nowMs: now, groups: [{ id: 'g1', deployed: true }], bundledPackVersion: '1.4.0',
+  packs: data({ g1: '1.4.0' }),
   routes: { g1: data([{ id: 'pulse_observer', final: false }, { id: 'default' }]) },
   dests: { g1: data({ dataset: 'pulse_metrics' }) },
   datasets: data(['pulse_metrics', 'pulse_metrics_5m']), rollupMode: true,
@@ -56,7 +56,7 @@ ok(st(w({ dests: { g1: data(null) } }), 'stream.dest') === 'fail', 'dest missing
 ok(st(w({ dests: { g1: data({ dataset: 'other' }) } }), 'stream.dest') === 'fail', 'dest other dataset → fail');
 // R3: a group never deployed to is not watched — pack, route and destination all honour `deployed`.
 {
-  const und = H.healthChecks(w({ groups: [{ id: 'g1', deployed: true }, { id: 'g2', deployed: false }], packs: data({ g1: '1.3.0', g2: null }),
+  const und = H.healthChecks(w({ groups: [{ id: 'g1', deployed: true }, { id: 'g2', deployed: false }], packs: data({ g1: '1.4.0', g2: null }),
     routes: { g1: good.routes.g1, g2: data([]) }, dests: { g1: good.dests.g1, g2: data(null) } }));
   const g2 = (k) => und.find((c) => c.id === `stream.${k}.g2`);
   ok(['pack', 'route', 'dest'].every((k) => g2(k)?.status === 'ok'), 'undeployed group: pack, route, dest are not Problems');
@@ -111,7 +111,7 @@ ok(st(src([{ asset: '(source)', key_src: 'none' }]), 'identity.sources') === 'fa
 ok(st(src([{ asset: '10.0.0.1', key_src: 'ip' }, { asset: '10.0.0.2', key_src: 'ip' }]), 'identity.sources') === 'ok', 'by source IP → ok');
 // R5: the Unreliable-names fix opens Identity / Key Advisor, not a route App.tsx lacks.
 const idFix = get(src([{ asset: '(source)', key_src: 'none' }]), 'identity.sources').fix;
-ok(idFix?.to === '/identity' && idFix?.label === 'Open Identity', `identity fix → Open Identity /identity (got ${JSON.stringify(idFix)})`);
+ok(idFix?.to === '/sender-names' && idFix?.label === 'Open Sender names', `identity fix → Open Sender names /sender-names (got ${JSON.stringify(idFix)})`);
 
 // R5: every fix link resolves to a real route in App.tsx (the `*` catch-all, which redirects to /, does not count).
 {

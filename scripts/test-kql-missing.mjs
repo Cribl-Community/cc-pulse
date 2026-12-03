@@ -22,7 +22,7 @@ t('n_alerts is the row count of the run (a one-row count joined on a constant, n
 // Spec 030 F5: the only join is the leftanti against the alert's own earlier runs.
 t('one sort only (two blocking stages fail a notified search; spec 056)', (q.match(/\| sort by/g) ?? []).length === 1 && !/eventstats/.test(q));
 t('others = the next 9 assets in slot order', /\| sort by __pad asc, ev_rank asc, criticality asc, incident_id asc\n\| extend slot = row_number\(0\)\n\| extend others_s = /.test(q) && q.includes('next(asset_s, 9, "")') && !q.includes('next(asset_s, 10'));
-t('others trimmed to 160 chars', /extend others_s = substring\(.*, 0, 160\)/.test(q));
+t('others trimmed with substring', /extend others_s = substring\(.*, 0, \d+\)/.test(q));
 for (const c of ['severity', 'asset_s', 'asset_u', 'input_s', 'worker_group_s', 'team_s', 'others_s', 'more_s'])
   t(`column ${c}`, new RegExp(`\\b${c} = `).test(q));
 t('sanitizer replaces quote, backslash, control chars', q.includes(String.raw`@'["\\<>|\x00-\x1f]'`));
@@ -43,6 +43,7 @@ for (const id of ['pulse_alert_source_down', 'pulse_source_digest']) {
 }
 execFileSync(join(root, 'node_modules/.bin/esbuild'), [join(root, 'src/lib/routes.ts'), '--bundle', '--format=esm', '--platform=neutral', `--outfile=${join(tmp, 'r.mjs')}`, '--log-level=error'], { stdio: 'pipe' });
 const RT = await import(join(tmp, 'r.mjs'));
+t('others trimmed to the missing others_s cap', q.includes(`extend others_s = substring(replace_regex(strcat_delim(", ", next(asset_s, 1, ""), next(asset_s, 2, ""), next(asset_s, 3, ""), next(asset_s, 4, ""), next(asset_s, 5, ""), next(asset_s, 6, ""), next(asset_s, 7, ""), next(asset_s, 8, ""), next(asset_s, 9, "")), @'(, )+$', ""), 0, ${RT.ALERT_CAPS.missing.others_s})`));
 t('routeCondition missing unchanged', RT.routeCondition({ maxCriticality: 2, team: 'a' }) === 'toint(criticality) <= 2 and team == "a"');
 t('routeCondition source_down uses crit_min and teams_j', RT.routeCondition({ maxCriticality: 2, team: 'a' }, 'source_down') === 'toint(crit_min) <= 2 and teams_j contains_cs ",a,"');
 t('routeCondition digest uses crit_min and teams', RT.routeCondition({ maxCriticality: 1, input: 'x' }, 'digest') === 'toint(crit_min) <= 1 and input == "x"');

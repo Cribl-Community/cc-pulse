@@ -5,6 +5,8 @@ import { getChartTheme } from '@capra/theme/visualizations';
 import { installThemeBridge, type HostTheme } from '../host-theme';
 import { STATE_LABEL, STATE_ORDER, byUrgency, fmtDur, type AssetState, type Entity } from '../lib/model';
 import type { FleetPoint } from '../state';
+import type { Inventory } from '../lib/inventory';
+import { senderLabel } from '../lib/senderNames';
 import { assetPath, srcName } from './ui';
 import { formatClock } from '../lib/timefmt';
 import { useTimeScope } from '../scopeContext';
@@ -71,7 +73,7 @@ export function FleetHeartbeat({ points }: { points: FleetPoint[] }) {
 }
 
 /** Every asset as a tile, grouped by worker group then source. Click a tile to open the asset. */
-export function TileWall({ fleet, groups }: { fleet: Entity[]; groups?: string[] }) {
+export function TileWall({ fleet, groups, inventory = {} }: { fleet: Entity[]; groups?: string[]; inventory?: Inventory }) {
   const ref = useRef<HTMLDivElement>(null);
   const [hov, setHov] = useState<{ e: Entity; x: number; y: number }>();
   const gs = groups ?? [...new Set(fleet.map((e) => e.group))].sort();
@@ -85,12 +87,14 @@ export function TileWall({ fleet, groups }: { fleet: Entity[]; groups?: string[]
             const cols = Math.min(14, Math.max(3, Math.ceil(Math.sqrt(l.length * 2.2))));
             return (<div key={s} className="wall-src"><span className="wall-src-name" title={s}>{srcName(s)}</span>
               <div className="tiles" style={{ gridTemplateColumns: `repeat(${cols}, ${tile}px)` }}>
-                {l.map((e) => <Link key={e.key} to={assetPath(e)} className={`tile st-${e.state}`} aria-label={`${e.asset}: ${STATE_LABEL[e.state]}`}
-                  onPointerMove={(ev) => { const r = ref.current!.getBoundingClientRect(); setHov({ e, x: Math.min(ev.clientX - r.left + 14, r.width - 230), y: ev.clientY - r.top + 14 }); }}
-                  onFocus={() => setHov(undefined)} />)}
+                {l.map((e) => { const { label, received } = senderLabel(e.asset, inventory);
+                  return <Link key={e.key} to={assetPath(e)} className={`tile st-${e.state}`} aria-label={`${label}${received ? ` (${received})` : ''}: ${STATE_LABEL[e.state]}`}
+                    onPointerMove={(ev) => { const r = ref.current!.getBoundingClientRect(); setHov({ e, x: Math.min(ev.clientX - r.left + 14, r.width - 230), y: ev.clientY - r.top + 14 }); }}
+                    onFocus={() => setHov(undefined)} />; })}
               </div></div>); })}</div></div>); })}
-      {hov && <div className="c-tip" style={{ left: hov.x, top: hov.y }}>
-        <b>{hov.e.asset}</b> · {STATE_LABEL[hov.e.state]}<br /><span className="muted">{srcName(hov.e.input)}</span> · silent {fmtDur(hov.e.silent_s)} of {fmtDur(hov.e.tolerance_s)}</div>}
+      {hov && (() => { const { label, received } = senderLabel(hov.e.asset, inventory);
+        return <div className="c-tip" style={{ left: hov.x, top: hov.y }}>
+          <b>{label}</b>{received ? <>{' '}<Text variant="body-xs-normal" color="subtle">{received}</Text></> : null} · {STATE_LABEL[hov.e.state]}<br /><span className="muted">{srcName(hov.e.input)}</span> · silent {fmtDur(hov.e.silent_s)} of {fmtDur(hov.e.tolerance_s)}</div>; })()}
     </div>);
 }
 

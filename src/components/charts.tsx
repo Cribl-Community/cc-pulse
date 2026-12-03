@@ -1,6 +1,9 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { Text } from '@capra/core';
 import { fmtDur, stateFor, type AssetState, type Entity } from '../lib/model';
+import type { Inventory } from '../lib/inventory';
+import { senderLabel } from '../lib/senderNames';
 import { StateTag, assetPath } from './ui';
 import { formatClock } from '../lib/timefmt';
 import { useTimeScope } from '../scopeContext';
@@ -14,6 +17,11 @@ function Tip({ x, y, children }: { x: number; y: number; children: ReactNode }) 
   return <div className="c-tip" style={{ left: x, top: y }}>{children}</div>;
 }
 /** Tracks the pointer inside a wrapper so a tooltip can sit next to it. */
+function SenderTip({ asset, inv }: { asset: string; inv: Inventory }) {
+  const { label, received } = senderLabel(asset, inv);
+  return <><b>{label}</b>{received ? <>{' '}<Text variant="body-xs-normal" color="subtle">{received}</Text></> : null}</>;
+}
+
 function useHover<T>() {
   const ref = useRef<HTMLDivElement>(null);
   const [h, setH] = useState<{ x: number; y: number; d: T }>();
@@ -61,23 +69,24 @@ export function ActivityChart({ values, span, end, tolerance }: { values: number
 }
 
 /* ---------- Worker group: who went silent and when ---------- */
-export function Swimlanes({ rows, span, end }: { rows: { e: Entity; values?: number[] }[]; span: number; end: number }) {
+export function Swimlanes({ rows, span, end, inventory = {} }: { rows: { e: Entity; values?: number[] }[]; span: number; end: number; inventory?: Inventory }) {
   const tz = useTimeScope().scope.tz, clockLabel = (e: number) => formatClock(e, tz);
   const bins = rows.find((r) => r.values)?.values?.length ?? 48, start = end - (bins - 1) * span;
   const { ref: hvRef, ...hv } = useHover<{ e: Entity; i: number; v: number }>();
   return (
     <div className="lanes c-wrap" ref={hvRef} onPointerLeave={hv.clear}>
       {rows.map(({ e, values }) => { const max = Math.max(1, ...(values ?? [1])), first = values?.findIndex((v) => v > 0) ?? -1;
+        const { label, received } = senderLabel(e.asset, inventory);
         return (<div className="lane" key={e.key}>
-          <div className="lane-name"><Link className="lk" to={assetPath(e)}>{e.asset}</Link><span className="muted">{e.input.split(':')[1] ?? e.input}</span></div>
-          <svg viewBox={`0 0 ${bins} 10`} preserveAspectRatio="none" className="lane-svg" role="img" aria-label={`${e.asset} activity`}>
+          <div className="lane-name"><Link className="lk" to={assetPath(e)}>{label}</Link>{received ? <>{' '}<Text variant="body-xs-normal" color="subtle">{received}</Text></> : null}<span className="muted">{e.input.split(':')[1] ?? e.input}</span></div>
+          <svg viewBox={`0 0 ${bins} 10`} preserveAspectRatio="none" className="lane-svg" role="img" aria-label={`${label}${received ? ` (${received})` : ''} activity`}>
             {(values ?? []).map((v, i) => <rect key={i} x={i} y={0} width={1.02} height={10}
               className={v > 0 ? 'ln-on' : i > first && first >= 0 ? 'ln-off' : 'ln-none'} style={v > 0 ? { opacity: 0.35 + 0.65 * (v / max) } : undefined}
               onPointerMove={(ev) => hv.move(ev, { e, i, v })} />)}
           </svg>
           <StateTag state={e.state} /></div>); })}
       <div className="lane"><span /><div className="lane-axis">{[0, 0.25, 0.5, 0.75, 1].map((f) => <span key={f}>{f === 1 ? 'now' : clockLabel(start + f * (bins - 1) * span)}</span>)}</div><span /></div>
-      {hv.h && <Tip x={hv.h.x} y={hv.h.y}><b>{hv.h.d.e.asset}</b><br />{clockLabel(start + hv.h.d.i * span)} · {hv.h.d.v ? `${hv.h.d.v.toLocaleString()} events` : 'silent'}</Tip>}
+      {hv.h && <Tip x={hv.h.x} y={hv.h.y}><SenderTip asset={hv.h.d.e.asset} inv={inventory} /><br />{clockLabel(start + hv.h.d.i * span)} · {hv.h.d.v ? `${hv.h.d.v.toLocaleString()} events` : 'silent'}</Tip>}
     </div>);
 }
 
@@ -86,7 +95,7 @@ export type Rule = { K: number; MIN_GAP: number; MAX_GAP: number };
 export type LabPoint = { e: Entity; tol: number; liveTol: number; next: AssetState; now: AssetState };
 const ruleTol = (g: number, r: Rule) => Math.max(r.MIN_GAP, Math.min(r.K * g, r.MAX_GAP));
 
-export function ToleranceScatter({ points, rule, live, selected, onSelect }: { points: LabPoint[]; rule: Rule; live: Rule; selected?: string; onSelect: (k: string) => void }) {
+export function ToleranceScatter({ points, rule, live, selected, onSelect, inventory = {} }: { points: LabPoint[]; rule: Rule; live: Rule; selected?: string; onSelect: (k: string) => void; inventory?: Inventory }) {
   const W = 680, H = 380, L = 54, R = 14, T = 12, Bm = 40;
   const xs = [5, ...points.map((p) => p.e.gap_s)], ys = [5, ...points.map((p) => Math.max(p.e.silent_s, 5)), rule.MAX_GAP, live.MAX_GAP];
   const x0 = Math.log10(Math.max(1, Math.min(...xs) / 2)), x1 = Math.log10(Math.max(...xs) * 3);
@@ -109,16 +118,17 @@ export function ToleranceScatter({ points, rule, live, selected, onSelect }: { p
         <path className="c-alert-line" d={curve(rule)} />
         <text className="c-label" x={W - R - 4} y={ly(ruleTol(Math.pow(10, x1), rule)) - 6} textAnchor="end">alert line</text>
         {points.map((p) => { const cx = lx(p.e.gap_s), cy = ly(Math.max(p.e.silent_s, 5)), changed = p.next !== p.now, sel = selected === p.e.key;
+          const dotLabel = senderLabel(p.e.asset, inventory).label;
           return (<g key={p.e.key} className="c-dot-g" onClick={() => onSelect(p.e.key)} onPointerMove={(ev) => hv.move(ev, p)}>
             <circle cx={cx} cy={cy} r={14} fill="transparent" />
             {(changed || sel) && <circle className={sel ? 'c-ring-sel' : 'c-ring'} cx={cx} cy={cy} r={11} />}
             <circle className={`c-dot d-${p.next} ${p.e.overridden ? 'd-override' : ''}`} cx={cx} cy={cy} r={changed || sel ? 7 : 5.5} />
-            {(changed || sel) && <text className="c-label" x={cx + 14} y={cy + 4}>{p.e.asset}</text>}
+            {(changed || sel) && <text className="c-label" x={cx + 14} y={cy + 4}>{dotLabel}</text>}
           </g>); })}
         <text className="c-axis" x={(W + L) / 2} y={H - 6} textAnchor="middle">learned gap between events →</text>
         <text className="c-axis" x={12} y={(H - Bm) / 2} textAnchor="middle" transform={`rotate(-90 12 ${(H - Bm) / 2})`}>silent for →</text>
       </svg>
-      {hv.h && <Tip x={hv.h.x} y={hv.h.y}><b>{hv.h.d.e.asset}</b> <span className="muted">{hv.h.d.e.input}</span><br />
+      {hv.h && <Tip x={hv.h.x} y={hv.h.y}><SenderTip asset={hv.h.d.e.asset} inv={inventory} /> <span className="muted">{hv.h.d.e.input}</span><br />
         silent {fmtDur(hv.h.d.e.silent_s)} · learned gap {fmtDur(hv.h.d.e.gap_s)}<br />
         tolerance {fmtDur(hv.h.d.tol)}{hv.h.d.e.overridden ? ' (override)' : ''} · live {fmtDur(hv.h.d.liveTol)}<br />
         {hv.h.d.now === hv.h.d.next ? `stays ${hv.h.d.now}` : `${hv.h.d.now} → ${hv.h.d.next}`}</Tip>}

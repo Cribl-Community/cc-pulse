@@ -36,14 +36,13 @@ The rule that matched is written to `asset_src`.
 `PULSE_ASSET_CASE` is `keep` (as received), `lower`, or `short` (lowercase with the domain removed).
 
 ## Samples for the Key Advisor
-When `PULSE_SAMPLE` is true, the first 3 heartbeats per input in each rolling 15-minute window also carry a
-truncated sample of the triggering event: `raw_sample` (`_raw`, first 1,500 chars), `fields_json` (up to 40
-top-level non-internal fields, values cut to 120 chars / objects to 400), and `src_ip`. There is no longer a
-separate `pulse_sample` route or pipeline cloning every event — samples ride on the heartbeat pipeline's own
-Suppress gate. The Pulse app reads either shape (1.2.0's `kind=pulse.sample` events or 1.3.0's heartbeats with
-`raw_sample`) to suggest a key. Set `PULSE_SAMPLE` to false to stop sending samples.
+The Key Advisor in the Pulse app uses a **live capture** from the Cribl group (a short, on-demand sample of raw events).
+This pack does not attach a raw sample to the heartbeat metric.
 
 ## Changelog
+### 1.4.0 — 2026-12-01
+- The Key Advisor in the Pulse app uses **live capture** from the Cribl group instead of samples on the heartbeat.
+- The heartbeat pipeline no longer attaches `raw_sample`, `fields_json`, or `src_ip` to `pulse.heartbeat` events.
 ### 1.3.0 — 2026-11-09
 - Samples for the Key Advisor are folded into the heartbeat pipeline: the `pulse_sample` route and pipeline
   (a second `final: false` clone of every event) are gone. `pulse_heartbeat` is now the only route.

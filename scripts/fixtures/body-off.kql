@@ -6,6 +6,17 @@ dataset="pulse_metrics" _metric=="pulse.heartbeat"
             lag_now_s=max(lag_recent), events_1h=sum(value_1h),
             key_src=max(asset_src)
           by worker_group, input, asset
+| extend mw_sc = split("1,2,3", ",")
+| mv-expand mw_sc
+| extend mw_key = case(mw_sc == "3", strcat("i:", worker_group, "|", input), mw_sc == "2", strcat("g:", worker_group), "*")
+| lookup pulse_maintenance on mw_key
+| extend mw_tag = iff(isnotnull(mw_start) and now() >= todouble(mw_start) and now() < todouble(mw_end), strcat(mw_sc, coalesce(mw_reason, "maintenance")), "")
+| summarize mw_best = max(mw_tag), first_seen=min(first_seen), last_seen=max(last_seen), active_min=max(active_min),
+            events=max(events), bytes=max(bytes), max_lag_s=max(max_lag_s), min_lag_s=min(min_lag_s),
+            lag_now_s=max(lag_now_s), events_1h=max(events_1h), key_src=max(key_src)
+          by worker_group, input, asset
+| extend maintenance = iff(mw_best == "", "", substring(mw_best, 1))
+| project-away mw_best
 | extend silent_raw = now() - last_seen - 60
 | extend silent_s = iff(silent_raw < 0, 0.0, silent_raw)
 | extend span_min = max_of(1, (last_seen - first_seen) / 60 + 1)
@@ -15,19 +26,6 @@ dataset="pulse_metrics" _metric=="pulse.heartbeat"
 | extend ov_on = isnotnull(action) and action != "none" and (isnull(until_s) or todouble(until_s) <= 0 or todouble(until_s) > now())
 | extend tolerance_s = iff(ov_on and action == "threshold" and todouble(max_gap_s) > 0, todouble(max_gap_s), max_of(300, min_of(3 * expected_gap_s, 14400)))
 | lookup pulse_assets on asset
-| extend mw_key = "*"
-| lookup pulse_maintenance on mw_key
-| extend mw_all = iff(isnotnull(mw_start) and now() >= todouble(mw_start) and now() < todouble(mw_end), coalesce(mw_reason, "maintenance"), "")
-| project-away mw_start, mw_end, mw_reason
-| extend mw_key = strcat("g:", worker_group)
-| lookup pulse_maintenance on mw_key
-| extend mw_grp = iff(isnotnull(mw_start) and now() >= todouble(mw_start) and now() < todouble(mw_end), coalesce(mw_reason, "maintenance"), "")
-| project-away mw_start, mw_end, mw_reason
-| extend mw_key = strcat("i:", worker_group, "|", input)
-| lookup pulse_maintenance on mw_key
-| extend mw_src = iff(isnotnull(mw_start) and now() >= todouble(mw_start) and now() < todouble(mw_end), coalesce(mw_reason, "maintenance"), "")
-| project-away mw_start, mw_end, mw_reason
-| extend maintenance = case(mw_src != "", mw_src, mw_grp != "", mw_grp, mw_all)
 | extend raw_state = case(active_min < 10, "learning", silent_s > tolerance_s, "missing", silent_s > 0.6 * tolerance_s, "late", "ok")
 | extend signal = case(min_lag_s < -300, "clock_skew", lag_now_s > 900, "delayed", raw_state == "ok" and vol_ratio < 0.3, "low_volume", "")
 | extend state = case(maintenance != "", "maintenance", ov_on and action == "mute", "muted",

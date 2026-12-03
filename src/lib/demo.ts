@@ -20,7 +20,7 @@ const A: R[] = [
   ['prod-eu', 'syslog:in_syslog:tcp', 'lb-f5-ext-01', 'ok', 30, 5, 1, 'host'],
   ['prod-eu', 'syslog:in_syslog:tcp', 'vpn-gw-02', 'ok', 300, 40, 6, 'host', 'low_volume'],
   ['prod-eu', 'syslog:in_syslog:tcp', 'dns-int-01', 'ok', 60, 10, 1, 'host'],
-  ['prod-eu', 'syslog:in_syslog:tcp', 'ntp-01', 'learning', 600, 30, 0, 'ip'],
+  ['prod-eu', 'syslog:in_syslog:tcp', 'ntp-01', 'late', 600, 30, 0, 'ip'],
   ['prod-eu', 'http:in_splunk_hec:cribl', 'app-payments-7f9c', 'missing', 15, 1260, 2, 'host'],
   ['prod-eu', 'http:in_splunk_hec:cribl', 'app-payments-2b1d', 'missing', 15, 1250, 2, 'host'],
   ['prod-eu', 'http:in_splunk_hec:cribl', 'app-checkout-11', 'ok', 20, 4, 1, 'host'],
@@ -29,6 +29,11 @@ const A: R[] = [
   ['prod-eu', 'tcp:in_pan_traffic', '007200001377', 'delayed', 5, 3, 1840, 'csv:2', 'delayed'],
   ['prod-eu', 'tcp:in_fortigate', 'FGT-LYS-02', 'missing', 60, 1900, 2, 'kv:devname'],
   ['prod-eu', 'tcp:in_fortigate', 'FGT-LYS-01', 'ok', 60, 12, 2, 'kv:devname'],
+  ['prod-eu', 'tcp:in_fortigate_nat', '10.9.9.9', 'ok', 60, 12, 2, 'host'],
+  ['prod-eu', 'tcp:in_cef_syslog', '10.0.0.1', 'ok', 60, 12, 2, 'host'],
+  ['prod-eu', 'tcp:in_cef_syslog', '10.0.0.2', 'ok', 60, 14, 2, 'host'],
+  ['prod-eu', 'tcp:in_cef_syslog', '10.0.0.3', 'ok', 60, 11, 2, 'host'],
+  ['prod-eu', 'tcp:in_cef_syslog', '10.0.0.4', 'ok', 60, 10, 2, 'host'],
   ['04-2025', 'http:in_http_hostmiss:cribl', 'lab-host-a', 'ok', 60, 30, 0, 'host'],
   ['04-2025', 'http:in_http_hostmiss:cribl', 'lab-host-b', 'late', 60, 450, 0, 'host'],
   ['04-2025', 'http:in_http_hostmiss:cribl', 'lab-host-c', 'ok', 60, 12, 0, 'host'],
@@ -125,20 +130,120 @@ export function gaps(win: Win, maxGap: number): Row[] {
   return [...cur, ...prev, g('DC-PAR-01', prevFrom - Math.floor(maxGap / 2) + pad, pad)];
 }
 
-/** Key Advisor samples for the sources whose identity is weak. */
+/** Demo inputs with dedicated Key Advisor sample rows (relay / better-key sources for spec 072). */
+export const DEMO_RELAY_INPUT = 'tcp:in_fortigate_nat';
+export const DEMO_BETTER_INPUT = 'tcp:in_cef_syslog';
+
+const RELAY_HOST = '10.9.9.9';
+
+function relayDemoSamples(input: string, t: number): Row[] {
+  const devs = ['FGT-PAR-01', 'FGT-PAR-02', 'FGT-PAR-03', 'FGT-PAR-04'];
+  const rows: Row[] = [];
+  for (let round = 0; round < 2; round++) {
+    for (let i = 0; i < devs.length; i++) {
+      rows.push({
+        _time: t - (round * devs.length + i) * 60,
+        input,
+        worker_group: 'prod-eu',
+        src_ip: RELAY_HOST,
+        raw_sample: `date=2026-12-01 time=07:0${round}:${String(10 + i).padStart(2, '0')} devname="${devs[i]}" devid="FG100F100${i + 1}" type="traffic" srcip=192.168.${i + 1}.5 action="accept"`,
+        fields_json: JSON.stringify({ host: RELAY_HOST }),
+      });
+    }
+  }
+  return rows;
+}
+
+function betterDemoSamples(input: string, t: number): Row[] {
+  const rows: Row[] = [];
+  for (let round = 0; round < 2; round++) {
+    for (let i = 1; i <= 4; i++) {
+      const ip = `10.0.0.${i}`;
+      rows.push({
+        _time: t - (round * 4 + i - 1) * 60,
+        input,
+        worker_group: 'prod-eu',
+        src_ip: ip,
+        raw_sample: `CEF:0|Vendor|FW|1.0|100|conn|3|src=172.16.${i}.9 dst=8.8.8.8 dvchost=fw-lyon-${String(i).padStart(2, '0')} act=allow`,
+        fields_json: JSON.stringify({ host: ip }),
+      });
+    }
+  }
+  return rows;
+}
+
+/** PAN-OS traffic CSV. Column 3 (csv:2) is the serial; the source address is also the sample's src_ip. */
+function panCsvLine(i: number, serial: string): string {
+  const ss = String(i % 60).padStart(2, '0');
+  return `1,2026/11/08 18:${ss}:01,${serial},TRAFFIC,end,2561,2026/11/08 18:${ss}:01,10.1.${i % 7}.5,8.8.8.8,0.0.0.0,0.0.0.0,allow-web,,,ssl,vsys1,trust,untrust,ethernet1/1,ethernet1/2,log-fwd,2026/11/08 18:00:01,${4000 + i},1,5${i}221,443,0,0,0x400000,tcp,allow,5432,1234,4198,24,2026/11/08 18:00:00,8,any,0,${7000000 + i * 13},0x0,10.0.0.0-10.255.255.255,United States,0,13,11,tcp-fin,0,0,0,0,,PA-3260-PAR-${i % 4 < 2 ? 'A' : 'B'},from-policy`;
+}
+
+function panDemoSamples(input: string, t: number, group: string, count: number, serialAt: (i: number) => string): Row[] {
+  return Array.from({ length: count }, (_, i) => ({
+    _time: t - i * 300, input, worker_group: group, src_ip: `10.1.${i % 7}.5`,
+    raw_sample: panCsvLine(i, serialAt(i)),
+    fields_json: JSON.stringify({ host: 'localhost', sourcetype: 'pan:traffic', cribl_breaker: 'Break on newlines' }),
+  }));
+}
+
+/** FortiGate traffic for tcp:in_fortigate: devname is the sender, one address per device (not the NAT relay). */
+function fortigateDemoSamples(input: string, t: number): Row[] {
+  const devs = ['FGT-LYS-01', 'FGT-LYS-02'];
+  const rows: Row[] = [];
+  for (let round = 0; round < 4; round++) {
+    for (let i = 0; i < devs.length; i++) {
+      rows.push({
+        _time: t - (round * devs.length + i) * 60,
+        input,
+        worker_group: 'prod-eu',
+        src_ip: `10.8.${i + 1}.5`,
+        raw_sample: `date=2026-12-01 time=07:0${round}:${String(10 + i).padStart(2, '0')} devname="${devs[i]}" devid="FG100F200${i + 1}" type="traffic" srcip=10.8.${i + 1}.9 action="accept"`,
+        fields_json: JSON.stringify({ host: devs[i] }),
+      });
+    }
+  }
+  return rows;
+}
+
+/** Switch syslog that belongs to syslog:in_syslog:tcp (sw-par-acc-*), not to every other input. */
+function syslogSwitchSamples(input: string, t: number): Row[] {
+  return Array.from({ length: 10 }, (_, i) => ({
+    _time: t - i * 600, input, worker_group: 'prod-eu', src_ip: `10.0.0.${10 + (i % 3)}`,
+    raw_sample: `<134>Nov  8 18:${String(i).padStart(2, '0')}:00 sw-par-acc-1${i % 3}0 %LINK-3-UPDOWN: Interface Gi1/0/${i}, changed state to up`,
+    fields_json: JSON.stringify({ host: `sw-par-acc-1${i % 3}0` }),
+  }));
+}
+
+/** The input ids that `samples()` serves with that source's own rows. Other inputs get none. */
+export function sampleInputs(): string[] {
+  return [
+    'syslog:in_syslog:tcp',
+    'tcp:in_pan_traffic',
+    'tcp:in_fortigate',
+    'datagen:pantraffic',
+    'collection:cribl-mist-rest-io_1-0-0.in_mist',
+    DEMO_RELAY_INPUT,
+    DEMO_BETTER_INPUT,
+  ];
+}
+
+/** Key Advisor and Check samples: only events that belong to this input. No demo events returns []. */
 export function samples(input: string): Row[] {
   const t = now();
-  if (input.startsWith('datagen:pantraffic')) return Array.from({ length: 24 }, (_, i) => ({ _time: t - i * 300, input, worker_group: '04-2025', src_ip: '',
-    raw_sample: `1,2026/11/08 18:${String(i % 60).padStart(2, '0')}:01,00720000${1234 + (i % 4)},TRAFFIC,end,2561,2026/11/08 18:${String(i % 60).padStart(2, '0')}:01,10.1.${i % 7}.5,8.8.8.8,0.0.0.0,0.0.0.0,allow-web,,,ssl,vsys1,trust,untrust,ethernet1/1,ethernet1/2,log-fwd,2026/11/08 18:00:01,${4000 + i},1,5${i}221,443,0,0,0x400000,tcp,allow,5432,1234,4198,24,2026/11/08 18:00:00,8,any,0,${7000000 + i * 13},0x0,10.0.0.0-10.255.255.255,United States,0,13,11,tcp-fin,0,0,0,0,,PA-3260-PAR-${i % 4 < 2 ? 'A' : 'B'},from-policy`,
-    fields_json: JSON.stringify({ host: 'localhost', sourcetype: 'pan:traffic', cribl_breaker: 'Break on newlines' }) }));
+  if (input === DEMO_RELAY_INPUT) return relayDemoSamples(input, t);
+  if (input === DEMO_BETTER_INPUT) return betterDemoSamples(input, t);
+  if (input === 'tcp:in_pan_traffic') return panDemoSamples(input, t, 'prod-eu', 8, (i) => (i % 2 ? '007200001377' : '007200001234'));
+  if (input === 'tcp:in_fortigate') return fortigateDemoSamples(input, t);
+  if (input === 'syslog:in_syslog:tcp') return syslogSwitchSamples(input, t);
+  if (input.startsWith('datagen:pantraffic')) return panDemoSamples(input, t, '04-2025', 24, (i) => `00720000${1234 + (i % 4)}`);
   if (input.startsWith('collection:')) return Array.from({ length: 12 }, (_, i) => ({ _time: t - i * 900, input, worker_group: '04-2025', src_ip: '',
     raw_sample: JSON.stringify({ device_id: `5c5b35${(i % 3)}f00a1`, device_name: ['AP-Lobby', 'AP-Floor2', 'AP-Lab'][i % 3], type: 'ap', org_id: 'f0d2', site_name: 'Paris HQ', admin_name: 'simon duchene simon.duchene@gmail.com', timestamp: t - i * 900 }),
     fields_json: JSON.stringify({ host: 'simon duchene simon.duchene@gmail.com', device_name: ['AP-Lobby', 'AP-Floor2', 'AP-Lab'][i % 3], site_name: 'Paris HQ', type: 'ap' }) }));
-  return Array.from({ length: 10 }, (_, i) => ({ _time: t - i * 600, input, worker_group: 'prod-eu', src_ip: `10.0.0.${10 + (i % 3)}`,
-    raw_sample: `<134>Nov  8 18:${String(i).padStart(2, '0')}:00 sw-par-acc-1${i % 3}0 %LINK-3-UPDOWN: Interface Gi1/0/${i}, changed state to up`, fields_json: JSON.stringify({ host: `sw-par-acc-1${i % 3}0` }) }));
+  return [];
 }
 
 export const inventory = (): Inventory => ({
+  'ntp-01': { name: 'ntp-paris-01' },
   'fw-par-edge-01': { criticality: 1, team: 'Network Ops', contact: '#netops-oncall', environment: 'prod', location: 'Paris DC2', description: 'Perimeter firewall, edge pair A', runbook: 'https://wiki.example.com/netops/fw', tags: 'perimeter, pci', cluster: 'fw-par-edge' },
   'fw-par-edge-02': { criticality: 1, team: 'Network Ops', contact: '#netops-oncall', environment: 'prod', location: 'Paris DC2', cluster: 'fw-par-edge' },
   'FGT-LYS-01': { criticality: 2, team: 'Network Ops', cluster: 'fgt-lyon' }, 'FGT-LYS-02': { criticality: 2, team: 'Network Ops', cluster: 'fgt-lyon' },
@@ -189,7 +294,7 @@ export function setupFleet(): FleetData {
         sources: [fsrc('in_syslog_us', 'syslog', 3100, true), fsrc('in_hec_us', 'splunk_hec', 2200, true), fsrc('in_kafka_us', 'kafka', 5400, true), fsrc('in_s3_us', 's3', 450, true)], packSources: [] },
       { id: 'edge-paris', workers: 2, mode: 'selected', selected: true,
         sources: [fsrc('in_iot', 'http', 600, true), fsrc('in_syslog_edge', 'syslog', 900, false), fsrc('in_windows_events', 'wef', 350, false)], packSources: [] },
-      { id: '04-2025', workers: 2, pulse: '1.3.0', mode: 'all', selected: false,
+      { id: '04-2025', workers: 2, pulse: '1.4.0', mode: 'all', selected: false,
         sources: [fsrc('in_syslog_0425', 'syslog', 700, true)], packSources: [] },
       { id: 'lab', workers: 0, mode: 'all', selected: false, sources: [], packSources: [] },
     ],
@@ -199,7 +304,7 @@ export function setupFleet(): FleetData {
 
 /* ---------- Health check and Next steps (spec 044 T6) ---------- */
 /** The pack version bundled in the demo app: prod-eu still runs 1.2.0, so its pack row warns. */
-export const DEMO_BUNDLED_PACK = '1.3.0';
+export const DEMO_BUNDLED_PACK = '1.4.0';
 
 /**
  * The health check's input for the five demo groups, built locally (no request). It yields every status:

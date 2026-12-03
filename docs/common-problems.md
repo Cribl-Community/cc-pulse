@@ -1,0 +1,30 @@
+# Common problems
+
+## Known Limitations
+
+* The heartbeat dataset must be named in `config/policies.yml`, because Search grants datasets by name. So must its `_5m` rollup dataset. A custom dataset name therefore needs both grants added and the app re-packaged.
+* Hybrid groups write to Lake. The Search metrics store (PromQL monitors) waits on the hybrid → Search destination.
+* A maintenance lookup holds one row per scope, so only one window per scope is active at a time.
+
+## Troubleshooting
+
+### The App Opens But Some Features Do Not Work
+
+* Overview says "Pulse needs its lookups": open **Set up now** and apply the lookups plan shown there. Schedules and saved searches change only when you deploy from Setup.
+* A 403 error names the `policies.yml` entry to add.
+* The health check says *Alerts are paused until &lt;time&gt; UTC*: the rollup is not 24 h old and the searches are reading it. Set **Settings → Rollup: Off** and deploy Search to alert now, or wait until the rollup is ready.
+
+### Sender Names Look Wrong
+
+* Open Sender names, then **Choose key**. The Key Advisor listens to the Cribl source for live samples (pack 1.4+), or reads pack samples from the dataset on older packs.
+
+### No Data After Deploy
+
+Open **Settings → Setup → Health check** first. It shows which lane (Stream, Lake, Search, Alerts or Sender names) is failing and why.
+
+* Heartbeats take about 15 minutes to arrive. If Overview still shows *No senders yet* after that, check that the worker group deployed successfully and that the watched sources receive events.
+* If the lanes look fine but the first alert is late, remember that a new install learns for a day before incident alerts run. The Alerts page shows *Learning* until then. On *Every hour* an alert comes about 90 min after a sender goes silent, so wait for that before you assume the alert is broken.
+
+### Download diagnostics
+
+*Download diagnostics…* (Setup → the Cribl Search alerts card's ⋯ menu, the Health check header, and the error page) builds one zip to send for support. It only reads. It does not include secrets or notification-target configs. *Copy summary* puts the one-page summary on the clipboard. See [Diagnostics](diagnostics.md).

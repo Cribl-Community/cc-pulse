@@ -23,7 +23,7 @@ const MODES = {
 // Must match ENTITY_COLS in src/lib/kql.ts (the columns the app and the readers use).
 const ENTITY_COLS = ['worker_group', 'input', 'asset', 'state', 'raw_state', 'signal', 'newly_missing', 'silent_min', 'tolerance_s', 'expected_gap_s',
   'active_min', 'events', 'events_1h', 'vol_ratio', 'bytes', 'max_lag_s', 'lag_now_s', 'min_lag_s', 'key_src', 'maintenance', 'criticality', 'team',
-  'cluster', 'cluster_min', 'last_seen_utc', 'last_seen'];
+  'display_name', 'cluster', 'cluster_min', 'last_seen_utc', 'last_seen'];
 
 const query = (s, id) => K.savedSearches(s).find((x) => x.id === id)?.query ?? '';
 /** Columns of the last `| project a, b, …` in a query (later stages only extend or drop rk/newest_bucket). */
@@ -64,7 +64,7 @@ const missing = [
   [['raw', 'rollup'], 'alert_missing keeps sort by criticality', (s, q) => /\| sort by __pad asc, ev_rank asc, criticality asc/.test(q)],
   [['raw', 'rollup'], 'alert_missing keeps event, state, incident_id', (s, q) => /extend state = iff\(event in \("opened", "reminder"\), "firing", "resolved"\)/.test(q) && /incident_id_s = /.test(q)],
   [['raw', 'rollup'], 'alert_missing is under 4200 characters (spec 056: the count subquery repeats the feed)', (s, q) => q.length < 4200 || `length ${q.length}`],
-  [['raw', 'rollup'], 'alert_missing has no rollupGuard helpers', (s, q) => !/newest_bucket|\brk\b|project-away (?!__pad|one)/.test(q)],
+  [['raw', 'rollup'], 'alert_missing has no rollupGuard helpers', (s, q) => !/newest_bucket|\brk\b|project-away (?!__pad|one|display_name)/.test(q)],
   [['raw'], 'raw: alert_missing has no rollup_ok', (s, q) => !/rollup_ok/.test(q)],
   [['rollup'], 'rollup: alert_missing has no rollup_ok filter (the writer has it)', (s, q) => !/rollup_ok/.test(q)],
 ];

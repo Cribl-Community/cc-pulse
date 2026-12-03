@@ -96,12 +96,12 @@ t('manifest: settings the searches were built from', m.settings?.dataset === s.d
   && JSON.stringify(m.settings.notify) === JSON.stringify(s.notify));
 const writes = lastWrites(org.calls);
 const kinds = (k) => [...writes.keys()].filter((x) => x.startsWith(`${k}:`)).length;
-t('the run wrote saved searches, notifications and lookups', kinds('saved') >= 7 && kinds('notification') >= 1 && kinds('lookup') === 3);
+t('the run wrote saved searches, notifications and lookups', kinds('saved') >= 7 && kinds('notification') >= 1 && kinds('lookup') === 4);
 t('manifest: exactly one entry per object written', m.objects.length === writes.size
   && m.objects.every((o) => entry(m, o.kind, o.id).length === 1 && writes.has(`${o.kind}:${o.id}`)));
 const bad = m.objects.filter((o) => o.hash !== Dr.hashOf(o.kind, writes.get(`${o.kind}:${o.id}`)));
 t(`manifest: each hash is hashOf over the body Pulse sent (${bad.map((o) => o.id).join(', ') || 'all match'})`, bad.length === 0);
-for (const id of ['pulse_overrides.csv', 'pulse_assets.csv', 'pulse_maintenance.csv']) {
+for (const id of ['pulse_overrides.csv', 'pulse_assets.csv', 'pulse_names.csv', 'pulse_maintenance.csv']) {
   const csv = writes.get(`lookup:${id}`);
   t(`lookup ${id}: hash === hashOf('lookup', the CSV PUT to /system/lookups)`, typeof csv === 'string' && /^"?[a-z_]+/.test(csv)
     && entry(m, 'lookup', id)[0]?.hash === Dr.hashOf('lookup', csv));

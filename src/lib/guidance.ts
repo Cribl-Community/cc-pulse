@@ -66,7 +66,7 @@ export function nudges(input: GuidanceInput): Nudge[] {
       out.push({ id: 'check-identity', tone: 'warning',
         title: `${bad.length} source${bad.length === 1 ? ' has' : 's have'} unreliable sender names`,
         body: `Alerts on these sources may name the wrong sender. Fix them with the Key Advisor. ${names.slice(0, 2).join(', ')}${more}.`,
-        action: { label: 'Open Identity', to: '/identity' }, dismissible: true, key });
+        action: { label: 'Open Sender names', to: '/sender-names' }, dismissible: true, key });
     }
   }
 

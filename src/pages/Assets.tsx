@@ -14,6 +14,7 @@ import { healthOf } from '../lib/history';
 import { describeRule } from '../lib/identity';
 import { retiredQuery } from '../lib/kql';
 import { CRIT } from '../lib/inventory';
+import { senderLabel } from '../lib/senderNames';
 import { STATE_ORDER, STATE_LABEL, fmtDur, fmtPct } from '../lib/model';
 import { cols, rowsOf, vis } from '../lib/table';
 import { usePulse } from '../state';
@@ -22,7 +23,7 @@ import { withRange } from '../lib/timescope';
 
 type Opt = { label: string; value: string };
 const COLS = ['asset', 'crit', 'state', 'team', 'owner', 'cluster', 'sources', 'avail', 'silent', 'actions'];
-const RETIRED_COLS = ['asset', 'input', 'worker_group', 'last'];
+const RETIRED_COLS = ['asset', 'input', 'worker_group', 'last', 'edit'];
 
 /** A single-line cell: long values are cut with an ellipsis and the full text is in a tooltip. Empty → EMPTY_CELL_PLACEHOLDER. */
 function Truncated({ text }: { text?: string }) {
@@ -73,7 +74,10 @@ export function Assets() {
   const table = !rows.length && !booting ? null
     : <div className="assets-table"><Table density="compact" appearance="flat" aria-label="Senders" items={rowsOf(shown, COLS)} isLoading={booting} visibleColumns={vis(COLS)}
       columns={cols([
-        { id: 'asset', label: 'Sender', render: (_, r: AssetRow) => <Link className="lk lk-cell" to={`/senders/${enc(r.asset)}`}>{r.asset}</Link> },
+        { id: 'asset', label: 'Sender', render: (_, r: AssetRow) => {
+          const named = senderLabel(r.asset, inventory);
+          return <><Link className="lk lk-cell" to={`/senders/${enc(r.asset)}`}>{named.label}</Link>{named.received ? <>{' '}<Text variant="body-xs-normal" color="subtle">{named.received}</Text></> : null}</>;
+        } },
         { id: 'crit', label: 'Crit', render: (_, r: AssetRow) => <CritTag info={inventory[r.asset]} showUnset /> },
         { id: 'state', label: 'State', render: (_, r: AssetRow) => <StateTag state={r.worst.state} /> },
         { id: 'team', label: 'Team', render: (_, r: AssetRow) => <Truncated text={inventory[r.asset]?.team} /> },
@@ -129,9 +133,18 @@ export function Assets() {
         {!retired ? <Text color="subtle">Senders silent for more than a day drop out of the live view. Run a 7-day search to list them before you decide to retire or chase them.</Text>
           : !retired.length ? <Text color="subtle">Nothing went quiet for longer than a day.</Text>
           : <div className="assets-table"><Table density="compact" appearance="flat" aria-label="Senders gone quiet" items={rowsOf(retired.map((r, i) => ({ id: i, ...r })), RETIRED_COLS)} visibleColumns={vis(RETIRED_COLS)}
-            columns={cols([{ id: 'asset', label: 'Sender' }, { id: 'input', label: 'Source', render: (v) => <Truncated text={sourceOf(String(v))} /> }, { id: 'worker_group', label: 'Worker group' },
-              { id: 'last', label: 'Last seen', render: (_, r) => `${fmtDur(Date.now() / 1000 - Number(r.last_seen))} ago` }])} /></div>}
+            columns={cols([
+              { id: 'asset', label: 'Sender', render: (_, r) => {
+                const named = senderLabel(String(r.asset), inventory);
+                return <><Link className="lk lk-cell" to={`/senders/${enc(String(r.asset))}`}>{named.label}</Link>{named.received ? <>{' '}<Text variant="body-xs-normal" color="subtle">{named.received}</Text></> : null}</>;
+              } },
+              { id: 'input', label: 'Source', render: (v) => <Truncated text={sourceOf(String(v))} /> },
+              { id: 'worker_group', label: 'Worker group' },
+              { id: 'last', label: 'Last seen', render: (_, r) => `${fmtDur(Date.now() / 1000 - Number(r.last_seen))} ago` },
+              { id: 'edit', label: '', render: (_, r) => <Button size="sm" variant="tertiary" onClick={() => setEdit(String(r.asset))}>Edit</Button> },
+            ])} /></div>}
       </Section>
-      <AssetInfoDrawer asset={edit ?? ''} isOpen={!!edit} onClose={() => setEdit(undefined)} />
+      <AssetInfoDrawer asset={edit ?? ''} isOpen={!!edit} onClose={() => setEdit(undefined)}
+        quiet={(retired ?? []).map((r) => ({ asset: String(r.asset ?? ''), input: String(r.input ?? '') }))} />
     </Page>);
 }

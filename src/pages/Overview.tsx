@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Alert, Button, CustomTooltipTrigger, EmptyState, Modal, Skeleton, Text, Tooltip } from '@capra/core';
 import { Copilot } from '@capra/icons';
@@ -13,7 +13,8 @@ import { CritTag, Metric, Page, Question, Section, SignalTag, ActivitySpark, Sta
 import { FleetHeartbeat, TileWall, WallLegend } from '../components/vitals';
 import { ackOverride, lookupSteps, setOverride } from '../lib/deploy';
 import { sourceIdentity } from '../lib/identity';
-import { critOf } from '../lib/inventory';
+import { critOf, type Inventory } from '../lib/inventory';
+import { senderLabel, senderPlain } from '../lib/senderNames';
 import { ALARM, countStates, diagnose, fmtDur, fmtPct, isLive, isUp, pressure, type Entity } from '../lib/model';
 import { longestSilentMissing, worstSource, worstTeam, UNASSIGNED_TEAM } from '../lib/questions';
 import { usePulse } from '../state';
@@ -39,6 +40,19 @@ function sumSeries(series: (number[] | undefined)[]): number[] | undefined {
 }
 
 const NO_GROUPS: { id: string }[] = [];
+
+/** Label, with the received name in subtle text when a display name is set. */
+function SenderMark({ asset, inv }: { asset: string; inv: Inventory }) {
+  const { label, received } = senderLabel(asset, inv);
+  return <>{label}{received ? <>{' '}<Text variant="body-xs-normal" color="subtle">{received}</Text></> : null}</>;
+}
+
+/** Same mark, with the link on the received name (assetPath). Flex rows supply the gap, so no extra space. */
+function SenderLink({ asset, inv, to, className }: { asset: string; inv: Inventory; to: string; className?: string }) {
+  const { label, received } = senderLabel(asset, inv);
+  const link = <Link className={className} to={to}>{label}</Link>;
+  return received ? <>{link}<Text variant="body-xs-normal" color="subtle">{received}</Text></> : link;
+}
 
 export function Overview() {
   useScopeUrlOnMount();
@@ -66,7 +80,7 @@ export function Overview() {
   const [msg, setMsg] = useState<string>();
 
   const attention = useMemo(() => fleet.filter((e) => ALARM.includes(e.state))
-    .map((e) => ({ e, crit: critOf(inventory[e.asset]), why: diagnose(e, fleet, settings.learning) }))
+    .map((e) => ({ e, crit: critOf(inventory[e.asset]), why: diagnose(e, fleet, settings.learning, inventory) }))
     .sort((a, b) => ALARM.indexOf(a.e.state) - ALARM.indexOf(b.e.state) || a.crit - b.crit || pressure(b.e) - pressure(a.e)), [fleet, inventory, settings.learning]);
   const p1Missing = attention.filter((a) => a.e.state === 'missing' && a.crit === 1).length;
   const pulse = usePulse(), { availability, stateSource, stateAsOf, stateReason, stateAge } = pulse;
@@ -106,14 +120,15 @@ export function Overview() {
   const availDelta = deltaHidden(pulse) ? undefined : delta(availability, pulse.prevAvailability, 'ratio');
 
   // Plain-language headline for the AI summary card: the biggest shared-cause cluster first, then the worst single asset.
-  const sentences = useMemo(() => {
+  // Shared stays "label [received] short." Worst stays "label [received][ (team)]: short."
+  const sentences = useMemo((): ReactNode[] => {
     if (!fleet.length) return ['Pulse has no senders to watch yet.'];
     if (!attention.length) return [`All ${up.length} learned sender${up.length === 1 ? ' is' : 's are'} reporting${c.covered ? `; ${c.covered} silent sender${c.covered > 1 ? 's are' : ' is'} covered by an HA peer` : ''}.`, 'Nothing needs you right now.'];
     const shared = attention.find((a) => ['shared', 'source', 'group'].includes(a.why.verdict));
     const worst = attention[0];
     const first = `${c.missing} sender${c.missing === 1 ? '' : 's'} missing${c.late + c.delayed ? `, ${c.late + c.delayed} late or delayed` : ''}.`;
-    const second = shared ? `${shared.e.asset} ${shared.why.short}.`
-      : worst ? `${worst.e.asset}${inventory[worst.e.asset]?.team ? ` (${inventory[worst.e.asset]!.team})` : ''}: ${worst.why.short}.` : undefined;
+    const second = shared ? <><SenderMark asset={shared.e.asset} inv={inventory} /> {shared.why.short}.</>
+      : worst ? <><SenderMark asset={worst.e.asset} inv={inventory} />{inventory[worst.e.asset]?.team ? ` (${inventory[worst.e.asset]!.team})` : ''}: {worst.why.short}.</> : undefined;
     return second ? [first, second] : [first];
   }, [attention, fleet.length, up.length, c, inventory]);
 
@@ -132,6 +147,7 @@ export function Overview() {
 
   // Row 3: the three Question cards, derived from the fleet already held in state.tsx (src/lib/questions.ts, unit-tested).
   const q1 = useMemo(() => longestSilentMissing(fleet, inventory), [fleet, inventory]);
+  const q1Label = q1.top ? senderLabel(q1.top.asset, inventory) : undefined;
   const q2 = useMemo(() => worstSource(fleet), [fleet]);
   const q3 = useMemo(() => worstTeam(fleet, inventory), [fleet, inventory]);
   const q2List = q2 ? fleet.filter((e) => e.group === q2.group && e.input === q2.input) : [];
@@ -154,7 +170,7 @@ export function Overview() {
       const change = ackOverride(ack);
       await setOverride(change);
       pulse.applyOverride(change); // T3: shown as Acknowledged at once, no recompute
-      setMsg(`${ack.asset} acknowledged. It alerts again the next time it goes silent. ${NEXT_CYCLE}`);
+      setMsg(`${senderPlain(ack.asset, inventory)} acknowledged. It alerts again the next time it goes silent. ${NEXT_CYCLE}`);
     }
     catch (e) { setMsg(e instanceof Error ? e.message : String(e)); }
     finally { setBusy(false); setAck(undefined); }
@@ -235,7 +251,7 @@ export function Overview() {
 
       {/* Row 3: the three Question cards. */}
       <Question span={4} loading={first} question="Who stopped sending?" value={q1.count} unit={q1.count === 1 ? 'sender' : 'senders'}
-        spark={q1.top ? activity[q1.top.key] : undefined} top={q1.top?.asset} to="/senders?state=missing" />
+        spark={q1.top ? activity[q1.top.key] : undefined} top={q1Label?.label} topReceived={q1Label?.received} to="/senders?state=missing" />
       <Question span={4} loading={first} question="Which source is losing senders?" value={q2?.count ?? 0} unit={(q2?.count ?? 0) === 1 ? 'sender' : 'senders'}
         spark={sumSeries(q2List.map((e) => activity[e.key]))} top={q2 ? srcName(q2.input) : undefined} to={q2 ? groupPath(q2.group, q2.input) : '/groups'} />
       <Question span={4} loading={first} question="Who owns the gaps?" value={q3?.count ?? 0} unit="open"
@@ -249,7 +265,7 @@ export function Overview() {
         <div className="attn-list">{attention.slice(0, 12).map(({ e, why }) => (
           <div key={e.key} className="attn-row">
             <div className="attn-main">
-              <div className="attn-title"><Link className="lk" to={assetPath(e)}>{e.asset}</Link><StateTag state={e.state} />{inventory[e.asset]?.criticality && <CritTag info={inventory[e.asset]} />}<SignalTag signal={e.signal === 'delayed' && e.state === 'delayed' ? '' : e.signal} /></div>
+              <div className="attn-title"><SenderLink asset={e.asset} inv={inventory} to={assetPath(e)} className="lk" /><StateTag state={e.state} />{inventory[e.asset]?.criticality && <CritTag info={inventory[e.asset]} />}<SignalTag signal={e.signal === 'delayed' && e.state === 'delayed' ? '' : e.signal} /></div>
               <Text variant="body-xs-normal" color="subtle">{srcName(e.input)} on {e.group}, {why.short}{inventory[e.asset]?.team ? `, ${inventory[e.asset]!.team}` : ''}</Text>
             </div>
             <div className="attn-side">
@@ -264,16 +280,16 @@ export function Overview() {
       <Section span={5} title="Fleet" description={`${fleet.length} sender${fleet.length === 1 ? '' : 's'}`} action={<Link className="lk" to="/groups">Worker groups</Link>}
         loading={first} empty={!first && !fleet.length ? { title: 'No worker group sends Pulse heartbeats yet.', cta: <Link className="lk" to="/settings/setup">Open Setup</Link> } : undefined}>
         {chartsGate}
-        <div className="stack">{fleet.length ? <TileWall fleet={fleet} /> : null}<WallLegend /></div>
+        <div className="stack">{fleet.length ? <TileWall fleet={fleet} inventory={inventory} /> : null}<WallLegend /></div>
         {(signals.length > 0 || weakSources.length > 0) && <div className="stack-sm" style={{ marginTop: 'var(--spacing-md)' }}>
-          {signals.slice(0, 5).map((e) => <div key={e.key} className="row" style={{ minWidth: 0 }}><Link className="lk ellip" to={assetPath(e)}>{e.asset}</Link><span className="sp" /><SignalTag signal={e.signal} /></div>)}
-          {weakSources.slice(0, 4).map((s) => <div key={s.k} className="stack-sm"><div className="row" style={{ minWidth: 0 }}><Link className="lk ellip" to={`/identity?source=${encodeURIComponent(s.k)}`}>{srcName(s.input)}</Link><span className="sp" /><Text variant="body-xs-normal" color="subtle">{s.id.health === 'source' ? 'no sender name' : 'unreliable names'}</Text></div></div>)}
-          {weakSources.length > 0 && <Link className="lk" to="/identity">Fix sender identity</Link>}
+          {signals.slice(0, 5).map((e) => <div key={e.key} className="row" style={{ minWidth: 0 }}><SenderLink asset={e.asset} inv={inventory} to={assetPath(e)} className="lk ellip" /><span className="sp" /><SignalTag signal={e.signal} /></div>)}
+          {weakSources.slice(0, 4).map((s) => <div key={s.k} className="stack-sm"><div className="row" style={{ minWidth: 0 }}><Link className="lk ellip" to={`/sender-names?source=${encodeURIComponent(s.k)}`}>{srcName(s.input)}</Link><span className="sp" /><Text variant="body-xs-normal" color="subtle">{s.id.health === 'source' ? 'no sender name' : 'unreliable names'}</Text></div></div>)}
+          {weakSources.length > 0 && <Link className="lk" to="/sender-names">Fix sender names</Link>}
         </div>}
       </Section>
 
-      <Modal isOpen={!!ack} title={`Acknowledge ${ack?.asset ?? ''}?`} confirmButtonText="Acknowledge" onConfirm={() => void doAck()} onClose={() => setAck(undefined)}>
-        <Text>No more alerts for this silence. The acknowledgement ends on its own when {ack?.asset} sends again, or after a day, so the next silence alerts normally. Pulse updates the lookup pulse_overrides.csv.</Text>
+      <Modal isOpen={!!ack} title={ack ? `Acknowledge ${senderPlain(ack.asset, inventory)}?` : 'Acknowledge?'} confirmButtonText="Acknowledge" onConfirm={() => void doAck()} onClose={() => setAck(undefined)}>
+        <Text>No more alerts for this silence. The acknowledgement ends on its own when {ack ? senderPlain(ack.asset, inventory) : ''} sends again, or after a day, so the next silence alerts normally. Pulse updates the lookup pulse_overrides.csv.</Text>
         {busy && <Skeleton />}
       </Modal>
     </Page>

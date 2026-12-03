@@ -61,7 +61,7 @@ const pages = [
   { name: 'Groups', path: '/groups', route: '/groups', el: () => P.Groups, wrong: ['No worker group yet', 'Set up Pulse'] },
   { name: 'GroupDetail', path: '/groups/prod-eu', route: '/groups/:group', el: () => P.GroupDetail, wrong: ['Pulse is not deployed there'] },
   { name: 'Asset', path: '/senders/fw-01', route: '/senders/:sender', el: () => P.Asset, wrong: ['has not sent anything', 'Pulse is not deployed on its source'] },
-  { name: 'Identity', path: '/identity', route: '/identity', el: () => P.Identity, wrong: ['No source yet', 'Set up Pulse'] },
+  { name: 'Identity', path: '/sender-names', route: '/sender-names', el: () => P.Identity, wrong: ['No Cribl source yet', 'Set up Pulse'] },
   { name: 'Incidents', path: '/incidents', route: '/incidents', el: () => P.Incidents, wrong: ['Every silence stayed within its learned tolerance', 'Set up Pulse'] },
 ];
 const render = (pg, over) => {

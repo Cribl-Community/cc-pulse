@@ -74,7 +74,7 @@ function record(lane) {
   if (lane === 'shared' || lane === 'search') return;
   globalThis.__API.kv['deployments/' + lane] = {
     group: lane, inputs: [...bag().inputs], filter: '', at: new Date(Date.now() + bag().calls.length * 1000).toISOString(),
-    pack: '1.3.0', dataset: 'pulse_metrics_pq', destination: 'pulse_lake_pq',
+    pack: '1.4.0', dataset: 'pulse_metrics_pq', destination: 'pulse_lake_pq',
   };
 }
 export async function runAll(steps, seed, onChange) {
@@ -132,9 +132,9 @@ const DEST = 'pulse_lake_pq';
 const fixture = {
   calls: [],
   groups: [{ id: 'prod-us', workerCount: 2 }],
-  packs: { 'prod-us': [{ id: 'cribl-pulse', version: '1.3.0' }] },
+  packs: { 'prod-us': [{ id: 'cribl-pulse', version: '1.4.0' }] },
   inputs: { 'prod-us': [{ id: 'a', type: 'syslog' }, { id: 'b', type: 'syslog' }] },
-  kv: { 'deployments/prod-us': { group: 'prod-us', inputs: ['syslog:a'], filter: '', at: '2026-11-01T00:00:00Z', pack: '1.3.0', dataset: DS, destination: DEST } },
+  kv: { 'deployments/prod-us': { group: 'prod-us', inputs: ['syslog:a'], filter: '', at: '2026-11-01T00:00:00Z', pack: '1.4.0', dataset: DS, destination: DEST } },
 };
 const pulse = {
   settings: {

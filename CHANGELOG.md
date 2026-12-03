@@ -3,6 +3,43 @@
 All notable Pulse changes are documented here. The public repository and the
 GitHub Release for each version carry the matching section.
 
+## [0.2.26] - 2026-12-03
+
+### Added
+
+- **In-app documentation.** Pulse → **Documentation** now opens the full guide inside the app: page navigation on the
+  left, the page in the middle, *On this page* on the right. The Marketplace README is a short listing that links to it.
+- **A first-run check of the sender names.** The guide asks you to compare the sender count of every Cribl source with
+  the devices you know, run *Check all sources*, and fix the sources that merge or split their senders.
+
+No saved search changed: nothing to deploy.
+
+## [0.2.25] - 2026-12-02
+
+### Changed
+
+- **Deploys faster: pulse_state saves in about half the time.** Each lookup in a saved search adds about 5 s to its
+  save, and the app proxy gives up at 30 s. `pulse_state` now runs 3 lookups instead of 6: the maintenance windows cost
+  one lookup instead of three (one pass checks the source, group and fleet windows, the source's first), and display
+  names come from `pulse_assets.csv`, which gains a `display_name` column, instead of a lookup of their own.
+- **The roll call saves faster.** `pulse_roll_call` (Economy load) runs 5 lookups instead of 11, so an Economy deploy
+  no longer times out on it. The alert searches are unchanged. Deploy Search to apply it.
+
+### Fixed
+
+- **A slow saved-search write no longer fails the deploy.** When Search stores a search after the app proxy's 30 s
+  limit, the step re-reads it, passes once it is there, and says so (*Search answered after 30 s*).
+
+## [0.2.24] - 2026-12-02
+
+### Added
+
+- **Sender display names.** Set one on Identity or in Sender info; alerts and lists show it next to the received name.
+- **Key Advisor on a live capture.** It samples 10 s of live events from Stream, and selecting a value suggests the rule
+  that finds it. New grant: `/m/*/system/capture`.
+- **An IP in host is not a sender name.** It counts as *By source IP*; Identity's *Check all sources* finds sources with
+  a better key or a relay in front.
+
 ## [0.2.23] - 2026-11-30
 
 ### Changed

@@ -10,6 +10,10 @@ policies:
   # Spec 016: in Strict mode a list only returns the items whose child path is granted too — without this the
   # Deploy page lists no sources ("0/0 selected"). GET only.
   - { object: '/m/*/system/inputs/*', actions: ['GET'] }
+  # Policies are app-wide: anyone the app is shared with can capture raw events from any source on any group.
+  # Spec 071: Key Advisor posts a short live capture to this endpoint (not stored in KV or the pack).
+  # POST only on every worker group.
+  - { object: '/m/*/system/capture', actions: ['POST'] }
   - { object: '/m/*/system/outputs', actions: ['GET', 'POST'] }
   - { object: '/m/*/system/outputs/*', actions: ['GET', 'PATCH'] }
   - { object: '/m/*/routes/*', actions: ['GET', 'PATCH'] }

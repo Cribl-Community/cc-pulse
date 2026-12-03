@@ -152,7 +152,7 @@ export const runSearch = async () => [];
   const { fleetPlan } = await import(outFleet);
   const LEARNING = { K: 3, MIN_GAP: 300, MAX_GAP: 14400, LEARN_MIN: 10, LOOKBACK: '-24h', GRACE_S: 0, LAG_MAX: 900, FUTURE_S: 300, VOL_MIN: 0.3, SRC_MIN: 3, SRC_PCT: 0.5 };
   const S = { dataset: 'pulse_metrics_pq', destination: 'pulse_lake_pq', routeFilter: "!__inputId.startsWith('cribl:')", rollup: 'off', learning: LEARNING, notify: { targets: [], email: '', routes: [] }, refresh: '1m' };
-  const V = '1.3.0';
+  const V = '1.4.0';
   const rec = (group, inputs) => ({ group, inputs, filter: '', at: '2026-11-01T00:00:00Z', pack: V, dataset: S.dataset, destination: S.destination });
   const targets = [
     { group: 'new', mode: 'selected', inputs: ['tcp:in_a'], prev: null, installed: undefined },
@@ -263,7 +263,7 @@ const { fleetPlan: fleetPlanRun } = await import(join(tmp, 'fleetPlanRun.mjs'));
 const { laneViews } = await import(join(tmp, 'fleetRun.mjs'));
 const LEARNING2 = { K: 3, MIN_GAP: 300, MAX_GAP: 14400, LEARN_MIN: 10, LOOKBACK: '-24h', GRACE_S: 0, LAG_MAX: 900, FUTURE_S: 300, VOL_MIN: 0.3, SRC_MIN: 3, SRC_PCT: 0.5 };
 const S2 = { dataset: 'pulse_metrics_pq', destination: 'pulse_lake_pq', routeFilter: "!__inputId.startsWith('cribl:')", rollup: 'off', learning: LEARNING2, notify: { targets: [], email: '' } };
-const V2 = '1.3.0';
+const V2 = '1.4.0';
 
 if (fleetSrc && typeof R.runAll === 'function') {
   globalThis.__cribl = { datasets: [{ id: S2.dataset, format: 'parquet' }, { id: `${S2.dataset}_5m`, format: 'parquet' }], outputs: {}, routes: {}, packs: {}, shipped: V2, kv: {},

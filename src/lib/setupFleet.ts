@@ -23,7 +23,7 @@ async function readGroup(g: { id: string; workerCount?: number }): Promise<Fleet
 }
 
 /** The Search lookups the app publishes (publishLookup in inventory.ts, maintenance.ts and deploy.ts). */
-const APP_LOOKUPS = new Set(['pulse_assets.csv', 'pulse_maintenance.csv', 'pulse_overrides.csv']);
+const APP_LOOKUPS = new Set(['pulse_assets.csv', 'pulse_names.csv', 'pulse_maintenance.csv', 'pulse_overrides.csv']);
 /** The lookups API, the same path publishLookup uses and the only lookups path declared in config/policies.yml. */
 export const SEARCH_LOOKUPS_PATH = '/m/default_search/system/lookups';
 

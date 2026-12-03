@@ -7,6 +7,7 @@ import { TileWall } from '../components/vitals';
 import { CritTag, Drill, Metric, Page, Section, StackBar, StateTag, assetPath, groupPath, srcName, type RankedRow } from '../components/ui';
 import { useTab } from '../lib/layout';
 import { critOf, type Inventory } from '../lib/inventory';
+import { senderLabel } from '../lib/senderNames';
 import { bySource, rankSources, type RankedSrc, type SrcRow } from '../lib/groups';
 import { countStates, fmtPct, type Entity } from '../lib/model';
 import { cols, rowsOf, vis } from '../lib/table';
@@ -16,14 +17,26 @@ import { useScopeUrlOnMount } from '../scopeContext';
 const srcHealth = (l: Entity[]) => { const c = countStates(l); return c.missing ? (c.missing === l.length - c.learning - c.muted ? 'down' : 'degraded') : c.late ? 'late' : c.ok ? 'healthy' : 'learning'; };
 const HEALTH_STATE = { down: 'missing', degraded: 'missing', late: 'late', healthy: 'ok', learning: 'learning' } as const;
 
-function SourcesTable({ rows, linkTo }: { rows: SrcRow[]; linkTo: (r: SrcRow) => string }) {
+function SenderLink({ e, inv, className }: { e: Pick<Entity, 'asset' | 'input' | 'group' | 'key'>; inv: Inventory; className?: string }) {
+  const { label, received } = senderLabel(e.asset, inv);
+  const link = <Link className={className} to={assetPath(e)}>{label}</Link>;
+  return received ? <>{link}{' '}<Text variant="body-xs-normal" color="subtle">{received}</Text></> : link;
+}
+
+function SenderMark({ asset, inv }: { asset: string; inv: Inventory }) {
+  const { label, received } = senderLabel(asset, inv);
+  return <>{label}{received ? <>{' '}<Text variant="body-xs-normal" color="subtle">{received}</Text></> : null}</>;
+}
+
+function SourcesTable({ rows, linkTo, inventory }: { rows: SrcRow[]; linkTo: (r: SrcRow) => string; inventory: Inventory }) {
   return <Table density="compact" appearance="flat" items={rowsOf(rows, ['input', 'group', 'health', 'reporting', 'missing', 'mix'])} visibleColumns={vis(['input', 'group', 'health', 'reporting', 'missing', 'mix'])}
     columns={cols([
       { id: 'input', label: 'Source', render: (_, r) => <Link className="lk" to={linkTo(r)} title={r.input}>{srcName(r.input)}</Link> },
       { id: 'group', label: 'Worker group' },
       { id: 'health', label: 'Health', render: (_, r) => { const h = srcHealth(r.list); return <StateTag state={HEALTH_STATE[h]} label={h} />; } },
       { id: 'reporting', label: 'Reporting', render: (_, r) => { const c = countStates(r.list); return <span className="num">{c.ok + c.late} / {c.ok + c.late + c.missing}</span>; } },
-      { id: 'missing', label: 'Missing', render: (_, r) => r.list.filter((e: Entity) => e.state === 'missing').map((e: Entity) => e.asset).join(', ') || <span className="muted">—</span> },
+      { id: 'missing', label: 'Missing', render: (_, r) => { const miss = r.list.filter((e: Entity) => e.state === 'missing');
+        return miss.length ? miss.map((e: Entity, i: number) => <span key={e.key}>{i ? ', ' : null}<SenderMark asset={e.asset} inv={inventory} /></span>) : <span className="muted">—</span>; } },
       { id: 'mix', label: 'Mix', render: (_, r) => <div className="mix-cell"><StackBar list={r.list} /></div> }])} />;
 }
 
@@ -32,7 +45,7 @@ function SourcesTable({ rows, linkTo }: { rows: SrcRow[]; linkTo: (r: SrcRow) =>
  *  loading, empty and error/Retry (re-running `refresh`). No breadcrumb or description here — those are for detail pages. */
 export function Groups() {
   useScopeUrlOnMount();
-  const { fleet, loading, error, updatedAt, refresh, setup } = usePulse();
+  const { fleet, inventory, loading, error, updatedAt, refresh, setup } = usePulse();
   const gap = useSnapshotGap(); // R1: rejected snapshot, no rows: the reason and Compute now, not "No worker group yet"
   const busy = loading && !updatedAt;
   const groups = [...new Set(fleet.map((e) => e.group))].sort().map((g) => ({ id: g, list: fleet.filter((e) => e.group === g) }));
@@ -60,7 +73,7 @@ export function Groups() {
 
       <Section id="groups-sources" span={12} title="All sources" description="every source feeding a worker group"
         loading={busy} error={error} onRetry={refresh} empty={!busy && !error && !fleet.length ? gap ? { title: gap.title } : { title: 'No source yet' } : false}>
-        <SourcesTable rows={bySource(fleet)} linkTo={(r) => groupPath(r.group, r.input)} />
+        <SourcesTable rows={bySource(fleet)} linkTo={(r) => groupPath(r.group, r.input)} inventory={inventory} />
       </Section>
     </Page>);
 }
@@ -74,10 +87,10 @@ function SourceDetail({ group, row, inventory }: { group: string; row: RankedSrc
   return (<div className="stack">
     <div className="row"><Text variant="body-md-semibold">{srcName(row.input)}</Text><span className="sp" />
       <Text variant="body-xs-normal" color="subtle">{row.list.length} sender{row.list.length === 1 ? '' : 's'} in {group} · {row.missing} missing ({fmtPct(row.share)})</Text></div>
-    <TileWall fleet={row.list} groups={[group]} />
+    <TileWall fleet={row.list} groups={[group]} inventory={inventory} />
     <Table density="compact" appearance="flat" items={rowsOf(rows, ['asset', 'crit', 'state', 'team'])} visibleColumns={vis(['asset', 'crit', 'state', 'team'])}
       columns={cols([
-        { id: 'asset', label: 'Sender', render: (v, e) => <Link className="lk" to={assetPath(e)}>{v}</Link> },
+        { id: 'asset', label: 'Sender', render: (_, e) => <SenderLink e={e} inv={inventory} className="lk" /> },
         { id: 'crit', label: 'Crit', render: (_, e) => <CritTag info={inventory[e.asset]} /> },
         { id: 'state', label: 'State', render: (v) => <StateTag state={v} /> },
         { id: 'team', label: 'Owner', render: (_, e) => inventory[e.asset]?.team ?? <Text color="subtle">—</Text> }])} />
@@ -108,7 +121,7 @@ function AssetsTab({ group, all, inventory, loading, error, onRetry }:
       loading={loading} error={error} onRetry={onRetry} empty={!loading && !error && !all.length ? { title: 'No sender in this group' } : false}>
       <Table density="compact" appearance="flat" items={rowsOf(rows, ['asset', 'crit', 'state', 'source', 'team'])} visibleColumns={vis(['asset', 'crit', 'state', 'source', 'team'])}
         columns={cols([
-          { id: 'asset', label: 'Sender', render: (v, e) => <Link className="lk" to={assetPath(e)}>{v}</Link> },
+          { id: 'asset', label: 'Sender', render: (_, e) => <SenderLink e={e} inv={inventory} className="lk" /> },
           { id: 'crit', label: 'Crit', render: (_, e) => <CritTag info={inventory[e.asset]} /> },
           { id: 'state', label: 'State', render: (v) => <StateTag state={v} /> },
           { id: 'source', label: 'Source', render: (_, e) => srcName(e.input) },

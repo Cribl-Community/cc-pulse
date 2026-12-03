@@ -89,7 +89,7 @@ t('snapshot: pulse_state rejected (disabled) -> undefined', D.healthSnapshot({ f
 const empty = D.healthSnapshot({ fleet: [], stateSource: 'live', stateReason: 'empty' });
 t('snapshot: empty pulse_state -> no heartbeat', empty?.newestHeartbeatMs === null && empty.sources.length === 0);
 t('snapshot: stale rows still count', D.healthSnapshot({ fleet, stateSource: 'stale', stateReason: 'stale' })?.newestHeartbeatMs === 4500);
-inp = await D.loadHealthInput({ ...args, bundledPackVersion: '1.3.0', snapshot: snap });
+inp = await D.loadHealthInput({ ...args, bundledPackVersion: '1.4.0', snapshot: snap });
 const live = H.healthChecks(inp);
 const st = (id) => live.find((c) => c.id === id)?.status;
 t('live: lake.fresh is checked', st('lake.fresh') === 'ok');

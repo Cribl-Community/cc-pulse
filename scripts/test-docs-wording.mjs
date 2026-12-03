@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { docsText, glossarySections, withoutGlossaries } from './lib/docs-text.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -21,14 +22,14 @@ const ok = (cond, msg) => {
   if (!cond) fails.push(msg);
 };
 
-const readme = read('README.md');
-const gloss = readme.split(/^## Glossary$/m)[1]?.split(/^## /m)[0] ?? '';
+const readme = docsText(root);
+const gloss = glossarySections(readme).join('\n');
 ok(/\*\*Sender\*\*/.test(gloss) && /\*\*Observed asset\*\*/.test(gloss), 'Glossary defines Sender and Observed asset');
-const readmeRest = prose(readme.replace(gloss, ''));
+const readmeRest = prose(withoutGlossaries(readme));
 const rHits = readmeRest.match(/\bassets?\b/gi) ?? [];
 ok(rHits.length === 0, `README.md prose has no asset word (${rHits.length})`);
 
-const guide = prose(read('docs/README.md'));
+const guide = prose(withoutGlossaries(docsText(root)));
 const gHits = guide.match(/\bassets?\b/gi) ?? [];
 ok(gHits.length === 0, `docs/README.md prose has no asset word (${gHits.length})`);
 

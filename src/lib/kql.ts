@@ -1,7 +1,7 @@
 import { effectiveRollup, normalizeQuietM, type AppSettings } from './settings';
 import { cadenceOf, freshS, normalizeLoad, type Cadence, type SavedId } from './cadence';
 import { rollupDataset, rollupWindow, ROLLUP_SPAN } from './rollup';
-import { lifecycleColumns, runSummary, san } from './routes';
+import { ALERT_CAPS, lifecycleColumns, runSummary, san } from './routes';
 /** Spec 026's constants, at their Standard values (026's gate reads them). The queries take theirs from the cadence. */
 export { ROLLUP_SPAN, TAIL_S, ROLLUP_MAX_LAG_S } from './rollup';
 /* Pulse detection logic. Entity = (worker_group, input, asset). Learned cadence: expected_gap = span/active minutes;
@@ -10,7 +10,10 @@ export { ROLLUP_SPAN, TAIL_S, ROLLUP_MAX_LAG_S } from './rollup';
    States, strongest first (suppressions win over alarms):
      maintenance · muted · acked (until the asset sends again) · learning · missing · late · delayed · ok
    Signals (badges, never alerts on their own): clock_skew · delayed · low_volume
-   Lookups the body needs — all published by the app: pulse_overrides, pulse_assets, pulse_maintenance. */
+   Lookups the body needs — all published by the app: pulse_overrides, pulse_assets, pulse_names, pulse_maintenance. */
+
+/** Display name when set, else the received asset key (D5). */
+export const LABEL_KQL = 'iff(isempty(display_name), asset, display_name)';
 
 /** Spec 033: every cron and window below follows the search load. A settings object without searchLoad (a caller
  *  that predates 033) is Standard. */
@@ -92,20 +95,32 @@ const rollupFlag = (s: AppSettings) => `
 const stateFlag = (s: AppSettings) => rollupOn(s) ? `${rollupFlag(s)}
 | project-away rk, newest_bucket, oldest_bucket` : '';
 
-/** One pulse_maintenance lookup: `out` = the open window's reason for `key`, or "". */
-const mw = (key: string, out: string) => `| extend mw_key = ${key}
+/** One maintenance lookup for all three scopes: expand each row to scope 1 (fleet), 2 (group), 3 (source), look up
+ *  once on mw_key, keep the highest-ranked open window (3 > 2 > 1, as windowFor in maintenance.ts), re-aggregate. */
+const foldWith = (aggs: string) => `| extend mw_sc = split("1,2,3", ",")
+| mv-expand mw_sc
+| extend mw_key = case(mw_sc == "3", strcat("i:", worker_group, "|", input), mw_sc == "2", strcat("g:", worker_group), "*")
 | lookup pulse_maintenance on mw_key
-| extend ${out} = iff(isnotnull(mw_start) and now() >= todouble(mw_start) and now() < todouble(mw_end), coalesce(mw_reason, "maintenance"), "")
-| project-away mw_start, mw_end, mw_reason`;
-/** The three maintenance windows (fleet "*", group "g:", source "i:") folded into `maintenance`, the source window first. */
-const maintenanceCols = `${mw('"*"', 'mw_all')}
-${mw('strcat("g:", worker_group)', 'mw_grp')}
-${mw('strcat("i:", worker_group, "|", input)', 'mw_src')}
-| extend maintenance = case(mw_src != "", mw_src, mw_grp != "", mw_grp, mw_all)`;
+| extend mw_tag = iff(isnotnull(mw_start) and now() >= todouble(mw_start) and now() < todouble(mw_end), strcat(mw_sc, coalesce(mw_reason, "maintenance")), "")
+| summarize mw_best = max(mw_tag), ${aggs}
+          by worker_group, input, asset
+| extend maintenance = iff(mw_best == "", "", substring(mw_best, 1))
+| project-away mw_best`;
+const maintenanceFold = foldWith(`first_seen=min(first_seen), last_seen=max(last_seen), active_min=max(active_min),
+            events=max(events), bytes=max(bytes), max_lag_s=max(max_lag_s), min_lag_s=min(min_lag_s),
+            lag_now_s=max(lag_now_s), events_1h=max(events_1h), key_src=max(key_src)`);
+/** The roll call's carried snapshot columns, put back together after the fold. The three expanded copies of a row are
+ *  identical, so max(c) returns the row's own value. Not take_any: take_any(*) returns a boolean on this org (see
+ *  DEDUPE), take_any(col) was never probed, and max() is proven on numbers and strings alike (spike 073 T0-2). */
+export const CARRIED_FOLD_COLS = ['silent_s', 'tolerance_s', 'expected_gap_s', 'active_min', 'events', 'events_1h', 'vol_ratio', 'bytes', 'max_lag_s', 'lag_now_s', 'min_lag_s', 'key_src', 'criticality', 'team', 'display_name', 'cluster', 'cluster_min', 'last_seen_utc', 'last_seen'] as const;
+const carriedFold = foldWith(CARRIED_FOLD_COLS.map((c) => `${c}=max(${c})`).join(', '));
 
+/** Save cost: each lookup operator costs about 5 s at save, and the app proxy times out at 30 s, so pulse_state keeps
+ *  its lookup count low (one for maintenance, folded over the three scopes). */
 export function body(s: AppSettings) {
   const L = s.learning;
   return `${rollupOn(s) ? rollupHead(s) : rawHead(s)}
+${maintenanceFold}
 | extend silent_raw = now() - last_seen - 60
 | extend silent_s = iff(silent_raw < 0, 0.0, silent_raw)
 | extend span_min = max_of(1, (last_seen - first_seen) / 60 + 1)
@@ -115,7 +130,6 @@ export function body(s: AppSettings) {
 | extend ov_on = isnotnull(action) and action != "none" and (isnull(until_s) or todouble(until_s) <= 0 or todouble(until_s) > now())
 | extend tolerance_s = iff(ov_on and action == "threshold" and todouble(max_gap_s) > 0, todouble(max_gap_s), max_of(${L.MIN_GAP}, min_of(${L.K} * expected_gap_s, ${L.MAX_GAP})))
 | lookup pulse_assets on asset
-${maintenanceCols}
 | extend raw_state = case(active_min < ${L.LEARN_MIN}, "learning", silent_s > tolerance_s, "missing", silent_s > 0.6 * tolerance_s, "late", "ok")
 | extend signal = case(min_lag_s < -${L.FUTURE_S}, "clock_skew", lag_now_s > ${L.LAG_MAX}, "delayed", raw_state == "ok" and vol_ratio < ${L.VOL_MIN}, "low_volume", "")
 | extend state = case(maintenance != "", "maintenance", ov_on and action == "mute", "muted",
@@ -124,14 +138,14 @@ ${maintenanceCols}
 | extend newly_missing = state == "missing" and silent_s > tolerance_s + ${L.GRACE_S} and silent_s <= tolerance_s + ${L.GRACE_S} + ${RUN_EVERY(s)}`;
 }
 
-const ENTITY_COLS = 'worker_group, input, asset, state, raw_state, signal, newly_missing, silent_min, tolerance_s, expected_gap_s, active_min, events, events_1h, vol_ratio, bytes, max_lag_s, lag_now_s, min_lag_s, key_src, maintenance, criticality, team, cluster, cluster_min, last_seen_utc, last_seen';
+const ENTITY_COLS = 'worker_group, input, asset, state, raw_state, signal, newly_missing, silent_min, tolerance_s, expected_gap_s, active_min, events, events_1h, vol_ratio, bytes, max_lag_s, lag_now_s, min_lag_s, key_src, maintenance, criticality, team, display_name, cluster, cluster_min, last_seen_utc, last_seen';
 export const entityQuery = (s: AppSettings) => `${body(s)}
 | extend silent_min = round(silent_s / 60, 1), last_seen_utc = strftime(last_seen, "%Y-%m-%dT%H:%M:%SZ")
 | project ${ENTITY_COLS}`;
 
 /** Per source: assets reporting vs expected (the learned set). */
 export const sourceQuery = (s: AppSettings) => `${body(s)}
-| extend missing_asset = iff(state == "missing", asset, null)
+| extend missing_asset = iff(state == "missing", ${LABEL_KQL}, null)
 | summarize expected = countif(state in ("ok", "late", "missing", "delayed", "acked")), current = countif(state in ("ok", "late", "delayed")),
             missing = countif(state == "missing"), late = countif(state == "late"),
             learning = countif(state == "learning"), muted = countif(state in ("muted", "maintenance")),
@@ -328,13 +342,25 @@ const windowH = (s: AppSettings) => Math.round((lookbackSeconds(s.learning.LOOKB
 function alertMissing(s: AppSettings) {
   // Per-row columns here; n_alerts / others / more_s come from runSummary (routes.ts), one sort and a joined count.
   // Route and default searches recompute the summary over the rows they keep.
+  // The label is the first 40 characters of the display name, plus "…" when it was longer, then " (" and the
+  // received name and ")". The received name is cut only to its 32-character budget, on its own, so the closing
+  // ")" and the name survive. asset_s sanitizes that whole label (ALERT_CAPS.missing.asset_s). _re is the
+  // sanitizer pattern, projected away with display_name — not a result column. One copy of the pattern, because
+  // the hourly query is within a few characters of the 4,200 limit.
   const feed = alertFeed('asset', 'pulse_alert_missing', readerFreshS(s));
+  const caps = ALERT_CAPS.missing;
+  const re = String.raw`@'["\\<>|\x00-\x1f]'`;
+  const cut = (x: string, n: number) => `substring(replace_regex(tostring(${x}),_re," "),0,${n})`;
+  const label = `iff(isempty(display_name),substring(asset,0,32),strcat(substring(display_name,0,40),iff(strlen(display_name)>40,"…","")," (",substring(asset,0,32),")"))`;
   return `${feed}
+| lookup pulse_names on asset
 | extend criticality = ${crit3}, team = ${teamOr}, silent_min = coalesce(todouble(silent_min), 0), tolerance_s = coalesce(todouble(tolerance_s), 0)
 | extend severity = case(criticality == "1", "critical", criticality == "2", "error", criticality == "3", "warning", "info")
-| extend asset_s = ${san('asset', 32)}, asset_u = substring(url_encode(asset), 0, 96), input_s = ${san('input', 32)}, worker_group_s = ${san('worker_group', 32)}, team_s = ${san('team', 32)}
+| extend _re=${re}, asset_u = substring(url_encode(asset),0,96), asset = ${label}
+| extend asset_s = ${cut('asset', caps.asset_s)}, input_s = ${cut('input', 32)}, worker_group_s = ${cut('worker_group', 32)}, team_s = ${cut('team', 32)}
 ${alertState}
-| extend incident_id_s = ${san('incident_id', 140)}${lifecycleColumns('missing', windowH(s))}${runSummary('missing', false, feed)}`;
+| extend incident_id_s = ${cut('incident_id', caps.incident_id_s)}
+| project-away display_name,_re${lifecycleColumns('missing', windowH(s))}${runSummary('missing', false, feed)}`;
 }
 /** Spec 030 §1: the incident ledger writer. Reads the pulse_state snapshot, its own latest run (prev) and the alert
  *  search's latest run (delivered); writes one row per entity (event "none" when nothing happens) plus lifecycle rows. */
@@ -455,7 +481,7 @@ function ledgerSource(s: AppSettings) {
   const ents = `${bare}
 | extend lv = ${live}
 | extend lm = lv and raw_state == "missing"
-| extend missing_asset = iff(lm, asset, null), crit_n = iff(lm, toint(${crit3}), null), team_n = iff(lm, ${teamOr}, null)
+| extend missing_asset = iff(lm, ${LABEL_KQL}, null), crit_n = iff(lm, toint(${crit3}), null), team_n = iff(lm, ${teamOr}, null)
 | summarize s_live=countif(lv), s_missing=countif(lm), last_seen=max(last_seen),
             missing_list=values(missing_asset), crit_min=min(crit_n), teams=values(team_n) by worker_group, input
 | extend pct = round(100.0 * s_missing / s_live, 0), asset = ""
@@ -513,7 +539,7 @@ function digest(s: AppSettings) {
   const win = `dataset="$vt_results" | where jobName == "pulse_state" | where computed_at >= now() - ${digestFreshS(s)}`;
   const latest = load === 'fast' || load === 'hourly' ? ` | extend one = 1\n| join kind=inner (${win} | summarize mx = max(computed_at) | extend one = 1) on one\n| where computed_at == mx | project-away one, mx` : '';
   const head = `${win}${latest}${ok}
-| extend missing_asset = iff(state == "missing", asset, null), signal_asset = iff(signal != "", strcat(asset, " (", signal, ")"), null)
+| extend missing_asset = iff(state == "missing", ${LABEL_KQL}, null), signal_asset = iff(signal != "", strcat(${LABEL_KQL}, " (", signal, ")"), null)
 | extend crit_n = iff(state == "missing", toint(${crit3}), null), team_n = iff(state == "missing", ${teamOr}, null)
 | summarize expected = countif(${live}), current = countif(${live} and raw_state in ("ok", "late")), missing = countif(state == "missing"),
             signals = countif(signal != ""), missing_list = values(missing_asset), signal_list = values(signal_asset),
@@ -585,7 +611,7 @@ export const rollCallQuery = (s: AppSettings): string => {
   | lookup pulse_overrides on input, asset
   | extend ov_on = isnotnull(action) and action != "none" and (isnull(until_s) or todouble(until_s) <= 0 or todouble(until_s) > now())
   | where not(ov_on)
-${maintenanceCols}
+${carriedFold}
   | extend state = iff(maintenance != "", "maintenance", "missing"), raw_state = "missing", signal = "", newly_missing = false, silent_min = round(silent_s / 60, 1)
   | project ${ENTITY_COLS}
   | extend carried = 1)
@@ -594,7 +620,7 @@ ${maintenanceCols}
 | project-away carried, only_carried
 | extend is_exp = iff(state in ("ok", "late", "missing", "delayed", "acked"), 1, 0), is_rep = iff(state in ("ok", "late", "delayed"), 1, 0),
          is_miss = iff(state == "missing", 1, 0), is_del = iff(signal == "delayed", 1, 0), is_skew = iff(signal == "clock_skew", 1, 0),
-         is_low = iff(signal == "low_volume", 1, 0), missing_asset = iff(state == "missing", asset, null)
+         is_low = iff(signal == "low_volume", 1, 0), missing_asset = iff(state == "missing", ${LABEL_KQL}, null)
 | eventstats n_expected = sum(is_exp), n_reporting = sum(is_rep), n_missing = sum(is_miss), n_delayed = sum(is_del),
              n_skew = sum(is_skew), n_low = sum(is_low), missing_names = values(missing_asset)
 | extend missing_all = ${unjson('missing_names')}

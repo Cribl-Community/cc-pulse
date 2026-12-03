@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { Button, Card, Table, Tag, Text, type TagColor } from '@capra/core';
 import { ReloadOutlined } from '@capra/icons';
 import { hostMode } from '../lib/host';
@@ -72,6 +72,7 @@ export function HealthSection({ args }: { args: HealthSectionArgs }) {
   return (
     <div className="span-12" id="health"><Card>
       <Card.Header><Card.Title>Health check</Card.Title>
+        <Card.Description><Link className="lk" to="/docs/health-check">Learn more</Link></Card.Description>
         {/* Spec 061 D1: the same diagnostics bundle as Setup's Search card menu and the error page. */}
         <Card.Action><Button variant="secondary" size="sm" onClick={() => setDiag(true)}>Download diagnostics…</Button></Card.Action>
       </Card.Header>

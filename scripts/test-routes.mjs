@@ -86,7 +86,8 @@ for (const k of KINDS) {
   for (const c of ALERT_COLUMNS[k].strings) if (c !== 'severity' && c !== 'state' && c !== 'event') long[c] = 'x'.repeat(ALERT_CAPS[k][c]);
   for (const c of ALERT_COLUMNS[k].numbers) long[c] = '9999';
   long.severity = 'critical'; long.state = 'resolved'; long.event = 'expired';
-  t(`${k}: others at its 300-char max`, (long.others_s ?? long.missing_s).length === 160);
+  const listCap = ALERT_CAPS[k].others_s ?? ALERT_CAPS[k].missing_s;
+  t(`${k}: others filled to its cap`, (long.others_s ?? long.missing_s).length === listCap);
   const longUrl = 'https://main-abcdefgh-ijklmnop.cribl.cloud/search/jobs/1763460000000.12345?group=default_search&tab=results';
   const evLong = render(alertEvent(0, k), long, { url: longUrl });
   t(`${k}: alertEvent ≤ 1000 chars with others at 300 (${evLong.length})`, evLong.length <= 1000 && JSON.parse(evLong).others.length >= 48);

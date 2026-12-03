@@ -28,7 +28,11 @@ ok((src.match(/^export /gm) ?? []).length === 1 && /export function Setup\(/.tes
 ok(/More actions for/.test(src) && /Dataset and full re-deploy/.test(src), 'Setup row menu opens per-group dataset and re-deploy');
 // spec 043 F8 rewrites setPackVar in api.ts; nothing else there may change.
 ok(diff('src/lib/api.ts').split('\n').filter((l) => /^[-+][^-+]/.test(l)).every((l) => !/listGroups/.test(l)), 'api.ts (listGroups) is unchanged');
-ok(diff('public/cribl-pulse.crbl') === '', 'pack archive is unchanged');
+let crblVer = '';
+try {
+  crblVer = JSON.parse(execFileSync('tar', ['-xzOf', join(root, 'public/cribl-pulse.crbl'), './package.json'], { encoding: 'utf8' })).version;
+} catch { /* unreadable */ }
+ok(crblVer === '1.4.0', `pack archive version is 1.4.0 (got ${crblVer || 'unreadable'})`);
 
 const pwPath = findPlaywright();
 ok(!!pwPath, 'Playwright is available for the fleet table');
@@ -87,7 +91,7 @@ await build({
 
 const DS = 'pulse_metrics_pq';
 const DEST = 'pulse_lake_pq';
-const rec = (group, inputs) => ({ group, inputs, filter: '', at: '2026-11-01T00:00:00Z', pack: '1.3.0', dataset: DS, destination: DEST });
+const rec = (group, inputs) => ({ group, inputs, filter: '', at: '2026-11-01T00:00:00Z', pack: '1.4.0', dataset: DS, destination: DEST });
 const fixture = {
   calls: [],
   groups: [
@@ -98,11 +102,11 @@ const fixture = {
     { id: 'allg', workerCount: 1 },
   ],
   packs: {
-    'prod-us': [{ id: 'cribl-pulse', version: '1.3.0' }],
+    'prod-us': [{ id: 'cribl-pulse', version: '1.4.0' }],
     fresh: [],
     empty: [],
     other: [{ id: 'cribl-pulse', version: '1.2.0' }],
-    allg: [{ id: 'cribl-pulse', version: '1.3.0' }],
+    allg: [{ id: 'cribl-pulse', version: '1.4.0' }],
   },
   inputs: {
     'prod-us': [{ id: 'a', type: 'syslog' }, { id: 'b', type: 'tcp' }],
@@ -144,7 +148,7 @@ try {
   const text = async () => page.locator('body').innerText();
   const body = await text();
   ok(body.includes('prod-us') && body.includes('Worker groups'), 'the Stream view shows the worker groups');
-  ok(body.includes('1.3.0') && body.includes('1.2.0') && body.includes('not installed'), 'Pulse version or not installed');
+  ok(body.includes('1.4.0') && body.includes('1.2.0') && body.includes('not installed'), 'Pulse version or not installed');
   ok(body.includes('Workers') && body.includes('All') && body.includes('Pick'), 'workers and All/Pick are on the page');
   // Include is the Table's row selection (spec 039): the row's selection checkbox.
   const rowBox = (id) => rowOf(id).getByRole('checkbox');

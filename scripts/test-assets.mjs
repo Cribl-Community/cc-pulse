@@ -84,6 +84,12 @@ rmSync(libOut, { force: true });
   ok(eq(names('q=EDGE'), ['fw-01']) && eq(names('q=in_http'), ['app-04', 'web-03']) && eq(names('q=alice'), ['fw-01']), 'q: case-insensitive over name, tags, sources, owner');
   ok(eq(names('q=fw%20edge'), ['fw-01']) && eq(names('q=fw%20nothing'), []), 'q: every word must match');
   ok(eq(names('q=%20%20'), names('')), 'q: whitespace only matches everything');
+  const namedInv = { ...inventory, 'ntp-01': { name: 'ntp-paris-01' } };
+  const namedRows = L.assetRows([...fleet, ent('ntp-01', 'syslog:in_syslog:tcp', 'ok')], namedInv);
+  const named = (qs) => L.filterAssets(namedRows, L.parseFilters(qs), namedInv).map((r) => r.asset).sort();
+  ok(eq(named('q=paris'), ['ntp-01']) && eq(named('q=PARIS'), ['ntp-01']), 'q: display name paris matches ntp-01 named ntp-paris-01');
+  ok(eq(named('q=berlin'), []), 'q: a word matching neither name nor team, contact, tags, cluster or source matches nothing');
+  ok(eq(named('q=netops'), ['app-04', 'fw-01']) && eq(named('q=in_http'), ['app-04', 'web-03']), 'q: a team word and a source word still match');
   const team = L.optionValues(rows, inventory, 'team'), owner = L.optionValues(rows, inventory, 'owner');
   ok(eq(team, { values: ['dba', 'netops'], none: true }), 'optionValues(team): distinct sorted teams, plus "unassigned"');
   ok(eq(owner, { values: ['alice@example.com', 'bob'], none: true }), 'optionValues(owner): contacts, plus "none"');
@@ -160,6 +166,16 @@ const plain = at('/assets');
 {
   const html = at('/assets?q=edge');
   ok(eq(rowsIn(html), ['fw-01']) && /value="edge"/.test(html), 'page /assets?q=edge: filtered, and the text input shows "edge"');
+}
+{
+  const prev = globalThis.__pulse;
+  const namedInv = { ...inventory, 'ntp-01': { name: 'ntp-paris-01' } };
+  globalThis.__pulse = { ...prev, fleet: [...fleet, ent('ntp-01', 'syslog:in_syslog:tcp', 'ok')], inventory: namedInv, rawInventory: namedInv };
+  const html = at('/assets');
+  globalThis.__pulse = prev;
+  const cell = html.match(/<a\b[^>]*href="\/senders\/ntp-01"[^>]*>ntp-paris-01<\/a>(?:\s*)<span\b[^>]*>ntp-01<\/span>/);
+  ok(!!cell && /body-xs-normal/.test(cell[0]) && /foreground-subtle/.test(cell[0]), 'page: ntp-paris-01 is the sender text, ntp-01 sits beside it in Text body-xs-normal color subtle');
+  ok(/href="\/senders\/ntp-01"/.test(html) && !/href="\/senders\/ntp-paris-01"/.test(html), 'page: the sender link stays on the received name');
 }
 
 { // every control writes the URL: the page keeps no filter state of its own

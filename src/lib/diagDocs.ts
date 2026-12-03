@@ -12,7 +12,7 @@ export const FILE_MAP: [string, string][] = [
   ['search/saved.json', 'every pulse_* saved search, full body (query, schedule, enabled)'],
   ['search/notifications.json', 'every pulse_* Search notification, full body (conf.message template, savedQueryId, targets)'],
   ['search/targets.json', 'the notification targets: id and type only (no URL, token or routing key)'],
-  ['search/lookups.json', 'the three Pulse lookups: header, row count, the first 20 rows'],
+  ['search/lookups.json', 'the four Pulse lookups: header, row count, the first 20 rows'],
   ['search/jobs.json', 'pulse_* scheduled jobs of the last 24 h: id, correlationId, status, created / started / completed, CPU s, error (no results)'],
   ['search/drift.json', 'every Pulse search object compared with what this version writes (derived route searches included): status and the differing fields'],
   ['search/notifications-log.json', 'notifications.log for the last 24 h, Pulse channels only: time, channel (= notification id), rendered message'],

@@ -31,8 +31,8 @@ globalThis.fetch = async (url, init = {}) => {
     if (key === 'policies/classify') return res([]);
     return res('not found', 404);
   }
-  if (/\/system\/lookups\?filename=/.test(path) && method === 'PUT') return res({ filename: 'pulse_assets.csv.tmp' });
-  if (/\/system\/lookups/.test(path) && method === 'GET') return res({ items: [{ id: 'pulse_assets.csv' }] });
+  if (/\/system\/lookups\?filename=/.test(path) && method === 'PUT') return res({ filename: `${path.split('filename=')[1]}.tmp` });
+  if (/\/system\/lookups/.test(path) && method === 'GET') return res({ items: [{ id: 'pulse_assets.csv' }, { id: 'pulse_names.csv' }] });
   if (/\/system\/lookups/.test(path) && (method === 'POST' || method === 'PATCH')) return res({ items: [] });
   return res({ items: [] });
 };
@@ -47,6 +47,12 @@ const assets = steps.find((s) => s.id === 'assets');
 t('lookup step id stays assets (pulse_assets.csv)', assets?.id === 'assets' && assets.title === 'Lookup pulse_assets.csv');
 const msg = await assets.run();
 t('pulse_assets step reports sender(s), not asset(s)', msg === 'published 2 sender(s)' && !/asset\(s\)/.test(msg) && !/\bassets?\b/i.test(msg));
-t('the upload is still lookup pulse_assets.csv with the asset column', recorded.length === 1 && recorded[0].kind === 'lookup' && recorded[0].id === 'pulse_assets.csv' && String(recorded[0].body).startsWith('asset,criticality,'));
+t('the assets step records pulse_assets.csv', recorded.length === 1 && recorded[0].kind === 'lookup'
+  && recorded[0].id === 'pulse_assets.csv' && String(recorded[0].body).startsWith('asset,criticality,'));
+const names = steps.find((s) => s.id === 'names');
+t('names is the step right after assets', steps.findIndex((s) => s.id === 'names') === steps.findIndex((s) => s.id === 'assets') + 1 && names?.title === 'Lookup pulse_names.csv');
+const namesMsg = await names.run();
+t('the names step records pulse_names.csv', namesMsg === 'published pulse_names.csv' && recorded.length === 2
+  && recorded[1].kind === 'lookup' && recorded[1].id === 'pulse_names.csv' && String(recorded[1].body).startsWith('asset,display_name'));
 
 process.exit(fail ? 1 : 0);

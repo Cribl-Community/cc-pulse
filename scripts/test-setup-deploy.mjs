@@ -119,7 +119,7 @@ await build({
 const LEARN = { K: 3, MIN_GAP: 300, MAX_GAP: 14400, LEARN_MIN: 10, LOOKBACK: '-24h', GRACE_S: 0, LAG_MAX: 900, FUTURE_S: 300, VOL_MIN: 0.3, SRC_MIN: 3, SRC_PCT: 0.5 };
 const DS = 'pulse_metrics_pq';
 const DEST = 'pulse_lake_pq';
-const rec = (group) => ({ group, inputs: ['syslog:a'], filter: '', at: '2026-11-01T00:00:00Z', pack: '1.3.0', dataset: DS, destination: DEST });
+const rec = (group) => ({ group, inputs: ['syslog:a'], filter: '', at: '2026-11-01T00:00:00Z', pack: '1.4.0', dataset: DS, destination: DEST });
 const fixture = {
   calls: [],
   groups: [{ id: 'prod-us', workerCount: 2 }, { id: 'dmz', workerCount: 2 }],

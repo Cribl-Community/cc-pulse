@@ -104,9 +104,9 @@ const pulse = {
 const fixture = {
   calls: [],
   groups: [{ id: 'prod-us', workerCount: 2 }, { id: 'bad-pick', workerCount: 1 }],
-  packs: { 'prod-us': [{ id: 'cribl-pulse', version: '1.3.0' }], 'bad-pick': [] },
+  packs: { 'prod-us': [{ id: 'cribl-pulse', version: '1.4.0' }], 'bad-pick': [] },
   inputs: { 'prod-us': [{ id: 'a', type: 'syslog' }], 'bad-pick': [{ id: 'a', type: 'syslog' }] },
-  kv: { 'deployments/prod-us': { group: 'prod-us', inputs: ['syslog:a'], filter: '', at: '2026-11-01T00:00:00Z', pack: '1.3.0', dataset: DS, destination: 'pulse_lake_pq' } },
+  kv: { 'deployments/prod-us': { group: 'prod-us', inputs: ['syslog:a'], filter: '', at: '2026-11-01T00:00:00Z', pack: '1.4.0', dataset: DS, destination: 'pulse_lake_pq' } },
 };
 for (const view of ['search', 'stream']) {
   writeFileSync(join(dir, `${view}.html`), `<!doctype html><html><body><div id="root"></div>

@@ -210,7 +210,7 @@ export function Alerts({ bare = false, onDeploy }: { bare?: boolean; onDeploy?: 
         </div>
       </div>
       {warmupNotice}
-      <Section span={12} title="Search load">
+      <Section span={12} title="Search load" action={<Link className="lk" to="/docs/search-chain">Learn more</Link>}>
         <div className="stack">
           <RadioGroup name="search-load" aria-label="Search load" value={expPick ?? settings.searchLoad} layout="vertical"
             onChange={(e) => {

@@ -87,7 +87,7 @@ const DS = 'pulse_metrics_pq';
 const fixture = {
   calls: [],
   groups: [{ id: 'prod-us', workerCount: 4 }],
-  packs: { 'prod-us': [{ id: 'cribl-pulse', version: '1.3.0' }] },
+  packs: { 'prod-us': [{ id: 'cribl-pulse', version: '1.4.0' }] },
   inputs: { 'prod-us': [{ id: 'a', type: 'syslog' }] },
   kv: {},
   search: { dataset: DS, targets: [], schedules: true, saved: 7, lookups: 2, outdated: 3 },

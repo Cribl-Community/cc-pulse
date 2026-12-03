@@ -1,10 +1,11 @@
 import { api, items, runSearch, commitGroup, deployGroup, kvGet, kvPut, listDatasets, publishLookup, setPackVar, ApiError, type LakeDataset, type Row } from './api';
 import { savedSearches, rollupQuery, lookbackSeconds, ROLL_CALL_MESSAGE } from './kql';
+import { recordApiError } from './clientErrors';
 import { apiBase } from './host';
 import { conflictFiles, editsIn, unpackCrbl, type PackEdit } from './packEdits';
 import { cadenceOf, chainStepS, normalizeLoad, routeKeepLastN, routeWindowS } from './cadence';
 import { rollupDataset, rollupMaxLagS, rollupReadiness, rollupVerdict, utcMinute, type RollupVerdict } from './rollup';
-import { loadClusters, loadInventory, loadRules, publishInventory } from './inventory';
+import { loadClusters, loadInventory, loadRules, publishInventory, publishNames } from './inventory';
 import { loadWindows, publishWindows } from './maintenance';
 import { defaultEvents, validDestination, type AppSettings } from './settings';
 import { channelRows, disabledSaved } from './channels';
@@ -23,7 +24,7 @@ export { routeFilterFor };
 export { listTargets } from './channelsApi';
 
 export const PACK_ID = 'cribl-pulse';
-export const PACK_VERSION = '1.3.0';
+export const PACK_VERSION = '1.4.0';
 export const ROUTE_ID = 'pulse_observer';
 const SEARCH = '/m/default_search';
 
@@ -315,7 +316,42 @@ export function sourceDelta(prev: string[] | undefined, next: string[]) {
 }
 
 /* ---------- asset keys per source (spec 003): app KV keys/<group> is the master copy, the pack var follows ---------- */
-export const loadKeys = (group: string) => kvGet<Record<string, string>>(`keys/${group}`, {});
+/** Same unwrap as `kvParse` in api.ts. Kept here so a failed key read can throw without a new api export (test fakes of `./api`). */
+function parseStoredKeys(text: string): unknown {
+  let v: unknown = text;
+  for (let i = 0; i < 3 && typeof v === 'string'; i++) { try { v = JSON.parse(v as string); } catch { break; } }
+  const obj = v as { items?: { value?: unknown }[] };
+  if (obj && Array.isArray(obj.items)) v = obj.items[0]?.value;
+  if (typeof v === 'string') { try { v = JSON.parse(v); } catch { /* raw */ } }
+  return v;
+}
+
+/** Saved sender keys for one group. A missing key is {}. A failed read throws — it is not "no keys" (`keyFor` would call that `auto`). */
+export async function loadKeys(group: string): Promise<Record<string, string>> {
+  const key = `keys/${group}`;
+  const path = `/kvstore/${key}`;
+  let res: Response;
+  try {
+    res = await fetch(`${apiBase()}${path}`);
+  } catch (e) {
+    const reason = e instanceof Error ? e.message : String(e);
+    recordApiError('GET', path, 0, `KV GET kvstore/${key} failed: ${reason.slice(0, 300)}`);
+    throw e;
+  }
+  if (res.status === 404) return {};
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    recordApiError('GET', path, res.status, `KV GET kvstore/${key} failed (${res.status}): ${text.slice(0, 300)}`);
+    throw new Error(`Saved sender keys for ${group} did not load (${res.status})`);
+  }
+  const parsed = parseStoredKeys(await res.text());
+  if (parsed == null) return {};
+  if (typeof parsed !== 'object' || Array.isArray(parsed)) {
+    recordApiError('GET', path, res.status, `KV GET kvstore/${key} failed: saved keys were not a map`);
+    throw new Error(`Saved sender keys for ${group} did not load`);
+  }
+  return parsed as Record<string, string>;
+}
 /** Input ids look like "syslog:in_syslog:tcp"; the pack matches the full id, then "type:id", then "id". */
 export const keyIdOf = (input: string) => input.split(':').slice(0, 2).join(':');
 export const keyFor = (keys: Record<string, string>, input: string) => keys[input] ?? keys[keyIdOf(input)] ?? keys[input.split(':')[1] ?? ''] ?? 'auto';
@@ -327,13 +363,19 @@ export function nextKeys(current: Record<string, string>, input: string, spec: s
   return next;
 }
 export function keyPlan(group: string, input: string, spec: string, current: Record<string, string>): Step[] {
-  const next = nextKeys(current, input, spec);
-  const n = Object.keys(next).length;
+  // The count on the step is only a preview. Apply does not write `current`: the Advisor can open
+  // (a Check verdict, or this page while keys are still loading) with current = {}, and writing that
+  // would replace PULSE_KEYS for the whole group with the one new rule.
+  const preview = nextKeys(current, input, spec);
+  const n = Object.keys(preview).length;
   return [
     { id: 'keys', title: `Sender key for ${keyIdOf(input)}: ${spec || 'auto'}`, volatile: true, detail: `pack variable PULSE_KEYS on ${group} (${n} source rule${n === 1 ? '' : 's'})`,
       run: async () => {
-        await setPackVar(group, PACK_ID, 'PULSE_KEYS', 'object', JSON.stringify(next), 'Sender key per source (set by the Pulse app)');
-        await kvPut(`keys/${group}`, next); return 'variable set';
+        const stored = await loadKeys(group);
+        const merged = nextKeys(stored, input, spec);
+        await setPackVar(group, PACK_ID, 'PULSE_KEYS', 'object', JSON.stringify(merged), 'Sender key per source (set by the Pulse app)');
+        await kvPut(`keys/${group}`, merged);
+        return 'variable set';
       } },
     ...commitSteps(group, `Pulse: sender key for ${keyIdOf(input)} = ${spec || 'auto'}`),
   ];
@@ -375,8 +417,46 @@ export const ackOverride = (e: { input: string; asset: string; last_seen: number
 export type SavedStatus = { id: string; desc: string; enabled: boolean; cron: string; exists: boolean; extra?: boolean };
 type Saved = { id: string; schedule?: { enabled?: boolean; cronSchedule?: string } };
 
-/** Every saved search on the Search group (one GET), full bodies. */
+/** The app proxy gives up on a Cribl call after 30 s and rejects the fetch with "Request timeout"; a 504/408 says the
+ *  same. Search can still finish the write after that: saving pulse_state takes ~27–34 s on a real org (about 5 s
+ *  per lookup it checks, six lookups), so the step re-reads instead of failing. */
+export function isProxyTimeout(e: unknown): boolean {
+  if (e instanceof ApiError) return e.status === 504 || e.status === 408;
+  return /time(d)?\s*out/i.test(e instanceof Error ? e.message : String(e));
+}
+
+/** The installed saved search carries what this write sent: query, window and schedule. Search's own fields
+ *  (status, created, …) are ignored. */
+export function savedLanded(cur: Record<string, unknown> | undefined, body: Record<string, unknown>): boolean {
+  if (!cur) return false;
+  const sc = (cur.schedule ?? {}) as Record<string, unknown>, sb = (body.schedule ?? {}) as Record<string, unknown>;
+  return cur.query === body.query && cur.earliest === body.earliest && cur.latest === body.latest
+    && sc.cronSchedule === sb.cronSchedule && (sc.enabled !== false) === (sb.enabled !== false);
+}
+
+/** Re-read delays after a proxy timeout: ~80 s in all, on top of the 30 s the write already waited. */
+export const LANDED_POLL_MS = [2_000, 5_000, 10_000, 15_000, 20_000, 30_000];
+
 export const listSaved = async (): Promise<(Saved & Record<string, unknown>)[]> => items<Saved & Record<string, unknown>>(await api(`${SEARCH}/search/saved`));
+
+/** POST/PATCH one saved search. On a proxy timeout, re-reads until Search shows the body sent (true: it landed
+ *  late) and rethrows the timeout when it never does. False: answered in time. */
+export async function writeSaved(path: string, method: 'POST' | 'PATCH', body: Record<string, unknown> & { id: string }): Promise<boolean> {
+  try {
+    await api(path, { method, json: body });
+    return false;
+  } catch (e) {
+    if (!isProxyTimeout(e)) throw e;
+    for (const ms of [0, ...LANDED_POLL_MS]) {
+      if (ms) await new Promise((r) => setTimeout(r, ms));
+      const cur = await listSaved().then((xs) => xs.find((x) => x.id === body.id), () => undefined);
+      if (savedLanded(cur, body)) return true;
+    }
+    throw e;
+  }
+}
+
+/** Every saved search on the Search group (one GET), full bodies. */
 
 /** The body alertsPlan writes for a saved-search definition (spec 043: the same body is hashed into the manifest). */
 export function savedBodyFor(s: AppSettings, d: { id: string; desc: string; query: string; cron: string; earliest?: string; latest?: string; keepLastN?: number }, enabled = true) {
@@ -410,6 +490,8 @@ export function lookupSteps(record?: (kind: ObjKind, id: string, body: unknown) 
       run: async () => { const list = await loadOverrides(); rec('pulse_overrides.csv', await publishOverrides(list)); return `published ${list.length} override(s)`; } },
     { id: 'assets', title: 'Lookup pulse_assets.csv', detail: 'owners, criticality and HA clusters (Senders and Policies pages)',
       run: async () => { const [inv, cl, rules] = await Promise.all([loadInventory(), loadClusters(), loadRules()]); rec('pulse_assets.csv', await publishInventory(inv, cl, rules)); return `published ${Object.keys(inv).length} sender(s)`; } },
+    { id: 'names', title: 'Lookup pulse_names.csv', detail: 'sender display names (Senders page)',
+      run: async () => { const inv = await loadInventory(); rec('pulse_names.csv', await publishNames(inv)); return 'published pulse_names.csv'; } },
     { id: 'maint', title: 'Lookup pulse_maintenance.csv', detail: 'maintenance windows (Policies page)',
       run: async () => { const w = await loadWindows(); rec('pulse_maintenance.csv', await publishWindows(w)); return `published ${w.length} window(s)`; } },
   ];
@@ -683,15 +765,18 @@ export function alertsPlan(s: AppSettings, enabled: boolean, ctx?: RollupContext
     if (keep.has(n.id)) return;
     await writeNotification(n, known); record('notification', n.id, n);
   };
+  // Saved searches Search answered after the proxy gave up (writeSaved re-read them): the step result says so.
+  const late = new Set<string>();
+  const lateNote = (ids: string[]) => { const l = ids.filter((id) => late.has(id)); return l.length ? ` (Search answered after 30 s; re-read and confirmed: ${l.join(', ')})` : ''; };
   /** A saved search switched off: the full body minus status, schedule.enabled false (T0). */
   const disableSaved = async <T extends { id: string; schedule?: object; status?: unknown }>(cur: T) => {
     const body = disabledSaved(cur);
-    await api(`${SEARCH}/search/saved/${cur.id}`, { method: 'PATCH', json: body });
+    if (await writeSaved(`${SEARCH}/search/saved/${cur.id}`, 'PATCH', body as Record<string, unknown> & { id: string })) late.add(cur.id);
     record('saved', cur.id, body);
   };
-  const upsertSaved = async (body: { id: string }) => {
+  const upsertSaved = async (body: Record<string, unknown> & { id: string }) => {
     const exists = items<Saved>(await api(`${SEARCH}/search/saved`)).some((x) => x.id === body.id);
-    await api(`${SEARCH}/search/saved${exists ? `/${body.id}` : ''}`, { method: exists ? 'PATCH' : 'POST', json: body });
+    if (await writeSaved(`${SEARCH}/search/saved${exists ? `/${body.id}` : ''}`, exists ? 'PATCH' : 'POST', body)) late.add(body.id);
     record('saved', body.id, body);
     return exists;
   };
@@ -762,14 +847,14 @@ export function alertsPlan(s: AppSettings, enabled: boolean, ctx?: RollupContext
         const d = all().find((x) => x.id === d0.id)!; // the query for the mode decided by now
         const exists = await upsertSaved(savedBody(d));
         modeAt.set(d.id, dec.rollup);
-        if (!d.notify) return exists ? 'updated' : 'created';
+        if (!d.notify) return `${exists ? 'updated' : 'created'}${lateNote([d.id])}`;
         const defaults = notes(d, await types()).filter((n) => !n.id.startsWith(`${d.id}_route_`));
-        if (!vt) { await upsertNotes(defaults); return `${exists ? 'updated' : 'created'} + ${defaults.map((n) => n.id).join(', ')}`; }
+        if (!vt) { await upsertNotes(defaults); return `${exists ? 'updated' : 'created'} + ${defaults.map((n) => n.id).join(', ')}${lateNote([d.id])}`; }
         // One search per distinct condition: the default's rows, and (native PagerDuty, spec 030 §3) its firing rows.
         const v = defaultSearches(d, defaults);
         for (const x of v.searches) await upsertSaved(savedBody(x));
         await upsertNotes(v.notes);
-        return `${exists ? 'updated' : 'created'}${v.searches.map((x) => ` + ${x.id}`).join('')} + ${defaults.map((n) => n.id).join(', ')}`;
+        return `${exists ? 'updated' : 'created'}${v.searches.map((x) => ` + ${x.id}`).join('')} + ${defaults.map((n) => n.id).join(', ')}${lateNote([d.id, ...v.searches.map((x) => x.id)])}`;
       },
     };
     if (!d0.notify) return [main];

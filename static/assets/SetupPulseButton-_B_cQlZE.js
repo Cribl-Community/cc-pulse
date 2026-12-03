@@ -1,0 +1,1 @@
+import{o as e,t,ut as n}from"./jsx-runtime-CW6u2-ua.js";var r=t();function i(){let t=n();return(0,r.jsx)(e,{variant:`primary`,onClick:()=>t(`/settings/setup`),children:`Set up Pulse`})}export{i as t};

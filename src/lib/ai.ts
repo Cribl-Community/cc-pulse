@@ -72,7 +72,10 @@ export function systemPrompt(s: AppSettings, context: string, range?: AskRange) 
 DATA: Cribl Lake dataset "${s.dataset}" holds metric events every 60s: _metric=="pulse.heartbeat", _value=events in the minute,
 bytes, event_lag_s, dims worker_group, input (Cribl __inputId e.g. "http:in_http_hostmiss:cribl"), asset, asset_src (how the sender
 was identified: host, syslog, csv:2, kv:devname, ip, none…), worker. The ${'`asset`'} field holds the sender name; users may say
-"asset", "host", or "sender" for the same thing — always use "sender" in answers.
+"asset", "host", or "sender" for the same thing — always use "sender" in answers. Some senders have a display name in
+inventory (a human-readable label for an unreadable received name). In answers, name them by the display name and put
+the received name in parentheses when they differ, e.g. ntp-paris-01 (ntp-01). In change actions, name that sender by
+its display name or its received name.
 The latest computed state per sender is read with dataset="$vt_results" | where jobName == "pulse_state", with columns
 worker_group,input,asset,state(ok|late|delayed|missing|acked|maintenance|learning|muted),signal(clock_skew|delayed|low_volume),silent_min,tolerance_s,expected_gap_s,active_min,last_seen_utc,computed_at.
 KQL is Cribl Search KQL (use "or"/"and", never "||"; summarize, countif, dcount, timestats span=5m, where, project, sort by, limit).

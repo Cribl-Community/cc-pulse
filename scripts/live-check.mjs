@@ -199,7 +199,7 @@ async function pagePlan() {
     if (g) groupPage = `/groups/${encodeURIComponent(g.id)}`;
     else ok(false, 'browser: no worker group in /master/groups, so no group detail page to open');
   } catch (e) { ok(false, `browser: /master/groups: ${e.message}`); }
-  return ['/', '/incidents', '/senders', '/groups', ...(groupPage ? [groupPage] : []), '/identity', ...tabs.map((t) => `/settings/${t.key}`)];
+  return ['/', '/incidents', '/senders', '/groups', ...(groupPage ? [groupPage] : []), '/sender-names', ...tabs.map((t) => `/settings/${t.key}`)];
 }
 
 export async function checkPage(context, base, path, { shots = null } = {}) {

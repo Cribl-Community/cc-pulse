@@ -138,7 +138,7 @@ export const reviewCount = (m: ReviewModel): number =>
 export const valueText = (v: unknown): string => (typeof v === 'string' ? v : v === undefined ? '—' : JSON.stringify(v, null, 2));
 
 /** The plan step an Edited row's Keep mine drops (saved search: its own step; lookups: the lookup step). */
-const LOOKUP_STEP: Record<string, string> = { 'pulse_overrides.csv': 'lookup', 'pulse_assets.csv': 'assets', 'pulse_maintenance.csv': 'maint' };
+const LOOKUP_STEP: Record<string, string> = { 'pulse_overrides.csv': 'lookup', 'pulse_assets.csv': 'assets', 'pulse_names.csv': 'names', 'pulse_maintenance.csv': 'maint' };
 export const keepStepId = (r: { kind: ObjKind; id: string }): string => (r.kind === 'lookup' ? LOOKUP_STEP[r.id] ?? r.id : r.id);
 
 /**

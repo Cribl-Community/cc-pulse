@@ -24,11 +24,50 @@ const ALERT_GUARD_WHY =
 
 export const RELEASES: Release[] = [
   {
+    version: '0.2.26',
+    date: '2026-12-03',
+    summary: 'The full documentation opens inside Pulse, with a first-run check of the sender names of every Cribl source.',
+    changes: [
+      { where: 'settings', what: 'Documentation: the full guide now opens inside Pulse (Documentation in the footer), with page navigation on the left and "On this page" on the right. The Marketplace README is a short listing.', action: 'none' },
+      { where: 'settings', what: 'The first-run guide asks you to check the sender count of every Cribl source on Sender names, run Check all sources, and fix the sources that merge or split their senders.', action: 'none' },
+    ],
+    readsOld: true,
+  },
+  {
+    version: '0.2.25',
+    date: '2026-12-02',
+    summary: 'Deploys faster: pulse_state saves in about half the time and the once-a-day roll call no longer times out, and a deploy step no longer fails when Search answers after the 30 s proxy limit.',
+    changes: [
+      { where: 'search', id: 'pulse_state', what: 'Deploys faster: pulse_state saves in about half the time. Each lookup adds about 5 s to a save, and it now runs 3 instead of 6: the maintenance windows cost one lookup instead of three, and display names come from pulse_assets.csv.', action: 'deploy-search' },
+      { where: 'lookup', id: 'pulse_assets.csv', what: 'Gains a display_name column, so pulse_state and the roll call read display names without a lookup of their own. A sender with only a display name gets a row.', action: 'deploy-search' },
+      { where: 'search', id: 'pulse_roll_call', what: 'Saves faster: 5 lookups instead of 11. The carried senders re-check the source, group and fleet maintenance windows through one lookup.', action: 'deploy-search' },
+    ],
+    readsOld: true,
+  },
+  {
+    version: '0.2.24',
+    date: '2026-12-02',
+    summary: 'Sender display names, a Key Advisor that samples live from Stream and suggests a key from the text you select, and an IP in host is no longer taken for a sender name (Check all sources).',
+    changes: [
+      { where: 'lookup', id: 'pulse_names.csv', what: 'New lookup: the display names set on Identity or in Sender info. Published before the searches that join it.', action: 'deploy-search' },
+      { where: 'search', id: 'pulse_state', what: 'Joins pulse_names.csv and keeps each sender\'s display name next to its received name.', action: 'deploy-search' },
+      { where: 'search', id: 'pulse_ledger_source', what: 'Lists missing senders by display name when one is set.', action: 'deploy-search' },
+      { where: 'search', id: 'pulse_alert_missing', what: 'Names the sender as "display name (received name)"; the link and the incident id stay on the received name.', action: 'deploy-search' },
+      { where: 'search', id: 'pulse_alert_source_down', what: 'Lists missing senders by display name when one is set.', action: 'deploy-search' },
+      { where: 'search', id: 'pulse_source_digest', what: 'Lists missing senders and signals by display name when one is set.', action: 'deploy-search' },
+      { where: 'search', id: 'pulse_roll_call', what: 'Lists missing senders by display name when one is set.', action: 'deploy-search' },
+      { where: 'settings', what: 'The Key Advisor captures 10 s of live events from Stream instead of reading pack samples, and selecting a value in a sample suggests the rule that finds it. This needs the new live-capture permission (/m/*/system/capture): it lets anyone the app is shared with capture raw events.', action: 'none' },
+      { where: 'settings', what: 'An IP address in host now counts as "By source IP", not a sender name; Identity\'s Check all sources finds sources with a better key or a relay in front.', action: 'none' },
+    ],
+    readsOld: true,
+  },
+  {
     version: '0.2.23',
     date: '2026-11-30',
     summary: 'Setup and Alerts are one page: Overview, Stream and Search views, a guided first run, and a Deploy button per scope.',
     changes: [
       { where: 'settings', what: 'Alerts moved from Settings into Setup → Search; /alerts and /settings/alerts open it. Deploy Stream, Deploy Search and Deploy everything replace the "include Search in this deploy" tick.', action: 'none' },
+      { where: 'pack', what: 'Pack 1.4.0 no longer sends Key Advisor samples; heartbeats still arrive. Deploy worker groups to pick up the pack.', action: 'deploy-groups' },
     ],
     readsOld: true,
   },

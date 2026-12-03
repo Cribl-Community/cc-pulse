@@ -1,5 +1,6 @@
 import type { Inventory } from './inventory';
 import type { AssetState, Entity } from './model';
+import { matchesSender } from './senderNames';
 
 /* Assets page filters (spec 013 §9), bound to the URL query string so links such as /senders?state=missing,
    /senders?team=<t> and /senders?owner=none reproduce the filtered view. Pure functions only: no React, no I/O. */
@@ -8,7 +9,7 @@ import type { AssetState, Entity } from './model';
 export type AssetRow = { id: string; asset: string; worst: Entity; entities: Entity[] };
 
 export type AssetFilters = {
-  /** Free text: asset, team, owner, tags, cluster or source. */
+  /** Free text: display or received name, team, owner, tags, cluster or source. */
   q: string;
   state: string[];
   /** '1'…'4', or NONE for "not classified". */
@@ -98,8 +99,9 @@ export function matchesFilters(r: AssetRow, f: AssetFilters, inventory: Inventor
   const v = rowValues(r, inventory);
   if (f.q.trim()) {
     const i = inventory[r.asset];
-    const hay = [r.asset, i?.team ?? '', i?.contact ?? '', i?.tags ?? '', v.cluster[0] === NONE ? '' : v.cluster[0], ...r.entities.map((e) => e.input)].join(' ').toLowerCase();
-    if (!f.q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => hay.includes(w))) return false;
+    // Names go through matchesSender. The haystack is everything else the box already searched.
+    const hay = [i?.team ?? '', i?.contact ?? '', i?.tags ?? '', v.cluster[0] === NONE ? '' : v.cluster[0], ...r.entities.map((e) => e.input)].join(' ').toLowerCase();
+    if (!f.q.toLowerCase().split(/\s+/).filter(Boolean).every((w) => matchesSender(w, r.asset, inventory) || hay.includes(w))) return false;
   }
   return LIST_KEYS.every((k) => !f[k].length || f[k].some((want) => v[k].includes(want)));
 }

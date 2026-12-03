@@ -99,14 +99,23 @@ for (const load of ['standard', 'daily']) {
   t(`${load}: desiredNotifications hashes = the hashes of the bodies the deploy sent`, want.every((o) => Dr.hashOf('notification', o.body) === noteHashes.get(o.id)));
   const lookHashes = new Map(m.objects.filter((o) => o.kind === 'lookup').map((o) => [o.id, o.hash]));
   const wantL = O.desiredLookups(sources());
-  t(`${load}: desiredLookups = the 3 CSVs the deploy uploaded`, lookHashes.size === 3 && wantL.length === 3
+  t(`${load}: desiredLookups = the 4 CSVs the deploy uploaded`, lookHashes.size === 4 && wantL.length === 4
     && wantL.every((o) => Dr.hashOf('lookup', o.body) === lookHashes.get(o.id) && o.body === org.store.lookups.get(o.id)));
 
   /* 2 · right after the deploy nothing differs */
   const rows0 = drift(s, org);
   t(`${load}: notifications and lookups are compared (rows for each)`, rows0.filter((r) => r.kind === 'notification').length === noteHashes.size
-    && rows0.filter((r) => r.kind === 'lookup').length === 3);
+    && rows0.filter((r) => r.kind === 'lookup').length === 4);
   t(`${load}: right after the deploy every notification and lookup is same`, rows0.filter((r) => r.kind !== 'saved').every((r) => r.status === 'same'));
+}
+
+{
+  const onlyNamed = { 'only-named': { name: 'B name' } };
+  const want = O.desiredLookups({ overrides: [], inventory: onlyNamed, clusters: {}, rules: [], windows: [] });
+  const names = want.find((o) => o.id === 'pulse_names.csv')?.body ?? '';
+  const assets = want.find((o) => o.id === 'pulse_assets.csv')?.body ?? '';
+  t('desiredLookups: name-only inventory has pulse_names template + row, and a pulse_assets row with display_name (073 D3)', want.length === 4
+    && names.includes('"__example__","template"') && names.includes('"only-named","B name"') && assets.includes('only-named') && assets.includes('B name'));
 }
 
 {
@@ -192,7 +201,7 @@ for (const load of ['standard', 'daily']) {
     ['/notifications', '/notification-targets', '/content?raw=1', '/kvstore/overrides', '/kvstore/inventory', '/kvstore/maintenance'].every((p) => org.calls.some((c) => c.path.includes(p))));
   const hookRows = H.driftOf(s, installedOf(org).saved, manifestOf(org), extra);
   t('driftOf: the edited notification reads edited', row(hookRows, 'notification', noteId)?.status === 'edited');
-  t('driftOf: the lookups are compared, all same', hookRows.filter((r) => r.kind === 'lookup').length === 3 && hookRows.filter((r) => r.kind === 'lookup').every((r) => r.status === 'same'));
+  t('driftOf: the lookups are compared, all same', hookRows.filter((r) => r.kind === 'lookup').length === 4 && hookRows.filter((r) => r.kind === 'lookup').every((r) => r.status === 'same'));
   org.store.fail.add('/notifications');
   const extraFail = await H.readExtra();
   t('a failed notifications read → null, and no notification rows', extraFail.notifications === null

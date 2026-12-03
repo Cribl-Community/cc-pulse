@@ -78,13 +78,15 @@ if (process.argv.includes('--print')) { console.log(JSON.stringify(hashes(), nul
 // Spec 052 re-pinned pulse_rollup / rollupQuery / rollupBackfill (no sort, no prev) and the savedSearches lists holding it.
 // Spec 053 re-pinned gapsQuery / gapsParts (gap edges, no sort / prev; raw texts carry their window bounds, so the
 // four windows now differ in off / legacy too); saved-search text remains unchanged.
+// Spec 070 re-pinned after LABEL_KQL and pulse_names in body(); pulse_rollup, rollupQuery, rollupBackfill, pulse_ledger_asset and ledgerAsset unchanged.
+// Spec 070 review: pulse_alert_missing labels a long display as 40 characters + an ellipsis + the received name.
 const STANDARD = {
   auto: {
-    savedSearches: '5947c0d1e705c639638a', 'query:pulse_rollup': 'cda960ef9c1dd568d9b1', 'query:pulse_state': '5c135bc8c651357bcb03',
-    'query:pulse_ledger_asset': '1a0aa755d60b00be8a32', 'query:pulse_ledger_source': '0596ec26f03a97ce2f38', 'query:pulse_alert_missing': 'c775b2d8744aa1a55b45',
-    'query:pulse_alert_source_down': '8085c43e3cd8fe069a39', 'query:pulse_source_digest': '16abf92607fa0f9091e6', alertMissing: 'c775b2d8744aa1a55b45',
-    body: '057e3d6d6490e44674d8', entityQuery: '269969a5f53d122ed619', sourceQuery: '5a93f35b82a432760a71', rollupQuery: 'cda960ef9c1dd568d9b1',
-    rollupBackfill: '41cb8c4dc83a7aaf3e3f', ledgerAsset: '1a0aa755d60b00be8a32', ledgerSource: '0596ec26f03a97ce2f38', activityQuery: '914362c0afc9efe0b7ba',
+    savedSearches: 'c9aa03d980b7573c7906', 'query:pulse_rollup': 'cda960ef9c1dd568d9b1', 'query:pulse_state': '22b939f15049872954f3',
+    'query:pulse_ledger_asset': '1a0aa755d60b00be8a32', 'query:pulse_ledger_source': '89aa67b4aae9aff668e5', 'query:pulse_alert_missing': 'eb3dea4e46b656733c07',
+    'query:pulse_alert_source_down': 'cdfebbe6e32bd0427799', 'query:pulse_source_digest': 'c7b0f8d2900dafa48700', alertMissing: 'eb3dea4e46b656733c07',
+    body: '2ffe8fdb048418fd13ba', entityQuery: 'da09665085719e0b97da', sourceQuery: 'd9261a5b09e7e3cad5b0', rollupQuery: 'cda960ef9c1dd568d9b1',
+    rollupBackfill: '41cb8c4dc83a7aaf3e3f', ledgerAsset: '1a0aa755d60b00be8a32', ledgerSource: '89aa67b4aae9aff668e5', activityQuery: '914362c0afc9efe0b7ba',
     fleetQuery: 'c349cfa1604751c1e97a', gapsQuery: 'f458cdebcf4b253abfaf', gapsCutEdges: '9d9f4a0c9611c64ba50a',
     'activityParts:day': '4d2daa6f2fb759d8b9e4', 'activityParts60:day': '6d625dc1561baa435a38', 'fleetParts:day': '7bb3f84e516b5bb59446', 'gapsParts:day': 'e81b38b722012686b1f7', 'rollupApplies:day': 'b5bea41b6c623f7c09f1',
     'activityParts:old': '3ba1b7ebb3076db8d512', 'activityParts60:old': '6d625dc1561baa435a38', 'fleetParts:old': 'd9c8083fb39eccaa961a', 'gapsParts:old': '3e20e68a87fc37d6118c', 'rollupApplies:old': 'b5bea41b6c623f7c09f1',
@@ -93,11 +95,11 @@ const STANDARD = {
     historyCutS: 'e13a7d74d8e66c718643',
   },
   off: {
-    savedSearches: '1e9b4bb4314c5084e29a', 'query:pulse_rollup': 'cda960ef9c1dd568d9b1', 'query:pulse_state': 'd1e6a94f9331a4bfc925',
-    'query:pulse_ledger_asset': '3ed0caa4c8398ee3f2bc', 'query:pulse_ledger_source': '826ba4f37d3bdc2608e0', 'query:pulse_alert_missing': 'c775b2d8744aa1a55b45',
-    'query:pulse_alert_source_down': '8085c43e3cd8fe069a39', 'query:pulse_source_digest': '569213de5552c1c994e9', alertMissing: 'c775b2d8744aa1a55b45',
-    body: 'd98268dc1bd2d8cb5135', entityQuery: '095e80a517204d6bcf03', sourceQuery: '0f6f69f801eaa5d0d90a', rollupQuery: 'cda960ef9c1dd568d9b1',
-    rollupBackfill: '41cb8c4dc83a7aaf3e3f', ledgerAsset: '3ed0caa4c8398ee3f2bc', ledgerSource: '826ba4f37d3bdc2608e0', activityQuery: '914362c0afc9efe0b7ba',
+    savedSearches: '2111d7008928d2ff631c', 'query:pulse_rollup': 'cda960ef9c1dd568d9b1', 'query:pulse_state': 'ea1d4948e4d24a4be480',
+    'query:pulse_ledger_asset': '3ed0caa4c8398ee3f2bc', 'query:pulse_ledger_source': 'cc96c7c79e74f61f393a', 'query:pulse_alert_missing': 'eb3dea4e46b656733c07',
+    'query:pulse_alert_source_down': 'cdfebbe6e32bd0427799', 'query:pulse_source_digest': '8a79f04d613bfb9ddd9f', alertMissing: 'eb3dea4e46b656733c07',
+    body: '01f807c23f3ee5898e14', entityQuery: 'd25ff97a7c9425dae091', sourceQuery: '876b4f60a775c2618e0d', rollupQuery: 'cda960ef9c1dd568d9b1',
+    rollupBackfill: '41cb8c4dc83a7aaf3e3f', ledgerAsset: '3ed0caa4c8398ee3f2bc', ledgerSource: 'cc96c7c79e74f61f393a', activityQuery: '914362c0afc9efe0b7ba',
     fleetQuery: 'c349cfa1604751c1e97a', gapsQuery: 'f458cdebcf4b253abfaf', gapsCutEdges: '9d9f4a0c9611c64ba50a',
     'activityParts:day': '6135675a2324263b8375', 'activityParts60:day': '6d625dc1561baa435a38', 'fleetParts:day': 'fef4c8304337d15c2d7b', 'gapsParts:day': '255cdea263df15243051', 'rollupApplies:day': 'fcbcf165908dd18a9e49',
     'activityParts:old': '6135675a2324263b8375', 'activityParts60:old': '6d625dc1561baa435a38', 'fleetParts:old': 'fef4c8304337d15c2d7b', 'gapsParts:old': 'd9179a41e2a4d6407e56', 'rollupApplies:old': 'fcbcf165908dd18a9e49',
@@ -106,11 +108,11 @@ const STANDARD = {
     historyCutS: 'e13a7d74d8e66c718643',
   },
   remind: {
-    savedSearches: '5e0cb1360b6f7d965061', 'query:pulse_rollup': 'cda960ef9c1dd568d9b1', 'query:pulse_state': '1675059a82d6f729185f',
-    'query:pulse_ledger_asset': 'aaf251b6e24debba9599', 'query:pulse_ledger_source': '1cf3cd091f627769f632', 'query:pulse_alert_missing': 'c775b2d8744aa1a55b45',
-    'query:pulse_alert_source_down': '8085c43e3cd8fe069a39', 'query:pulse_source_digest': '16abf92607fa0f9091e6', alertMissing: 'c775b2d8744aa1a55b45',
-    body: '0535a94125d7cb446570', entityQuery: '076bae9ed1fc25b4b4e4', sourceQuery: '8cbffe5028b26e17f24e', rollupQuery: 'cda960ef9c1dd568d9b1',
-    rollupBackfill: '41cb8c4dc83a7aaf3e3f', ledgerAsset: 'aaf251b6e24debba9599', ledgerSource: '1cf3cd091f627769f632', activityQuery: '914362c0afc9efe0b7ba',
+    savedSearches: '8d81fedecf0007213b84', 'query:pulse_rollup': 'cda960ef9c1dd568d9b1', 'query:pulse_state': 'c59ae9424663ec4f4827',
+    'query:pulse_ledger_asset': 'aaf251b6e24debba9599', 'query:pulse_ledger_source': '871606b55472ef453b1b', 'query:pulse_alert_missing': 'eb3dea4e46b656733c07',
+    'query:pulse_alert_source_down': 'cdfebbe6e32bd0427799', 'query:pulse_source_digest': 'c7b0f8d2900dafa48700', alertMissing: 'eb3dea4e46b656733c07',
+    body: '14e9a1f845e38c68e374', entityQuery: 'a222a848309c08574309', sourceQuery: 'f4f4eae4791a20fc3f85', rollupQuery: 'cda960ef9c1dd568d9b1',
+    rollupBackfill: '41cb8c4dc83a7aaf3e3f', ledgerAsset: 'aaf251b6e24debba9599', ledgerSource: '871606b55472ef453b1b', activityQuery: '914362c0afc9efe0b7ba',
     fleetQuery: 'c349cfa1604751c1e97a', gapsQuery: 'f458cdebcf4b253abfaf', gapsCutEdges: '9d9f4a0c9611c64ba50a',
     'activityParts:day': '4d2daa6f2fb759d8b9e4', 'activityParts60:day': '6d625dc1561baa435a38', 'fleetParts:day': '7bb3f84e516b5bb59446', 'gapsParts:day': 'e81b38b722012686b1f7', 'rollupApplies:day': 'b5bea41b6c623f7c09f1',
     'activityParts:old': '3ba1b7ebb3076db8d512', 'activityParts60:old': '6d625dc1561baa435a38', 'fleetParts:old': 'd9c8083fb39eccaa961a', 'gapsParts:old': '3e20e68a87fc37d6118c', 'rollupApplies:old': 'b5bea41b6c623f7c09f1',
@@ -119,11 +121,11 @@ const STANDARD = {
     historyCutS: 'e13a7d74d8e66c718643',
   },
   legacy: {
-    savedSearches: '1e9b4bb4314c5084e29a', 'query:pulse_rollup': 'cda960ef9c1dd568d9b1', 'query:pulse_state': 'd1e6a94f9331a4bfc925',
-    'query:pulse_ledger_asset': '3ed0caa4c8398ee3f2bc', 'query:pulse_ledger_source': '826ba4f37d3bdc2608e0', 'query:pulse_alert_missing': 'c775b2d8744aa1a55b45',
-    'query:pulse_alert_source_down': '8085c43e3cd8fe069a39', 'query:pulse_source_digest': '569213de5552c1c994e9', alertMissing: 'c775b2d8744aa1a55b45',
-    body: 'd98268dc1bd2d8cb5135', entityQuery: '095e80a517204d6bcf03', sourceQuery: '0f6f69f801eaa5d0d90a', rollupQuery: 'cda960ef9c1dd568d9b1',
-    rollupBackfill: '41cb8c4dc83a7aaf3e3f', ledgerAsset: '3ed0caa4c8398ee3f2bc', ledgerSource: '826ba4f37d3bdc2608e0', activityQuery: '914362c0afc9efe0b7ba',
+    savedSearches: '2111d7008928d2ff631c', 'query:pulse_rollup': 'cda960ef9c1dd568d9b1', 'query:pulse_state': 'ea1d4948e4d24a4be480',
+    'query:pulse_ledger_asset': '3ed0caa4c8398ee3f2bc', 'query:pulse_ledger_source': 'cc96c7c79e74f61f393a', 'query:pulse_alert_missing': 'eb3dea4e46b656733c07',
+    'query:pulse_alert_source_down': 'cdfebbe6e32bd0427799', 'query:pulse_source_digest': '8a79f04d613bfb9ddd9f', alertMissing: 'eb3dea4e46b656733c07',
+    body: '01f807c23f3ee5898e14', entityQuery: 'd25ff97a7c9425dae091', sourceQuery: '876b4f60a775c2618e0d', rollupQuery: 'cda960ef9c1dd568d9b1',
+    rollupBackfill: '41cb8c4dc83a7aaf3e3f', ledgerAsset: '3ed0caa4c8398ee3f2bc', ledgerSource: 'cc96c7c79e74f61f393a', activityQuery: '914362c0afc9efe0b7ba',
     fleetQuery: 'c349cfa1604751c1e97a', gapsQuery: 'f458cdebcf4b253abfaf', gapsCutEdges: '9d9f4a0c9611c64ba50a',
     'activityParts:day': '6135675a2324263b8375', 'activityParts60:day': '6d625dc1561baa435a38', 'fleetParts:day': 'fef4c8304337d15c2d7b', 'gapsParts:day': '255cdea263df15243051', 'rollupApplies:day': 'fcbcf165908dd18a9e49',
     'activityParts:old': '6135675a2324263b8375', 'activityParts60:old': '6d625dc1561baa435a38', 'fleetParts:old': 'fef4c8304337d15c2d7b', 'gapsParts:old': 'd9179a41e2a4d6407e56', 'rollupApplies:old': 'fcbcf165908dd18a9e49',

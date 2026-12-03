@@ -9,7 +9,7 @@ import type { NotificationBody } from './routes';
 const SEARCH = '/m/default_search';
 const LOOKUPS = `${SEARCH}/system/lookups`;
 export const SLOTS = 5;
-export const LOOKUP_IDS = ['pulse_overrides.csv', 'pulse_assets.csv', 'pulse_maintenance.csv'];
+export const LOOKUP_IDS = ['pulse_overrides.csv', 'pulse_assets.csv', 'pulse_names.csv', 'pulse_maintenance.csv'];
 
 export type BackupCounts = { saved: number; notifications: number; lookups: number };
 export type BackupIndexEntry = { slot: number; at: string; n?: number; app: string; load: string; counts: BackupCounts;

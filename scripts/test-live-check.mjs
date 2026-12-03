@@ -45,7 +45,7 @@ ok(apiFailure('GET', '/u', 404) === null && apiFailure('GET', '/u', 200) === nul
 {
   const src = readFileSync(join(root, 'scripts/live-check.mjs'), 'utf8');
   ok(/bundle\('src\/lib\/nav\.ts'\)\)\.SETTINGS_TABS/.test(src) && !/\/settings\/(general|thresholds|policies|alerts|deploy)\b/.test(src), 'SETTINGS_TABS bundled from src/lib/nav.ts, no tab hard-coded');
-  for (const p of ["'/'", "'/incidents'", "'/senders'", "'/groups'", '`/groups/${', "'/identity'", '`/settings/${t.key}`']) ok(src.includes(p), `page list includes ${p}`);
+  for (const p of ["'/'", "'/incidents'", "'/senders'", "'/groups'", '`/groups/${', "'/sender-names'", '`/settings/${t.key}`']) ok(src.includes(p), `page list includes ${p}`);
 }
 
 /* Waits on a job across the 1.5 s gaps between its status polls */
@@ -104,7 +104,7 @@ ok(apiFailure('GET', '/u', 404) === null && apiFailure('GET', '/u', 200) === nul
   ok(nd.reasons.some((x) => /not-deployed/.test(x)), 'Overview not-deployed empty state fails');
   const demo = await checkPage(fakeContext({ ...GOOD_DOM, text: 'Demo data Running outside Cribl, so these assets are made up.' }), B, '/');
   ok(demo.reasons.some((x) => /demo marker/.test(x)), 'Overview demo marker fails');
-  const other = await checkPage(fakeContext({ rootEmpty: false, text: 'Fleet 0 assets', maxCount: 0, assetLinks: 0 }), B, '/identity');
+  const other = await checkPage(fakeContext({ rootEmpty: false, text: 'Fleet 0 assets', maxCount: 0, assetLinks: 0 }), B, '/sender-names');
   ok(other.reasons.length === 0, 'the entity check applies to the Overview only');
 }
 

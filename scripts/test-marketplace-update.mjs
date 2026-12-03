@@ -39,7 +39,15 @@ const px = read('config/proxies.yml');
 const mk = /^marketplace\.cribl\.io:[\s\S]*?(?=^\S|$(?![\s\S]))/m.exec(px)?.[0] ?? '';
 t('proxies: host, one path, accept, timeout, no inject', /\/api\/v1\/apps\/dispensary/.test(mk) && /allowlist: \[accept\]/.test(mk) && /timeout: 15000/.test(mk) && !/inject/.test(mk)
   && [...mk.matchAll(/'(\/[^']*)'/g)].length === 1);
-t('policies.yml unchanged', execFileSync('git', ['diff', '--name-only', 'HEAD', '--', 'config/policies.yml'], { cwd: root, encoding: 'utf8' }).trim() === '');
+{
+  const ALLOWED = new Set(["  - { object: '/m/*/system/capture', actions: ['POST'] }"]);
+  const diff = execFileSync('git', ['diff', 'HEAD', '--', 'config/policies.yml'], { cwd: root, encoding: 'utf8' });
+  const changes = diff.split('\n')
+    .filter((l) => /^[+-](?![+-]{2})/.test(l))
+    .map((l) => [l[0], l.slice(1)])
+    .filter(([, body]) => !/^\s*#/.test(body) && body.trim() !== '');
+  t('policies.yml unchanged apart from live capture', changes.length === 0 || changes.every(([sign, body]) => sign === '+' && ALLOWED.has(body)));
+}
 
 const c = read('src/components/MarketplaceUpdate.tsx');
 t('popup texts and links', /Open Apps to update/.test(c) && /What's new/.test(c) && /Later/.test(c) && /target="_blank"/.test(c)

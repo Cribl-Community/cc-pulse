@@ -49,7 +49,7 @@ try {
   ok(demo.edited.length === 1 && demo.edited[0].id === 'pulse_alert_missing' && demo.edited[0].why === 'Edited in Cribl since Pulse wrote it', 'fixture: Edited in Cribl row');
   ok(demo.packEdits.length === 1 && demo.packEdits[0].group === '04-2025', 'fixture: Edited on worker groups row');
   eq(demo.unchanged, 1, 'same rows are counted, not listed');
-  const empty = Rv.reviewModel({ pending: [], drift: [], from: '0.2.13', to: '0.2.13', packs: [{ group: 'g', pack: '1.3.0' }], packTo: '1.3.0', edits: [] });
+  const empty = Rv.reviewModel({ pending: [], drift: [], from: '0.2.13', to: '0.2.13', packs: [{ group: 'g', pack: '1.4.0' }], packTo: '1.4.0', edits: [] });
   ok(empty.settings.length === 0 && empty.upgrade === null && empty.edited.length === 0 && empty.packEdits.length === 0 && Rv.reviewCount(empty) === 0, 'nothing waits: every section is empty (hidden)');
   const onlyEdit = Rv.reviewModel({ pending: null, drift: [{ kind: 'saved', id: 'pulse_state', status: 'edited+upgrade', fields: [] }], from: null, to: '0.2.13' });
   ok(onlyEdit.upgrade === null && onlyEdit.edited[0]?.why === 'Edited in Cribl, and changed by the upgrade', 'edited+upgrade goes to Edited in Cribl only');

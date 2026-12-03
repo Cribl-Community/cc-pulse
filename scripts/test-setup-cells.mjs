@@ -123,7 +123,7 @@ try {
   ok(!!pickB && !!nOfM && dy <= 6, `prod-eu n of m sits on Pick's line (${Number.isFinite(dy) ? Math.round(dy) : '?'}px)`);
 
   const update = await textNode('prod-eu', 'Pulse 1.2.0 · update');
-  const current = await textNode('04-2025', 'Pulse 1.3.0');
+  const current = await textNode('04-2025', 'Pulse 1.4.0');
   const missing = await textNode('prod-us', 'not installed');
   ok(!!update && update.tag && update.tagColor === 'warning', `an update version is a warning Tag (${update?.tagColor})`);
   ok(!!current && current.tag && current.tagColor === 'success', `the current version is a success Tag (${current?.tagColor})`);

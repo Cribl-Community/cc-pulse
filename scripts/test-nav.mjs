@@ -42,7 +42,7 @@ const count = (s, re) => (s.match(re) ?? []).length;
 /* ── nav: 5 primary items, a Settings + Documentation footer, no collapse control ── */
 const shell = at('/', h(app.Shell));
 const navHtml = shell.slice(0, shell.indexOf('<main'));
-const PRIMARY = ['Overview', 'Incidents', 'Senders', 'Worker groups', 'Identity'];
+const PRIMARY = ['Overview', 'Incidents', 'Senders', 'Worker groups', 'Sender names'];
 const hrefs = [...navHtml.matchAll(/<a\b[^>]*href="([^"]*)"/g)].map((m) => m[1]);
 ok(hrefs.length === 7, `nav renders 7 links: 5 primary + 2 footer (got ${hrefs.length}: ${hrefs.join(', ')})`);
 const pos = PRIMARY.map((l) => navHtml.indexOf(`>${l}<`));
@@ -52,8 +52,7 @@ for (const old of ['Policies', 'Thresholds', 'Alerts', 'Deploy']) ok(!navHtml.in
 const sIdx = navHtml.indexOf('>Settings<'), dIdx = navHtml.indexOf('>Documentation<');
 ok(sIdx > pos[4] && dIdx > sIdx, 'footer: Settings, then Documentation, after the primary items');
 ok(hrefs.includes('/settings/general'), 'Settings footer item links to /settings/general');
-ok(hrefs.some((x) => /github\.com/.test(x)), 'Documentation footer item links to the docs');
-// Capra only draws a collapse toggle for VerticalNavigation.Collapse (a <button>); the nav's own class names mention "collapsed".
+ok(hrefs.includes('/docs') && !hrefs.some((x) => /github\.com/.test(x)), 'Documentation footer item links to the in-app docs (/docs), not GitHub');// Capra only draws a collapse toggle for VerticalNavigation.Collapse (a <button>); the nav's own class names mention "collapsed".
 ok(count(navHtml, /<button\b/g) === 0 && !/aria-expanded/.test(navHtml), 'no collapse control in the nav (no toggle button)');
 ok(!/collapse/i.test(readFileSync(join(root, 'src/App.tsx'), 'utf8')), 'App.tsx never uses the nav collapse API');
 const settingsShell = at('/settings/thresholds', h(app.Shell));
@@ -65,6 +64,9 @@ ok(!/aria-current="page"/.test(linkTag(sNav, '/')) && /aria-current="page"/.test
 /* ── route table ── */
 const routes = createRoutesFromChildren(app.AppRoutes().props.children);
 const leaf = (path) => matchRoutes(routes, path)?.at(-1);
+const docsShell = at('/docs/stream-pack', h(app.Shell));
+ok(/aria-current="page"/.test(linkTag(docsShell.slice(0, docsShell.indexOf('<main')), '/docs')), 'Documentation footer item is active on /docs/<slug>');
+ok(leaf('/docs')?.route.path === '/docs/:slug?' && leaf('/docs/stream-pack')?.params.slug === 'stream-pack', '/docs and /docs/:slug match the /docs/:slug? route');
 /** Render `el` at `url` and return what calling component `C` with `props` returns inside that render. */
 function returned(url, C, props, path) {
   let res;
@@ -127,6 +129,16 @@ for (const [url, want] of [['/assets', '/senders'], ['/assets?state=missing&team
 ok(leaf('/assets/fw%2001')?.route.path === '/assets/:asset'
   && returned('/assets/fw%2001', app.LegacySendersRedirect, {}, '/assets/:asset')?.props.to === '/senders/fw%2001', '/assets/:asset keeps an encoded name encoded');
 ok(/PRIMARY = \[[^\]]*'\/senders'/.test(srcText('src/lib/setupGuide.ts')) && !/PRIMARY = \[[^\]]*'\/assets'/.test(srcText('src/lib/setupGuide.ts')), "setupGuide.ts PRIMARY lists '/senders'");
+/* ── Identity → Sender names: the nav item links to /sender-names, and /identity… redirects there (replace, query string kept) ── */
+ok(!navHtml.includes('>Identity<'), 'Identity is no longer a nav item');
+ok(hrefs.includes('/sender-names') && !hrefs.includes('/identity'), 'the Sender names nav item links to /sender-names');
+ok(leaf('/sender-names')?.route.element?.type === byPath('/sender-names').props.element.type, '/sender-names renders the Sender names page');
+for (const [url, want] of [['/identity', '/sender-names'], ['/identity?scan=1', '/sender-names?scan=1'], ['/identity?source=g%7Cin_syslog', '/sender-names?source=g%7Cin_syslog']]) {
+  ok(leaf('/identity')?.route.element?.type === app.LegacyIdentityRedirect, `${url} routes to the sender-names redirect`);
+  const r = returned(url, app.LegacyIdentityRedirect, {}, '/identity');
+  ok(r?.type === Navigate && r.props.to === want && r.props.replace === true, `${url} redirects (replace) to ${want} (got ${r?.props?.to})`);
+}
+ok(/PRIMARY = \[[^\]]*'\/sender-names'/.test(srcText('src/lib/setupGuide.ts')), "setupGuide.ts PRIMARY lists '/sender-names'");
 const bareSettings = leaf('/settings');
 ok(bareSettings?.route.element?.type === app.LegacyRedirect && bareSettings.route.element.props.tab === 'general', '/settings routes to the General redirect');
 ok(returned('/settings', app.LegacyRedirect, { tab: 'general' })?.props.to === '/settings/general', '/settings redirects to /settings/general');

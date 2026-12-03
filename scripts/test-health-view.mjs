@@ -20,7 +20,7 @@ t('lake worst: unknown beats ok', V.laneWorst(checks, 'lake') === 'unknown');
 t('search worst: fail beats warn', V.laneWorst(checks, 'search') === 'fail');
 t('identity worst = ok', V.laneWorst(checks, 'identity') === 'ok');
 t('empty lane = unknown', V.laneWorst(checks, 'alerts') === 'unknown');
-t('five tiles in order', V.lanes(checks).map((l) => l.label).join() === 'Stream,Lake,Search,Alerts,Identity');
+t('five tiles in order', V.lanes(checks).map((l) => l.label).join() === 'Stream,Lake,Search,Alerts,Sender names');
 t('collapsed: only fail/warn, problems first by lane', V.orderRows(checks, false).map((r) => r.id).join() === 'd,f,b');
 t('expanded: bad first, then rest by lane', V.orderRows(checks, true).map((r) => r.id).join() === 'd,f,b,c,e,g,a');
 t('summary pass', V.summaryLine({ problems: 0, warnings: 0 }) === 'All checks pass');

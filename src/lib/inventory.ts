@@ -8,7 +8,11 @@ import { lookupCsv } from './lookupCsv';
 export type Criticality = 1 | 2 | 3 | 4;
 export type AssetInfo = {
   criticality?: Criticality; team?: string; contact?: string; environment?: string;
-  location?: string; description?: string; runbook?: string; tags?: string; cluster?: string; updatedAt?: string;
+  location?: string; description?: string; runbook?: string;   tags?: string; cluster?: string; updatedAt?: string;
+  name?: string;
+  /** Last Cribl source (`input`) this sender was seen on, when one source is known. Scopes display-name
+   *  conflicts after the sender leaves the live fleet. Not a column of pulse_assets.csv. */
+  input?: string;
 };
 export type Inventory = Record<string, AssetInfo>;
 export type Cluster = { min_pct: number; description?: string };
@@ -23,6 +27,15 @@ export const CRIT: Record<Criticality, { label: string; long: string; color: 'da
 };
 /** Unclassified assets sort as P3 so a missing P1 always ranks first, but an unknown asset isn't ignored. */
 export const critOf = (i?: AssetInfo): Criticality => i?.criticality ?? 3;
+
+const MAX_DISPLAY_NAME = 80;
+/** Trimmed display name kept for pulse_names.csv, or undefined when blank or too long. */
+const keptDisplayName = (name?: string) => {
+  if (name === undefined) return undefined;
+  const t = name.trim();
+  if (!t || t.length > MAX_DISPLAY_NAME) return undefined;
+  return t;
+};
 
 export const loadInventory = () => kvGet<Inventory>('inventory', {});
 export const loadClusters = () => kvGet<Clusters>('clusters', {});
@@ -55,10 +68,19 @@ export function resolveInventory(inv: Inventory, rules: ClassRule[], seen: { ass
 /** The header and rows of pulse_assets.csv. Pure (spec 043 §3 compares it with the lookup in Cribl). */
 export function inventoryTable(inv: Inventory, clusters: Clusters = {}, rules: ClassRule[] = [], seen: { asset: string; input: string }[] = []): { header: string[]; rows: unknown[][] } {
   const all = resolveInventory(inv, rules, seen);
-  const rows = Object.entries(all).filter(([, i]) => i.criticality || i.team || i.contact || i.environment || i.cluster)
-    .map(([a, i]) => [a, i.criticality ?? '', i.team, i.contact, i.environment, i.cluster, i.cluster ? (clusters[i.cluster]?.min_pct ?? 50) : '']);
-  const header = ['asset', 'criticality', 'team', 'contact', 'environment', 'cluster', 'cluster_min'];
-  return { header, rows: [['__example__', 4, 'template', '', '', '', ''], ...rows] };
+  const rows = Object.entries(all).filter(([, i]) => i.criticality || i.team || i.contact || i.environment || i.cluster || keptDisplayName(i.name))
+    .map(([a, i]) => [a, i.criticality ?? '', i.team, i.contact, i.environment, i.cluster, i.cluster ? (clusters[i.cluster]?.min_pct ?? 50) : '', keptDisplayName(i.name) ?? '']);
+  const header = ['asset', 'criticality', 'team', 'contact', 'environment', 'cluster', 'cluster_min', 'display_name'];
+  return { header, rows: [['__example__', 4, 'template', '', '', '', '', 'template'], ...rows] };
+}
+
+/** The header and rows of pulse_names.csv — display names only (spec 070 D2). */
+export function namesTable(inv: Inventory): { header: ['asset', 'display_name']; rows: string[][] } {
+  const header = ['asset', 'display_name'] as const;
+  const data = Object.entries(inv)
+    .flatMap(([asset, info]) => { const dn = keptDisplayName(info.name); return dn ? [[asset, dn]] : []; })
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return { header: [...header], rows: [['__example__', 'template'], ...data] };
 }
 
 export async function publishInventory(inv: Inventory, clusters: Clusters = {}, rules: ClassRule[] = [], seen: { asset: string; input: string }[] = []) {
@@ -67,12 +89,46 @@ export async function publishInventory(inv: Inventory, clusters: Clusters = {}, 
   return lookupCsv(header, body); // the CSV text that was uploaded (spec 043 manifest)
 }
 
+export async function publishNames(inv: Inventory) {
+  const { header, rows: body } = namesTable(inv);
+  await publishLookup('pulse_names.csv', header, body, 'Pulse sender display names (managed by the Pulse app)');
+  return lookupCsv(header, body);
+}
+
 export type InvCtx = { clusters: Clusters; rules: ClassRule[]; seen: { asset: string; input: string }[] };
-/** Saves one asset's info to KV, then republishes the lookup. The KV write is what the app reads,
- *  so a lookup failure is reported but does not lose the edit. */
-export async function saveAssetInfo(inv: Inventory, asset: string, info: AssetInfo, ctx?: InvCtx): Promise<{ inv: Inventory; lookupError?: string }> {
-  const next = { ...inv, [asset]: { ...info, updatedAt: new Date().toISOString() } };
+
+/** Writes inventory to KV once, then republishes pulse_assets.csv and pulse_names.csv. */
+export async function saveInventory(next: Inventory, ctx?: InvCtx): Promise<{ inv: Inventory; lookupError?: string }> {
   await kvPut('inventory', next);
-  try { await publishInventory(next, ctx?.clusters, ctx?.rules, ctx?.seen); return { inv: next }; }
-  catch (e) { return { inv: next, lookupError: e instanceof Error ? e.message : String(e) }; }
+  try {
+    await publishInventory(next, ctx?.clusters, ctx?.rules, ctx?.seen);
+    await publishNames(next);
+    return { inv: next };
+  } catch (e) { return { inv: next, lookupError: e instanceof Error ? e.message : String(e) }; }
+}
+
+/** Why a trimmed display name cannot be stored. Blank is not a refusal — callers clear the name. */
+export function refusedDisplayName(name: string): string | null {
+  const t = name.trim();
+  if (!t) return null;
+  if (t.includes(',')) return 'Display names cannot contain a comma.';
+  if (t.length > MAX_DISPLAY_NAME) return 'Display names are limited to 80 characters.';
+  return null;
+}
+
+/** Saves one asset's info to KV, then republishes the lookup. The KV write is what the app reads,
+ *  so a lookup failure is reported but does not lose the edit.
+ *  A display name is trimmed. Blank clears it. A comma, or more than 80 characters, refuses the
+ *  whole save — a comma would be a second sender in the alert lists — and nothing is written. */
+export async function saveAssetInfo(inv: Inventory, asset: string, info: AssetInfo, ctx?: InvCtx): Promise<{ inv: Inventory; lookupError?: string }> {
+  const cleaned = { ...info };
+  if (cleaned.name !== undefined) {
+    const n = cleaned.name.trim();
+    const refusal = refusedDisplayName(n);
+    if (refusal) throw new Error(refusal);
+    if (!n) delete cleaned.name;
+    else cleaned.name = n;
+  }
+  const next = { ...inv, [asset]: { ...cleaned, updatedAt: new Date().toISOString() } };
+  return saveInventory(next, ctx);
 }

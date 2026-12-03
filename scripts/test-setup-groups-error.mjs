@@ -92,7 +92,7 @@ const pulse = {
 const baseFixture = {
   calls: [],
   groups: [{ id: 'prod-us', workerCount: 4 }],
-  packs: { 'prod-us': [{ id: 'cribl-pulse', version: '1.3.0' }] },
+  packs: { 'prod-us': [{ id: 'cribl-pulse', version: '1.4.0' }] },
   inputs: { 'prod-us': [{ id: 'a', type: 'syslog' }] },
   kv: {},
   search: { dataset: DS, targets: [], schedules: true, saved: 0, lookups: 0, outdated: 0 },
