@@ -3,6 +3,13 @@
 All notable Pulse changes are documented here. The public repository and the
 GitHub Release for each version carry the matching section.
 
+## [0.2.27] - 2026-12-03
+
+### Fixed
+
+- **The 0.2.26 Marketplace release.** It stopped on a release test that read the pack archive with macOS tar's name
+  matching. The test now works with GNU tar too. The app is the same as 0.2.26.
+
 ## [0.2.26] - 2026-12-03
 
 ### Added

@@ -24,6 +24,15 @@ const ALERT_GUARD_WHY =
 
 export const RELEASES: Release[] = [
   {
+    version: '0.2.27',
+    date: '2026-12-03',
+    summary: 'Republishes 0.2.26 (the documentation inside Pulse): the 0.2.26 Marketplace release stopped on a test that read the pack archive the macOS way.',
+    changes: [
+      { where: 'settings', what: 'No change in the app since 0.2.26. A release test now reads the pack archive on Linux as well.', action: 'none' },
+    ],
+    readsOld: true,
+  },
+  {
     version: '0.2.26',
     date: '2026-12-03',
     summary: 'The full documentation opens inside Pulse, with a first-run check of the sender names of every Cribl source.',

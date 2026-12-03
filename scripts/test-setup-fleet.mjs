@@ -30,7 +30,10 @@ ok(/More actions for/.test(src) && /Dataset and full re-deploy/.test(src), 'Setu
 ok(diff('src/lib/api.ts').split('\n').filter((l) => /^[-+][^-+]/.test(l)).every((l) => !/listGroups/.test(l)), 'api.ts (listGroups) is unchanged');
 let crblVer = '';
 try {
-  crblVer = JSON.parse(execFileSync('tar', ['-xzOf', join(root, 'public/cribl-pulse.crbl'), './package.json'], { encoding: 'utf8' })).version;
+  // The archive names its entries without "./". BSD tar (macOS) matches "./package.json" anyway; GNU tar (Linux CI) does not.
+  const crbl = join(root, 'public/cribl-pulse.crbl');
+  const entry = execFileSync('tar', ['-tzf', crbl], { encoding: 'utf8' }).split('\n').find((e) => /^(\.\/)?package\.json$/.test(e));
+  crblVer = JSON.parse(execFileSync('tar', ['-xzOf', crbl, entry], { encoding: 'utf8' })).version;
 } catch { /* unreadable */ }
 ok(crblVer === '1.4.0', `pack archive version is 1.4.0 (got ${crblVer || 'unreadable'})`);
 
