@@ -18,11 +18,13 @@ export type KeyChangeNoticeProps = {
   shownN: number; group: string; onOpen?: () => void;
   /** Called after a successful Retire, so the page keeps this notice (and its "N names retired") on screen. */
   onRetired?: () => void;
+  /** Called with the Count now rows, so the sources table can show them until Pulse's own count catches up. */
+  onCounted?: (rows: KeyRow[]) => void;
 };
 
 /** Spec 074: what a sender key change means for the count, and a Count now that never runs by itself.
  *  The result stays in memory (never KV). */
-export function KeyChangeNotice({ change, sourceName, stateAsOf, load, rollCall, tz, shownN, group, onOpen, onRetired }: KeyChangeNoticeProps) {
+export function KeyChangeNotice({ change, sourceName, stateAsOf, load, rollCall, tz, shownN, group, onOpen, onRetired, onCounted }: KeyChangeNoticeProps) {
   const { settings, demo, fleet, applyOverride } = usePulse();
   const [open, setOpen] = useState(false);
   const [ticked, setTicked] = useState<string[]>([]);
@@ -52,11 +54,13 @@ export function KeyChangeNotice({ change, sourceName, stateAsOf, load, rollCall,
     try {
       if (demo) {
         const d = await import('../lib/demo');
-        setRows(d.keyCount(change.input) as KeyRow[]);
+        const got = d.keyCount(change.input) as KeyRow[];
+        setRows(got); onCounted?.(got);
       } else {
         const earliest = `-${Math.max(60, nowS - change.atS + 60)}s`;
         const r = await runSearch(keyCountQuery(settings, group, change.input, change.atS), earliest, 'now');
-        setRows(r.map((x) => ({ asset: String(x.asset), key_src: String(x.key_src ?? ''), last_seen: Number(x.last_seen) })));
+        const got = r.map((x) => ({ asset: String(x.asset), key_src: String(x.key_src ?? ''), last_seen: Number(x.last_seen) }));
+        setRows(got); onCounted?.(got);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));

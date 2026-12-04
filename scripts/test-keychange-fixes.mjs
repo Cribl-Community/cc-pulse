@@ -26,6 +26,15 @@ const st = (stateAsOf, nowS) => K.keyChangeStatus({ change, stateAsOf, load: 'fa
 assert.equal(st(undefined, t(10, 10)), 'waiting', 'unknown counts time → waiting');
 assert.equal(st(t(10, 20), t(10, 20)), 'counted', 'a Compute now after the settle window counts');
 
+// Count now feeds the sources table: the senders since the settle, how they were found, their names.
+const cv = K.countedView([
+  { asset: 'fw-b', key_src: 'csv:7', last_seen: t(10, 20) }, { asset: 'fw-a', key_src: 'csv:7', last_seen: t(10, 20) },
+  { asset: 'hostmiss', key_src: 'field:lab', last_seen: change.atS + 12 },
+], change);
+assert.deepEqual([cv.n, cv.how, cv.names], [2, 'CSV column 8', ['fw-a', 'fw-b']], 'countedView: settled senders only, one rule without a count, names sorted');
+const cv2 = K.countedView([{ asset: 'a', key_src: 'ip', last_seen: t(10, 20) }, { asset: 'b', key_src: 'host', last_seen: t(10, 20) }, { asset: 'c', key_src: 'ip', last_seen: t(10, 20) }], change);
+assert.equal(cv2.how, 'sender IP (2), host field (1)', 'countedView: several rules, by count');
+
 const realFetch = globalThis.fetch;
 const calls = [];
 const mock = (status) => { globalThis.fetch = async (u, init) => { calls.push({ u: String(u), method: init?.method ?? 'GET' }); return new Response(status === 200 ? '{}' : 'x', { status }); }; };
@@ -49,5 +58,7 @@ const idp = readFileSync(join(root, 'src/pages/Identity.tsx'), 'utf8');
 assert.match(idp, /countsComputedAt\(stateSource, stateAsOf, updatedAt\)/, 'the notice reads when the counts were computed, not only stateAsOf');
 assert.match(idp, /!justRetired\.has\(s\.id\)/, 'a notice retired in this visit stays on screen');
 assert.doesNotMatch(idp, /stateAsOf=\{stateAsOf \?\? 0\}/, 'no stateAsOf ?? 0 left');
+assert.match(idp, /onCounted=\{noteCounted\(c\.s\.id\)\}/, 'the page notice hands its Count now rows to the table');
+assert.match(idp, /Counted now/, 'a row showing Count now rows says so');
 
 console.log('keychange fixes ok');

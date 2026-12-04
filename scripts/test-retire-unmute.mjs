@@ -45,12 +45,15 @@ try {
 
   // 3. Docs, CHANGELOG and release notes point at it, and not at the notice.
   const { RELEASES } = await load('src/lib/releases.ts', 'releases');
-  const releaseText = RELEASES[0].changes.map((c) => c.what).join('\n');
+  // The release that introduced Retire old names (0.2.28), wherever it now sits in the list.
+  const retireRel = RELEASES.find((r) => r.changes.some((c) => /Retire old names/.test(c.what)));
+  assert.ok(retireRel, 'a release entry describes Retire old names');
+  const releaseText = retireRel.changes.map((c) => c.what).join('\n');
   const texts = {
     'docs/sender-names.md': read('docs/sender-names.md'),
-    // The newest section ([Unreleased] while building, [x.y.z] once packaged).
-    'CHANGELOG.md': read('CHANGELOG.md').split(/\n## \[/).slice(0, 2).join('\n'),
-    'releases.ts (current entry)': releaseText,
+    // The CHANGELOG section that introduced it ([Unreleased] while building, [x.y.z] once packaged).
+    'CHANGELOG.md': read('CHANGELOG.md').split(/\n## \[/).find((sec) => /Retire old names/.test(sec)) ?? '',
+    'releases.ts (the Retire release)': releaseText,
   };
   for (const [where, raw] of Object.entries(texts)) {
     const t = raw.replace(/\s+/g, ' ');

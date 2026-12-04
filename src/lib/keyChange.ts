@@ -148,3 +148,14 @@ export function oldNameOverrides(names: KeyRow[], change: KeyChange, lookbackS: 
     note: `Old name: sender key for ${keyId} changed to ${change.spec}.`,
   }));
 }
+
+/** What the sources table shows for a changed source after Count now, until Pulse's own count catches up: the senders
+ *  seen since the change settled (the same rows countSummary counts), how they were found, and their names. */
+export function countedView(rows: readonly KeyRow[], change: KeyChange): { n: number; how: string; names: string[]; rows: KeyRow[] } {
+  const live = rows.filter((r) => r.last_seen > change.atS + SETTLE_S).slice().sort((a, b) => a.asset.localeCompare(b.asset));
+  const by: Record<string, number> = {};
+  live.forEach((r) => { by[r.key_src] = (by[r.key_src] ?? 0) + 1; });
+  const rules = Object.entries(by).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const how = rules.map(([k, n]) => `${describeRule(k)}${rules.length > 1 ? ` (${n})` : ''}`).join(', ');
+  return { n: live.length, how, names: live.map((r) => r.asset), rows: live };
+}

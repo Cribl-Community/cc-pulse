@@ -20,7 +20,7 @@ import { cols, rowsOf, vis } from '../lib/table';
 import { usePulse } from '../state';
 import { useTimeScope } from '../scopeContext';
 import { KeyChangeNotice } from '../components/KeyChangeNotice';
-import { keyChangeStatus, loadKeyChanges, oldNames, type KeyChange } from '../lib/keyChange';
+import { countedView, keyChangeStatus, loadKeyChanges, oldNames, type KeyChange, type KeyRow } from '../lib/keyChange';
 import { normalizeLoad } from '../lib/cadence';
 
 type Src = { id: string; group: string; input: string; list: Entity[]; health: ReturnType<typeof sourceIdentity>; how: string };
@@ -64,6 +64,9 @@ export function Identity() {
   const [changes, setChanges] = useState<Record<string, Record<string, KeyChange>>>({});
   // Retired in this visit: the notice stays (with its "N names retired") although every old name is muted now.
   const [justRetired, setJustRetired] = useState<Set<string>>(() => new Set());
+  // Count now rows per source (in memory only): the table shows them until Pulse's own count has the change.
+  const [countedRows, setCountedRows] = useState<Record<string, KeyRow[]>>({});
+  const noteCounted = (id: string) => (rows: KeyRow[]) => setCountedRows((cur) => ({ ...cur, [id]: rows }));
   const keyGen = useRef(0);
   const groups = useMemo(() => [...new Set(fleet.map((e) => e.group))].sort(), [fleet]);
   const stamp = `${demo ? 'demo' : 'live'}|${groups.join(',')}`;
@@ -182,6 +185,14 @@ export function Identity() {
     return expired || retired ? [] : [{ s, change, counted: status.phase === 'counted' }];
   }).sort((a, b) => b.change.atS - a.change.atS);
   const notCounted = new Set(changed.filter((c) => !c.counted).map((c) => c.s.id));
+  // Spec 074 follow-up: once Count now has answered, the row shows its senders, how they were found and their names,
+  // until a Pulse count newer than the change replaces them.
+  const counted = new Map(changed.flatMap((c) => {
+    const rows = countedRows[c.s.id];
+    if (c.counted || !rows) return [];
+    const v = countedView(rows, c.change);
+    return v.n ? [[c.s.id, { ...v, health: sourceIdentity(v.rows.map((r) => ({ asset: r.asset, key_src: r.key_src }))) }] as const] : [];
+  }));
 
   const openAdvisor = (s: Src, scanSamples?: Sample[]) => {
     setAdvisorScanSamples(scanSamples !== undefined ? { sourceId: s.id, samples: scanSamples } : undefined);
@@ -215,16 +226,21 @@ export function Identity() {
             {changed.slice(0, 5).map((c) => (
               <KeyChangeNotice key={c.s.id} change={c.change} sourceName={srcName(c.s.input)} stateAsOf={countsAsOf} load={loadKc}
                 rollCall={rollKc} tz={scope.tz} shownN={c.s.list.length} group={c.s.group} onOpen={() => openAdvisor(c.s)}
-                onRetired={() => setJustRetired((cur) => new Set(cur).add(c.s.id))} />
+                onRetired={() => setJustRetired((cur) => new Set(cur).add(c.s.id))} onCounted={noteCounted(c.s.id)} />
             ))}
             {changed.length > 5 && <Text variant="body-sm-normal" color="subtle">{`and ${changed.length - 5} more`}</Text>}
           <Table density="compact" appearance="flat" items={rowsOf(srcs, ['input', 'health', 'assets', 'how', 'examples', 'key', 'check', 'act'])} visibleColumns={vis(['input', 'health', 'assets', 'how', 'examples', 'key', 'check', 'act'])}
             columns={cols([
               { id: 'input', label: 'Cribl source', render: (_, s: Src) => <div className="cell2"><Link className="lk" to={groupPath(s.group, s.input)}>{srcName(s.input)}</Link><Text variant="body-xs-normal" color="subtle">{s.group}</Text></div> },
-              { id: 'health', label: 'Name quality', render: (_, s: Src) => <span title={s.health.why}><IdTag health={s.health.health} /></span> },
-              { id: 'assets', label: 'Senders', render: (_, s: Src) => <span className="num">{s.list.length}{notCounted.has(s.id) && <> <Tag size="sm" color="warning">Key changed</Tag></>}</span> },
-              { id: 'how', label: 'Found by', render: (_, s: Src) => <span className="why-cell">{s.how}</span> },
-              { id: 'examples', label: 'Sender names', render: (_, s: Src) => <span className="why-cell">{s.list.slice(0, 3).map((e, i) => {
+              { id: 'health', label: 'Name quality', render: (_, s: Src) => { const h = counted.get(s.id)?.health ?? s.health; return <span title={h.why}><IdTag health={h.health} /></span>; } },
+              { id: 'assets', label: 'Senders', render: (_, s: Src) => { const cv = counted.get(s.id);
+                return cv ? <span className="num" title={`From Count now. Pulse counted ${s.list.length} before the change.`}>{cv.n} <Tag size="sm" color="info">Counted now</Tag></span>
+                  : <span className="num">{s.list.length}{notCounted.has(s.id) && <> <Tag size="sm" color="warning">Key changed</Tag></>}</span>; } },
+              { id: 'how', label: 'Found by', render: (_, s: Src) => <span className="why-cell">{counted.get(s.id)?.how ?? s.how}</span> },
+              { id: 'examples', label: 'Sender names', render: (_, s: Src) => counted.has(s.id) ? <span className="why-cell">{counted.get(s.id)!.names.slice(0, 3).map((a, i) => {
+                const named = senderLabel(a, inventory);
+                return <span key={a}>{i ? ', ' : ''}{named.label}{named.received ? <> <Text variant="body-xs-normal" color="subtle">{named.received}</Text></> : null}</span>;
+              })}{counted.get(s.id)!.names.length > 3 ? '…' : ''}</span> : <span className="why-cell">{s.list.slice(0, 3).map((e, i) => {
                 const named = senderLabel(e.asset, inventory);
                 return <span key={e.asset}>{i ? ', ' : ''}{named.label}{named.received ? <> <Text variant="body-xs-normal" color="subtle">{named.received}</Text></> : null}</span>;
               })}{s.list.length > 3 ? '…' : ''}</span> },
@@ -255,6 +271,7 @@ export function Identity() {
 
       {open && <KeyAdvisor src={open} current={savedKeys ? (savedKeys[open.group] ?? {}) : undefined}
         change={changes[open.group]?.[open.input]}
+        onCounted={noteCounted(open.id)}
         onChange={(c) => setChanges((cur) => ({ ...cur, [open.group]: { ...cur[open.group], [open.input]: c } }))}
         keysError={keyLoad.status === 'error' && keyLoad.stamp === stamp}
         scanSamples={advisorScanSamples?.sourceId === open.id ? advisorScanSamples.samples : undefined}
@@ -507,8 +524,8 @@ function keyChangeShown(change: KeyChange, countsAsOf: number | undefined, setti
   return !(st.phase === 'counted' && nowS >= change.atS + 86400);
 }
 
-function KeyAdvisor({ src, current, keysError = false, scanSamples, change, onChange, onClose, onSaved }: {
-  src: Src; current: Record<string, string> | undefined; keysError?: boolean; scanSamples?: Sample[]; change?: KeyChange; onChange: (c: KeyChange) => void;
+function KeyAdvisor({ src, current, keysError = false, scanSamples, change, onChange, onCounted, onClose, onSaved }: {
+  src: Src; current: Record<string, string> | undefined; keysError?: boolean; scanSamples?: Sample[]; change?: KeyChange; onChange: (c: KeyChange) => void; onCounted?: (rows: KeyRow[]) => void;
   onClose: () => void; onSaved: (k: Record<string, string>) => void;
 }) {
   const { settings, demo, refresh, deployments, stateAsOf, stateSource, updatedAt } = usePulse();
@@ -759,7 +776,7 @@ function KeyAdvisor({ src, current, keysError = false, scanSamples, change, onCh
           : <div className="stack-sm"><Skeleton /><Text>Loading saved sender keys…</Text></div>}
         {change && keyChangeShown(change, advisorAsOf, settings, scope.tz) && <KeyChangeNotice change={change} sourceName={srcName(src.input)}
           stateAsOf={advisorAsOf} load={normalizeLoad(settings.searchLoad)}
-          rollCall={settings.rollCall} tz={scope.tz} shownN={src.list.length} group={src.group} />}
+          rollCall={settings.rollCall} tz={scope.tz} shownN={src.list.length} group={src.group} onCounted={onCounted} />}
         <Text variant="body-xs-normal" color="subtle">Existing senders on this source keep their history under the old names.</Text>
       </div>
     </Drawer>);

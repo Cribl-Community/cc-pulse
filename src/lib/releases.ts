@@ -24,6 +24,15 @@ const ALERT_GUARD_WHY =
 
 export const RELEASES: Release[] = [
   {
+    version: '0.2.29',
+    date: '2026-12-04',
+    summary: 'After Count now, the sources table shows the new senders straight away, until Pulse counts them itself.',
+    changes: [
+      { where: 'settings', what: 'After a sender key change, Count now also updates that source in the Cribl sources table: the sender count, how the senders were found and their names, tagged Counted now, until Pulse counts them itself.', action: 'none' },
+    ],
+    readsOld: true,
+  },
+  {
     version: '0.2.28',
     date: '2026-12-04',
     summary: 'After a sender key change, Pulse says when the sender count updates, counts the senders on demand, and retires the old names.',

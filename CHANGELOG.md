@@ -3,6 +3,13 @@
 All notable Pulse changes are documented here. The public repository and the
 GitHub Release for each version carry the matching section.
 
+## [0.2.29] - 2026-12-04
+
+### Changed
+
+- **Count now updates the table.** After a sender key change, Count now also shows the new sender count, how the
+  senders were found and their names in the Cribl sources table, tagged *Counted now*, until Pulse counts them itself.
+
 ## [0.2.28] - 2026-12-04
 
 ### Added
