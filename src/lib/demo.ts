@@ -264,7 +264,24 @@ export const windows = (): Window[] => { const t = now(); return [
   { id: 'w1', scope: 'g:edge-paris', start: t - 1800, end: t + 5400, reason: 'Patch Tuesday' },
   { id: 'w2', scope: 'i:prod-eu|tcp:in_pan_traffic', start: t + 86400, end: t + 90000, reason: 'PAN-OS upgrade' },
 ]; };
-export const keys = (): Record<string, Record<string, string>> => ({ 'prod-eu': { 'tcp:in_pan_traffic': 'csv:2 | ip', 'tcp:in_fortigate': 'kv:devname | ip' }, 'edge-paris': { 'http:in_iot': 'none' } });
+const DEMO_KEY_INPUT = 'http:in_http_hostmiss:cribl';
+let demoKeyAtS = 0;
+const keyAtS = () => (demoKeyAtS ||= now() - 240);
+
+/** Demo: hostmiss was re-keyed from field:lab to host about four minutes ago. */
+export const keyChanges = (): Record<string, Record<string, { input: string; spec: string; prev: string; atS: number }>> => ({
+  '04-2025': { [DEMO_KEY_INPUT]: { input: DEMO_KEY_INPUT, spec: 'host', prev: 'field:lab', atS: keyAtS() } },
+});
+
+export const keyCount = (_input: string): { asset: string; key_src: string; last_seen: number }[] => {
+  const at = keyAtS();
+  return [
+    ...['lab-host-a', 'lab-host-b', 'lab-host-c', 'lab-host-d'].map((asset) => ({ asset, key_src: 'host', last_seen: at + 200 })),
+    { asset: 'hostmiss', key_src: 'field:lab', last_seen: at + 20 },
+  ];
+};
+
+export const keys = (): Record<string, Record<string, string>> => ({ 'prod-eu': { 'tcp:in_pan_traffic': 'csv:2 | ip', 'tcp:in_fortigate': 'kv:devname | ip' }, 'edge-paris': { 'http:in_iot': 'none' }, '04-2025': { 'http:in_http_hostmiss': 'host' } });
 
 /* ---------- Setup fleet (spec 039 §2) ---------- */
 /** `reach` is packSources' PackReach for a pack source ('no' = stays in the pack); unset falls back to `staysInPack`. */

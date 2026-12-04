@@ -18,6 +18,7 @@ import { MAX_SPAN_S } from './timescope';
 import { APP_VERSION } from './appVersion';
 import { hashOf, type ManifestObject, type ObjKind } from './drift';
 import { lookupCsv } from './lookupCsv';
+import { saveKeyChange } from './keyChange';
 import { withBackup } from './backup';
 
 export { routeFilterFor };
@@ -38,7 +39,7 @@ const SEARCH = '/m/default_search';
  *  the failure), and retryLane runs it again whenever the retry ran a step of its lane. Only a needed `gate` step
  *  holds it: the backup (spec 043 §7, no backup, no write). */
 export type Step = { id: string; title: string; detail: string; lines?: string[]; volatile?: boolean; needs?: string[]; skippable?: string; always?: true;
-  gate?: true; run: () => Promise<string> };
+  gate?: true; /** keyPlan's remember step: when the deploy finished (epoch s), set once it ran. */ atS?: number; run: () => Promise<string> };
 
 const quote = (s: string) => `'${s.replace(/'/g, "\\'")}'`;
 
@@ -368,17 +369,31 @@ export function keyPlan(group: string, input: string, spec: string, current: Rec
   // would replace PULSE_KEYS for the whole group with the one new rule.
   const preview = nextKeys(current, input, spec);
   const n = Object.keys(preview).length;
+  const prevRule = { v: 'auto' };
   return [
     { id: 'keys', title: `Sender key for ${keyIdOf(input)}: ${spec || 'auto'}`, volatile: true, detail: `pack variable PULSE_KEYS on ${group} (${n} source rule${n === 1 ? '' : 's'})`,
       run: async () => {
         const stored = await loadKeys(group);
+        prevRule.v = keyFor(stored, input);
         const merged = nextKeys(stored, input, spec);
         await setPackVar(group, PACK_ID, 'PULSE_KEYS', 'object', JSON.stringify(merged), 'Sender key per source (set by the Pulse app)');
         await kvPut(`keys/${group}`, merged);
         return 'variable set';
       } },
     ...commitSteps(group, `Pulse: sender key for ${keyIdOf(input)} = ${spec || 'auto'}`),
+    rememberStep(group, input, spec, prevRule),
   ];
+}
+function rememberStep(group: string, input: string, spec: string, prev: { v: string }): Step {
+  const step: Step = { id: 'remember', title: 'Remember when the key changed', detail: `keychanges/${group}: when ${keyIdOf(input)} changed, so the page can say when the count updates`,
+    needs: ['deploy'],
+    run: async () => {
+      const atS = Math.floor(Date.now() / 1000);
+      try { await saveKeyChange(group, { input, spec, prev: prev.v, atS }, atS); } catch { throw new Error('The key is applied; Pulse could not record when.'); }
+      step.atS = atS;
+      return `recorded at ${atS}`;
+    } };
+  return step;
 }
 
 /* ---------- overrides (KV is the master copy, lookup pulse_overrides.csv is what KQL reads) ---------- */
@@ -407,6 +422,20 @@ export async function setOverride(o: Override | { input: string; asset: string; 
   await kvPut('overrides', list);
   await publishOverrides(list);
   return list;
+}
+
+/** Batch form of setOverride: one read, one kvPut, one publish. Same input+asset is replaced. */
+export async function setOverrides(batch: Override[]) {
+  const list = await loadOverrides();
+  const merged = list.filter((x) => !batch.some((o) => o.input === x.input && o.asset === x.asset));
+  const seen = new Set<string>();
+  for (let i = batch.length - 1; i >= 0; i--) {
+    const k = `${batch[i].input}\u0000${batch[i].asset}`;
+    if (!seen.has(k)) { seen.add(k); merged.push(batch[i]); }
+  }
+  await kvPut('overrides', merged);
+  await publishOverrides(merged);
+  return merged;
 }
 
 /** Acknowledge (spec 005): silences the current incident only. It lapses when the asset sends again, or after `hours`. */

@@ -3,6 +3,16 @@
 All notable Pulse changes are documented here. The public repository and the
 GitHub Release for each version carry the matching section.
 
+## [0.2.28] - 2026-12-04
+
+### Added
+
+- **After a sender key change, Pulse says when the count updates.** A notice on the source shows *waiting*, *late* or
+  *counted*, so you know when the new sender names can be counted.
+- **Count now.** Counts the senders of a changed key on demand. It is read-only and changes nothing.
+- **Retire old names.** Mutes the old sender names of a changed key until they leave the 24 h window. To unmute one
+  early, choose **Unmute** on its sender page.
+
 ## [0.2.27] - 2026-12-03
 
 ### Fixed

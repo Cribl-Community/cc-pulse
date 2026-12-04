@@ -310,6 +310,12 @@ export const retiredQuery = (s: AppSettings) => `${hb(s)}
 | where last_seen < now() - ${lookbackSeconds(s.learning.LOOKBACK)}
 | sort by last_seen desc`;
 
+/** Spec 074 D4, Count now: one source's senders since the key change (read-only, never saved). */
+export const keyCountQuery = (s: AppSettings, group: string, input: string, sinceS: number) => `${hb(s)} worker_group==${q(group)} input==${q(input)}
+| where _time >= ${Math.floor(sinceS)}
+| summarize last_seen=max(_time), events=sum(_value), key_src=max(asset_src) by asset
+| sort by asset asc`;
+
 /* ---------- scheduled searches (spec 005) ---------- */
 const live = 'state != "muted" and state != "maintenance" and raw_state != "learning"';
 /** A values() array as "a,b" (its JSON form, brackets and quotes dropped), and as "a, b" for messages. */

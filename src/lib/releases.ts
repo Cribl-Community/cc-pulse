@@ -24,6 +24,16 @@ const ALERT_GUARD_WHY =
 
 export const RELEASES: Release[] = [
   {
+    version: '0.2.28',
+    date: '2026-12-04',
+    summary: 'After a sender key change, Pulse says when the sender count updates, counts the senders on demand, and retires the old names.',
+    changes: [
+      { where: 'settings', what: 'After you change a sender key, the source shows a notice that says when the count updates: waiting, late, or counted. Count now counts the senders on demand and changes nothing.', action: 'none' },
+      { where: 'settings', what: 'Retire old names mutes the old sender names of a changed key until they leave the 24 h window. To unmute one early, choose Unmute on its sender page.', action: 'none' },
+    ],
+    readsOld: true,
+  },
+  {
     version: '0.2.27',
     date: '2026-12-03',
     summary: 'Republishes 0.2.26 (the documentation inside Pulse): the 0.2.26 Marketplace release stopped on a test that read the pack archive the macOS way.',

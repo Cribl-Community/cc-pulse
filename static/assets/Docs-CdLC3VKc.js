@@ -722,6 +722,18 @@ If the capture returns no events or fails (for example, a worker has \`remote_ca
 
 Every heartbeat records the rule that matched in \`asset_src\`. The **Found by** column shows it, and the **Key rule** column shows the rule saved in \`PULSE_KEYS\`.
 
+## After you change a key
+
+When you change the key of a Cribl source, its senders get new names. The source then shows a notice:
+
+- **Waiting**: the count has not yet had time to see the new names. It shows when the count updates.
+- **Late**: the count should have updated by now, but has not. Check the source, or use **Count now**.
+- **Counted**: the senders have been counted under the new key.
+
+**Count now** counts the senders of the changed key on demand. It is read-only: it shows a summary sentence and changes nothing in the app or in Search.
+
+**Retire old names** mutes the old sender names of the changed key, so they stop showing as missing. A muted name comes back into the list only when it leaves the 24 h window. Pulse asks you to confirm first, because this rewrites the Search lookup \`pulse_overrides.csv\`, and each muted name gets a note that says why. Clearing a tick in the list only leaves that name out of the mute: it does not unmute a name that is already muted. To unmute a name early, for example when you revert the key and the old name sends again, open its sender page and choose **Unmute**.
+
 ## Display names and received names
 
 A **received name** is the name Pulse gets from the event. It stays the key for incidents, acks and links. A **display name** is a label you set to replace an unreadable received name. Only the label changes, not the Stream pack.

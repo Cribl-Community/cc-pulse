@@ -1,0 +1,1 @@
+import{a as e,r as t}from"./factory-CagAF5Eo.js";import{ai as n,gr as r,i,vr as a}from"./state-B2rPkQa_.js";var o=e(t(),1);function s(){let{settings:e,historyLoaded:t,loadCharts:s}=i(),c=r(a(e?.searchLoad),e?.rollCall).historyOnTick,l=!!s&&n({historyOnTick:c,loaded:!!t});(0,o.useEffect)(()=>{l&&s()},[l])}export{s as t};
