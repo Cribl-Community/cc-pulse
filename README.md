@@ -99,7 +99,7 @@ Apache License 2.0. See [LICENSE](./LICENSE).
 |---|---|
 | App Name | Pulse |
 | App ID | cc-pulse |
-| Version | 0.2.29 |
+| Version | 0.2.30 |
 | Author | Simon Duchene - sduchene@cribl.io |
 | Support Model | community |
 | Support Label | Community, best effort |

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="Cribl Pulse">
+  <title>Cribl Pulse</title>
+  <defs>
+    <mask id="pulse-beat">
+      <rect width="24" height="24" fill="#fff"/>
+      <path d="M-1 13H4.5L6.6 7.2L9.4 18.2L11.6 13H25" fill="none" stroke="#000" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round"/>
+      <circle cx="17.6" cy="13" r="2.3" fill="#000"/>
+    </mask>
+    <clipPath id="pulse-alive"><rect width="12" height="24"/></clipPath>
+    <clipPath id="pulse-silent"><rect x="12" width="12" height="24"/></clipPath>
+  </defs>
+  <g mask="url(#pulse-beat)">
+    <circle cx="12" cy="12" r="12" fill="#00CCCC" clip-path="url(#pulse-alive)"/>
+    <circle cx="12" cy="12" r="12" fill="#0FB9B8" clip-path="url(#pulse-silent)"/>
+  </g>
+</svg>

@@ -24,6 +24,15 @@ const ALERT_GUARD_WHY =
 
 export const RELEASES: Release[] = [
   {
+    version: '0.2.30',
+    date: '2026-12-07',
+    summary: 'Pulse has its own logo, in the navigation bar, the browser tab and the Marketplace listing.',
+    changes: [
+      { where: 'settings', what: 'The Pulse logo now shows in the navigation bar and as the browser tab icon. No change to searches, notifications or settings.', action: 'none' },
+    ],
+    readsOld: true,
+  },
+  {
     version: '0.2.29',
     date: '2026-12-04',
     summary: 'After Count now, the sources table shows the new senders straight away, until Pulse counts them itself.',

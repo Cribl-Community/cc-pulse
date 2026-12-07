@@ -2,6 +2,9 @@
 * { margin: 0; padding: 0; box-sizing: border-box; }
 /* Depth: a tinted page under elevated cards (spec 004). Shadows come from Capra's low/medium tokens. */
 .shell { display: grid; grid-template-columns: auto 1fr; min-height: 100vh; }
+/* App identity: the Pulse mark + name at the top of the nav. The mark is a brand asset (fixed Cribl teals), not themed. */
+.nav-brand { display: flex; align-items: center; gap: token('spacing.sm'); padding: token('spacing.md') token('spacing.md') token('spacing.sm'); }
+.nav-brand-mark { width: 28px; height: 28px; flex: none; }
 .main { min-width: 0; padding-bottom: token('spacing.xl'); background: token('color.background.neutral.subtle'); }
 .title { display: flex; flex-direction: column; gap: token('spacing.xs'); }
 

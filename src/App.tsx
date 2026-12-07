@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Link, Navigate, Route, Routes, useHref, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Alert, RouterProvider, Spinner, VerticalNavigation } from '@capra/core';
+import { Alert, RouterProvider, Spinner, Text, VerticalNavigation } from '@capra/core';
 import { Book, Cog, DatabaseOutlined, HistoryOutlined, HomeOutlined, IdCard, WorkersOutlined } from '@capra/icons';
 import { PulseProvider, TimeScopeProvider } from './state';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -10,6 +10,7 @@ import { MarketplaceUpdate } from './components/MarketplaceUpdate';
 import { SetupGuide } from './components/SetupGuide';
 import { useScopeNotice } from './scopeContext';
 import { setupPath, type SettingsTab } from './lib/nav';
+import pulseMark from './assets/pulse-mark.svg';
 
 const Overview = lazy(() => import('./pages/Overview').then((m) => ({ default: m.Overview })));
 const Groups = lazy(() => import('./pages/Groups').then((m) => ({ default: m.Groups })));
@@ -92,6 +93,10 @@ export function Shell() {
     <RouterProvider navigate={(to) => navigate(to)} useHref={useHref}>
       <div className="shell">
         <VerticalNavigation>
+          <div className="nav-brand">
+            <img src={pulseMark} alt="" className="nav-brand-mark" />
+            <Text variant="heading-xs">Pulse</Text>
+          </div>
           <VerticalNavigation.ItemList>
             {NAV.map((n) => <VerticalNavigation.Item key={n.to} as={Link} to={n.to} icon={<n.icon />} label={n.label} isActive={active(n.to)} />)}
           </VerticalNavigation.ItemList>

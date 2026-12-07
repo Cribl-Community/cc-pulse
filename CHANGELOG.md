@@ -3,6 +3,12 @@
 All notable Pulse changes are documented here. The public repository and the
 GitHub Release for each version carry the matching section.
 
+## [0.2.30] - 2026-12-07
+
+### Added
+
+- **The Pulse logo.** It shows in the navigation bar, as the browser tab icon and on the Marketplace listing.
+
 ## [0.2.29] - 2026-12-04
 
 ### Changed
