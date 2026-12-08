@@ -254,7 +254,8 @@ const bundleWithFake = async (entry, out) => {
     plugins: [{ name: 'fake-api', setup(b) { b.onResolve({ filter: /^\.\/api$/ }, () => ({ path: fakeCribl })); } }],
   });
 };
-globalThis.fetch = async () => ({ blob: async () => new Blob(['crbl']) });
+// The shipped pack is read with a status check (packFile.bundledPack), so the fake answers 200.
+globalThis.fetch = async () => ({ ok: true, status: 200, blob: async () => new Blob(['crbl']) });
 await bundleWithFake('src/lib/plan.ts', 'plan.mjs');
 await bundleWithFake('src/lib/fleetPlan.ts', 'fleetPlanRun.mjs');
 await bundleWithFake('src/lib/fleetRun.ts', 'fleetRun.mjs');

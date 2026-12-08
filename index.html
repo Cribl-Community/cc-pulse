@@ -5,9 +5,64 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Pulse</title>
+    <style>
+      :root { color-scheme: light dark; }
+      /* The boot notice shows only when the app's own files did not load, so Capra's CSS and tokens may be missing:
+         system colours follow the Cribl theme through color-scheme without a hard-coded colour. */
+      .pulse-boot { font: 14px/1.5 system-ui, sans-serif; color: CanvasText; background: Canvas; padding: 24px; min-height: 100vh; box-sizing: border-box; }
+      .pulse-boot > * { max-width: 720px; }
+      /* Shown only if loading takes longer than a moment, so a fast load does not flash it. */
+      .pulse-boot-loading { animation: pulse-boot-in 0s 400ms both; }
+      @keyframes pulse-boot-in { from { visibility: hidden; } to { visibility: visible; } }
+      .pulse-boot code { font-family: ui-monospace, monospace; word-break: break-all; }
+      .pulse-boot button { font: inherit; margin-top: 12px; padding: 4px 16px; cursor: pointer; }
+    </style>
+    <script>
+      // Boot watchdog: when the entry script or one of its modules does not download (a dropped request, or a
+      // Git-installed Pulse upgraded under a cached index.html), React never starts and the frame stays blank.
+      // Until the app renders, #root holds only the loading placeholder (React replaces it on its first render).
+      // Before that, a failed script/modulepreload or an uncaught error shows a notice instead; after it, nothing.
+      // The first paint needs ~1.8 MB of script and CSS (~480 KB gzipped), so on a slow link the placeholder says so.
+      (function () {
+        var shown = false;
+        function notStarted() {
+          var r = document.getElementById('root');
+          if (!r) return false;
+          for (var i = 0; i < r.childNodes.length; i++) {
+            var n = r.childNodes[i];
+            if (n.nodeType === 1 ? !n.hasAttribute('data-pulse-boot') : /\S/.test(n.textContent || '')) return false;
+          }
+          return true;
+        }
+        function show(what) {
+          if (shown || !notStarted()) return;
+          shown = true;
+          var r = document.getElementById('root');
+          r.textContent = '';
+          var box = document.createElement('div'); box.className = 'pulse-boot'; box.setAttribute('role', 'alert');
+          var h = document.createElement('strong'); h.textContent = 'Pulse could not start';
+          var p = document.createElement('p');
+          p.textContent = 'The network dropped one of its files, or Pulse was upgraded while this page was cached. Reload to get the current version.';
+          var c = document.createElement('p'); var code = document.createElement('code'); code.textContent = what; c.appendChild(code);
+          var b = document.createElement('button'); b.type = 'button'; b.textContent = 'Reload'; b.onclick = function () { location.reload(); };
+          box.appendChild(h); box.appendChild(p); box.appendChild(c); box.appendChild(b); r.appendChild(box);
+        }
+        setTimeout(function () {
+          if (shown || !notStarted()) return;
+          var s = document.getElementById('pulse-boot-slow');
+          if (s) s.textContent = 'Still loading. Pulse downloads about 0.5 MB on first open; a slow or filtered network (a proxy that inspects traffic) makes this take longer.';
+        }, 15000);
+        window.addEventListener('error', function (e) {
+          var t = e.target;
+          if (t && t !== window && t.tagName === 'SCRIPT') return show('did not load: ' + (t.src || 'a script'));
+          if (t && t !== window && t.tagName === 'LINK' && t.rel === 'modulepreload') return show('did not load: ' + t.href);
+          if (t === window || !t) show(String(e.message || 'Script error'));
+        }, true);
+      })();
+    </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="pulse-boot pulse-boot-loading" data-pulse-boot role="status"><p>Loading Pulse…</p><p id="pulse-boot-slow"></p></div></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

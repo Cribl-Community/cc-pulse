@@ -24,6 +24,17 @@ const ALERT_GUARD_WHY =
 
 export const RELEASES: Release[] = [
   {
+    version: '0.2.32',
+    date: '2026-12-08',
+    summary: 'Pulse retries its own files when the network drops one, shows Loading Pulse… instead of a blank frame, and no longer ships a shell script that Import from Git flags.',
+    changes: [
+      { where: 'pack', what: 'Deploy retries reading and uploading the cribl-pulse pack file when a request gets no answer, and a failure names the request (for example: uploading cribl-pulse.crbl to wg-prod: Failed to fetch, tried 3 times). The install itself is not retried. No change to the pack.', action: 'none' },
+      { where: 'settings', what: 'A page whose file does not download is retried before it shows an error, and the error names the file and says to reload. While Pulse loads, the frame shows Loading Pulse…; if its files do not load, it says so with a Reload button instead of staying blank. No change to searches, notifications or settings.', action: 'none' },
+      { where: 'settings', what: 'The public repository no longer holds an executable script (scripts/build-pack.sh is now build-pack.mjs), so Import from Git lists no flagged files.', action: 'none' },
+    ],
+    readsOld: true,
+  },
+  {
     version: '0.2.31',
     date: '2026-12-08',
     summary: 'Pulse searches name their lookups with the .csv extension, so they no longer slowly load the Search config helper on Cribl Cloud. After upgrading, choose Deploy Search.',

@@ -3,6 +3,7 @@ import { api, items, kvGet, kvPut } from './api';
 import { normalizeLoad } from './cadence';
 import { APP_VERSION } from './appVersion';
 import { apiBase } from './host';
+import { stagePack } from './packFile';
 import { commitSteps, PACK_ID, PACK_VERSION, upgradePackOnGroup, writeNotification, type Step } from './deploy';
 import type { NotificationBody } from './routes';
 
@@ -129,8 +130,7 @@ export function replacePackPlan(group: string, s?: { searchLoad?: unknown }): St
 async function importPack(p: BackupPack): Promise<string> {
   const { group } = p;
   const installed = items<{ id: string }>(await api(`/m/${group}/packs`)).some((x) => x.id === PACK_ID);
-  const up = await api<{ source: string }>(`/m/${group}/packs?filename=cribl-pulse.crbl`, {
-    method: 'PUT', body: new Blob([fromBase64(p.crbl) as BlobPart]), headers: { 'Content-Type': 'application/octet-stream' } });
+  const up = await stagePack(group, new Blob([fromBase64(p.crbl) as BlobPart]));
   if (installed) await api(`/m/${group}/packs/${PACK_ID}`, { method: 'PATCH', json: { source: up.source } });
   else await api(`/m/${group}/packs`, { method: 'POST', json: { source: up.source, id: PACK_ID } });
   return `re-imported pack ${p.version} on ${group}`;

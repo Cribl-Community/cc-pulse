@@ -4,7 +4,8 @@ import { Alert, Button } from '@capra/core';
 import { recordThrown } from '../lib/clientErrors';
 import { DiagnosticsModal } from './DiagnosticsModal';
 
-export function ErrorFallback({ error }: { error: Error }) {
+/** `outsideRouter`: the app-wide boundary sits outside BrowserRouter, where a <Link> would throw. */
+export function ErrorFallback({ error, outsideRouter }: { error: Error; outsideRouter?: boolean }) {
   const [diag, setDiag] = useState(false);
   return (
     <div>
@@ -13,14 +14,14 @@ export function ErrorFallback({ error }: { error: Error }) {
         <Button onClick={() => window.location.reload()}>Reload page</Button>
         {/* Spec 061 D1: the error is in client/errors.json of the bundle. */}
         <Button variant="secondary" onClick={() => setDiag(true)}>Download diagnostics…</Button>
-        <Link to="/">Go to Overview</Link>
+        {!outsideRouter && <Link to="/">Go to Overview</Link>}
       </div>
       {diag && <DiagnosticsModal onClose={() => setDiag(false)} />}
     </div>
   );
 }
 
-interface Props { children?: ReactNode; error?: Error | null }
+interface Props { children?: ReactNode; error?: Error | null; outsideRouter?: boolean }
 interface State { error: Error | null }
 
 export class ErrorBoundary extends Component<Props, State> {
@@ -37,7 +38,7 @@ export class ErrorBoundary extends Component<Props, State> {
   }
 
   render() {
-    if (this.state.error) return <ErrorFallback error={this.state.error} />;
+    if (this.state.error) return <ErrorFallback error={this.state.error} outsideRouter={this.props.outsideRouter} />;
     return this.props.children;
   }
 }

@@ -4,6 +4,7 @@ import { Alert, RouterProvider, Spinner, Text, VerticalNavigation } from '@capra
 import { Book, Cog, DatabaseOutlined, HistoryOutlined, HomeOutlined, IdCard, WorkersOutlined } from '@capra/icons';
 import { PulseProvider, TimeScopeProvider } from './state';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { importWithRetry } from './lib/lazyRetry';
 import { Unwired } from './components/Unwired';
 import { hostMode } from './lib/host';
 import { MarketplaceUpdate } from './components/MarketplaceUpdate';
@@ -12,15 +13,15 @@ import { useScopeNotice } from './scopeContext';
 import { setupPath, type SettingsTab } from './lib/nav';
 import pulseMark from './assets/pulse-mark.svg';
 
-const Overview = lazy(() => import('./pages/Overview').then((m) => ({ default: m.Overview })));
-const Groups = lazy(() => import('./pages/Groups').then((m) => ({ default: m.Groups })));
-const GroupDetail = lazy(() => import('./pages/Groups').then((m) => ({ default: m.GroupDetail })));
-const Assets = lazy(() => import('./pages/Assets').then((m) => ({ default: m.Assets })));
-const Asset = lazy(() => import('./pages/Asset').then((m) => ({ default: m.Asset })));
-const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })));
-const Incidents = lazy(() => import('./pages/Incidents').then((m) => ({ default: m.Incidents })));
-const Identity = lazy(() => import('./pages/Identity').then((m) => ({ default: m.Identity })));
-const Docs = lazy(() => import('./pages/Docs').then((m) => ({ default: m.Docs })));
+const Overview = lazy(() => importWithRetry(() => import('./pages/Overview')).then((m) => ({ default: m.Overview })));
+const Groups = lazy(() => importWithRetry(() => import('./pages/Groups')).then((m) => ({ default: m.Groups })));
+const GroupDetail = lazy(() => importWithRetry(() => import('./pages/Groups')).then((m) => ({ default: m.GroupDetail })));
+const Assets = lazy(() => importWithRetry(() => import('./pages/Assets')).then((m) => ({ default: m.Assets })));
+const Asset = lazy(() => importWithRetry(() => import('./pages/Asset')).then((m) => ({ default: m.Asset })));
+const Settings = lazy(() => importWithRetry(() => import('./pages/Settings')).then((m) => ({ default: m.Settings })));
+const Incidents = lazy(() => importWithRetry(() => import('./pages/Incidents')).then((m) => ({ default: m.Incidents })));
+const Identity = lazy(() => importWithRetry(() => import('./pages/Identity')).then((m) => ({ default: m.Identity })));
+const Docs = lazy(() => importWithRetry(() => import('./pages/Docs')).then((m) => ({ default: m.Docs })));
 
 /* Spec 013 §1: five primary items; config lives under the Settings footer item as tabs. */
 const NAV = [
@@ -121,5 +122,11 @@ export function Shell() {
 
 export default function App() {
   if (hostMode() === 'unwired') return <Unwired />;
-  return <BrowserRouter basename={window.CRIBL_BASE_PATH}><TimeScopeProvider><PulseProvider><SetupGuide><Shell /></SetupGuide></PulseProvider></TimeScopeProvider></BrowserRouter>;
+  // The outer boundary catches what the page boundary cannot (the providers, the nav, the update banner): without it
+  // an error there unmounts the whole app and leaves a blank frame. It sits outside the router, so no in-app link.
+  return (
+    <ErrorBoundary outsideRouter>
+      <BrowserRouter basename={window.CRIBL_BASE_PATH}><TimeScopeProvider><PulseProvider><SetupGuide><Shell /></SetupGuide></PulseProvider></TimeScopeProvider></BrowserRouter>
+    </ErrorBoundary>
+  );
 }

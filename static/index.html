@@ -7,13 +7,57 @@
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Pulse</title>
-    <script type="module" crossorigin src="./assets/index-DULB1Qro.js"></script>
+    <style>:root{--lightningcss-light:initial;--lightningcss-dark: ;color-scheme:light dark}@media (prefers-color-scheme:dark){:root{--lightningcss-light: ;--lightningcss-dark:initial}}.pulse-boot{color:canvastext;box-sizing:border-box;background:canvas;min-height:100vh;padding:24px;font:14px/1.5 system-ui,sans-serif}.pulse-boot>*{max-width:720px}.pulse-boot-loading{animation:0s .4s both pulse-boot-in}@keyframes pulse-boot-in{0%{visibility:hidden}to{visibility:visible}}.pulse-boot code{word-break:break-all;font-family:ui-monospace,monospace}.pulse-boot button{font:inherit;cursor:pointer;margin-top:12px;padding:4px 16px}</style>
+    <script>
+      // Boot watchdog: when the entry script or one of its modules does not download (a dropped request, or a
+      // Git-installed Pulse upgraded under a cached index.html), React never starts and the frame stays blank.
+      // Until the app renders, #root holds only the loading placeholder (React replaces it on its first render).
+      // Before that, a failed script/modulepreload or an uncaught error shows a notice instead; after it, nothing.
+      // The first paint needs ~1.8 MB of script and CSS (~480 KB gzipped), so on a slow link the placeholder says so.
+      (function () {
+        var shown = false;
+        function notStarted() {
+          var r = document.getElementById('root');
+          if (!r) return false;
+          for (var i = 0; i < r.childNodes.length; i++) {
+            var n = r.childNodes[i];
+            if (n.nodeType === 1 ? !n.hasAttribute('data-pulse-boot') : /\S/.test(n.textContent || '')) return false;
+          }
+          return true;
+        }
+        function show(what) {
+          if (shown || !notStarted()) return;
+          shown = true;
+          var r = document.getElementById('root');
+          r.textContent = '';
+          var box = document.createElement('div'); box.className = 'pulse-boot'; box.setAttribute('role', 'alert');
+          var h = document.createElement('strong'); h.textContent = 'Pulse could not start';
+          var p = document.createElement('p');
+          p.textContent = 'The network dropped one of its files, or Pulse was upgraded while this page was cached. Reload to get the current version.';
+          var c = document.createElement('p'); var code = document.createElement('code'); code.textContent = what; c.appendChild(code);
+          var b = document.createElement('button'); b.type = 'button'; b.textContent = 'Reload'; b.onclick = function () { location.reload(); };
+          box.appendChild(h); box.appendChild(p); box.appendChild(c); box.appendChild(b); r.appendChild(box);
+        }
+        setTimeout(function () {
+          if (shown || !notStarted()) return;
+          var s = document.getElementById('pulse-boot-slow');
+          if (s) s.textContent = 'Still loading. Pulse downloads about 0.5 MB on first open; a slow or filtered network (a proxy that inspects traffic) makes this take longer.';
+        }, 15000);
+        window.addEventListener('error', function (e) {
+          var t = e.target;
+          if (t && t !== window && t.tagName === 'SCRIPT') return show('did not load: ' + (t.src || 'a script'));
+          if (t && t !== window && t.tagName === 'LINK' && t.rel === 'modulepreload') return show('did not load: ' + t.href);
+          if (t === window || !t) show(String(e.message || 'Script error'));
+        }, true);
+      })();
+    </script>
+    <script type="module" crossorigin src="./assets/index-DseFSuNp.js"></script>
     <link rel="modulepreload" crossorigin href="./assets/factory-CagAF5Eo.js">
     <link rel="modulepreload" crossorigin href="./assets/jsx-runtime-CW6u2-ua.js">
-    <link rel="modulepreload" crossorigin href="./assets/state-DV_p7VaG.js">
+    <link rel="modulepreload" crossorigin href="./assets/state-B7HAuZgZ.js">
     <link rel="stylesheet" crossorigin href="./assets/index-6F2AoItZ.css">
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="pulse-boot pulse-boot-loading" data-pulse-boot role="status"><p>Loading Pulse…</p><p id="pulse-boot-slow"></p></div></div>
   </body>
 </html>

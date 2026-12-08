@@ -3,6 +3,21 @@
 All notable Pulse changes are documented here. The public repository and the
 GitHub Release for each version carry the matching section.
 
+## [0.2.32] - 2026-12-08
+
+### Fixed
+
+- **A dropped request no longer fails a deploy outright.** The pack step retries reading and uploading
+  `cribl-pulse.crbl` when a request gets no answer, and checks that the pack file really was read. A failure now
+  names the request and the number of tries instead of a bare "Failed to fetch". The install step is not retried.
+- **A page whose file does not download is retried** before it shows an error. If it still fails, the error names
+  the file and says to reload (a Git-installed Pulse upgraded while the page was open can cause this).
+- **No more blank frame.** While Pulse loads, the frame shows *Loading Pulse…*, with a note after 15 seconds on a
+  slow network. If its files do not load, or it fails before its first page, it says so with a **Reload** button.
+  An error outside a page now shows the error page instead of unmounting the app.
+- **No flagged files on Import from Git.** The pack build script is `scripts/build-pack.mjs`, run with Node; the
+  repository holds no shell script and no file marked executable.
+
 ## [0.2.31] - 2026-12-08
 
 ### Fixed

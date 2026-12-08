@@ -20,6 +20,7 @@ import { hashOf, type ManifestObject, type ObjKind } from './drift';
 import { lookupCsv } from './lookupCsv';
 import { saveKeyChange } from './keyChange';
 import { withBackup } from './backup';
+import { bundledPack, stagePack } from './packFile';
 
 export { routeFilterFor };
 export { listTargets } from './channelsApi';
@@ -71,9 +72,7 @@ async function uploadPack(group: string): Promise<string> {
     return `pack ${installed?.version ?? PACK_VERSION} kept: edited on the group (${edits} change${edits === 1 ? '' : 's'}), not upgraded${n ? `, ${n} sender key rule(s) restored` : ''}`;
   }
   if (!kept) {
-    const blob = await (await fetch(`${import.meta.env.BASE_URL}cribl-pulse.crbl`)).blob();
-    const up = await api<{ source: string }>(`/m/${group}/packs?filename=cribl-pulse.crbl`, {
-      method: 'PUT', body: blob, headers: { 'Content-Type': 'application/octet-stream' } });
+    const up = await stagePack(group, await bundledPack());
     try {
       if (installed) await api(`/m/${group}/packs/${PACK_ID}`, { method: 'PATCH', json: { source: up.source } });
       else await api(`/m/${group}/packs`, { method: 'POST', json: { source: up.source, id: PACK_ID } });
@@ -86,9 +85,7 @@ async function uploadPack(group: string): Promise<string> {
 
 /** Replace on purpose (spec 043 §9): the shipped pack over whatever is on the group, then Pulse's variables again. */
 export async function upgradePackOnGroup(group: string): Promise<string> {
-  const blob = await (await fetch(`${import.meta.env.BASE_URL}cribl-pulse.crbl`)).blob();
-  const up = await api<{ source: string }>(`/m/${group}/packs?filename=cribl-pulse.crbl`, {
-    method: 'PUT', body: blob, headers: { 'Content-Type': 'application/octet-stream' } });
+  const up = await stagePack(group, await bundledPack());
   await api(`/m/${group}/packs/${PACK_ID}`, { method: 'PATCH', json: { source: up.source } });
   const n = await setPulseVars(group);
   return `pack upgraded to ${PACK_VERSION}, edits replaced${n ? `, ${n} sender key rule(s) restored` : ''}`;

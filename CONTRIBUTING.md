@@ -32,7 +32,7 @@ src/            UI (pages/, components/, lib/ — kql.ts detection, identity.ts 
 bundle/         Stream pack cribl-pulse (built into public/cribl-pulse.crbl)
 config/         policies.yml, proxies.yml, backend.yml, schedules.yml
 dev/            live mode and preview plugins for the Vite dev server
-scripts/        build-pack.sh and the test suites (test-*.mjs)
+scripts/        build-pack.mjs and the test suites (test-*.mjs)
 ```
 
 App development conventions for the Cribl App Platform (fetch proxy, KV store, `policies.yml`, theming) are in [AGENTS.md](AGENTS.md).
