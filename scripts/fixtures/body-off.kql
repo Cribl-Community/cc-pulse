@@ -9,7 +9,7 @@ dataset="pulse_metrics" _metric=="pulse.heartbeat"
 | extend mw_sc = split("1,2,3", ",")
 | mv-expand mw_sc
 | extend mw_key = case(mw_sc == "3", strcat("i:", worker_group, "|", input), mw_sc == "2", strcat("g:", worker_group), "*")
-| lookup pulse_maintenance on mw_key
+| lookup pulse_maintenance.csv on mw_key
 | extend mw_tag = iff(isnotnull(mw_start) and now() >= todouble(mw_start) and now() < todouble(mw_end), strcat(mw_sc, coalesce(mw_reason, "maintenance")), "")
 | summarize mw_best = max(mw_tag), first_seen=min(first_seen), last_seen=max(last_seen), active_min=max(active_min),
             events=max(events), bytes=max(bytes), max_lag_s=max(max_lag_s), min_lag_s=min(min_lag_s),
@@ -22,10 +22,10 @@ dataset="pulse_metrics" _metric=="pulse.heartbeat"
 | extend span_min = max_of(1, (last_seen - first_seen) / 60 + 1)
 | extend expected_gap_s = round(60 * span_min / active_min, 0)
 | extend vol_ratio = iff(span_min >= 180 and events > 0, round(events_1h * span_min / (60.0 * events), 2), 1.0)
-| lookup pulse_overrides on input, asset
+| lookup pulse_overrides.csv on input, asset
 | extend ov_on = isnotnull(action) and action != "none" and (isnull(until_s) or todouble(until_s) <= 0 or todouble(until_s) > now())
 | extend tolerance_s = iff(ov_on and action == "threshold" and todouble(max_gap_s) > 0, todouble(max_gap_s), max_of(300, min_of(3 * expected_gap_s, 14400)))
-| lookup pulse_assets on asset
+| lookup pulse_assets.csv on asset
 | extend raw_state = case(active_min < 10, "learning", silent_s > tolerance_s, "missing", silent_s > 0.6 * tolerance_s, "late", "ok")
 | extend signal = case(min_lag_s < -300, "clock_skew", lag_now_s > 900, "delayed", raw_state == "ok" and vol_ratio < 0.3, "low_volume", "")
 | extend state = case(maintenance != "", "maintenance", ov_on and action == "mute", "muted",

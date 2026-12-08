@@ -24,6 +24,17 @@ const ALERT_GUARD_WHY =
 
 export const RELEASES: Release[] = [
   {
+    version: '0.2.31',
+    date: '2026-12-08',
+    summary: 'Pulse searches name their lookups with the .csv extension, so they no longer slowly load the Search config helper on Cribl Cloud. After upgrading, choose Deploy Search.',
+    changes: [
+      { where: 'search', id: 'pulse_state', what: 'Names its lookups in full (pulse_overrides.csv, pulse_assets.csv, pulse_maintenance.csv). A lookup named without its extension makes Search list every lookup to find it, and a Cribl bug (CRIBL-47810) makes each listing slower than the last, until the Search config helper runs at full CPU. Same results.', action: 'deploy-search' },
+      { where: 'search', id: 'pulse_alert_missing', what: 'Names its lookup in full (pulse_names.csv), for the same reason as pulse_state. Same alerts.', action: 'deploy-search' },
+      { where: 'search', id: 'pulse_roll_call', what: 'Names its lookups in full, for the same reason as pulse_state. Same roll call.', action: 'deploy-search' },
+    ],
+    readsOld: true,
+  },
+  {
     version: '0.2.30',
     date: '2026-12-07',
     summary: 'Pulse has its own logo, in the navigation bar, the browser tab and the Marketplace listing.',

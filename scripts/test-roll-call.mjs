@@ -27,7 +27,7 @@ t('saved-search ids unchanged', () => JSON.stringify(K.savedSearches(base('daily
   === JSON.stringify(['pulse_alert_missing', 'pulse_alert_source_down', 'pulse_ledger_asset', 'pulse_ledger_source', 'pulse_rollup', 'pulse_roll_call', 'pulse_source_digest', 'pulse_state'].sort()));
 t('kql.ts still joins pulse_assets on asset and reads asset_src', () => {
   const src = readFileSync(join(root, 'src/lib/kql.ts'), 'utf8');
-  return src.includes('| lookup pulse_assets on asset') && src.includes('asset_src');
+  return src.includes('| lookup pulse_assets.csv on asset') && src.includes('asset_src');
 });
 t('alert messages say senders', () => {
   const j = JSON.stringify(K.savedSearches(base('daily')));
@@ -72,7 +72,7 @@ t('carry-forward fold aggregates are only max (mw_best plus the carried columns)
 t('no daily saved search uses take_any', () => K.savedSearches(base('daily')).every((d) => !/take_any/.test(d.query ?? '')));
 t('carry-forward: an open window keeps the row as maintenance (not counted), else missing', () =>
   carry.includes('state = iff(maintenance != "", "maintenance", "missing")') && !/extend state = "missing"/.test(carry));
-t('carry-forward still re-checks overrides and the 30-day forget', () => carry.includes('lookup pulse_overrides on input, asset') && carry.includes('where not(ov_on)')
+t('carry-forward still re-checks overrides and the 30-day forget', () => carry.includes('lookup pulse_overrides.csv on input, asset') && carry.includes('where not(ov_on)')
   && carry.includes(`where silent_s <= ${30 * 86400}`));
 t('maintenance rows are not expected nor missing in the totals', () => /is_exp = iff\(state in \("ok", "late", "missing", "delayed", "acked"\)/.test(q) && q.includes('is_miss = iff(state == "missing", 1, 0)'));
 t('today\'s scan uses the same three maintenance windows', () => K.entityQuery({ ...base('daily'), rollup: 'off' }).includes('mw_key = case(mw_sc == "3", strcat("i:", worker_group, "|", input), mw_sc == "2", strcat("g:", worker_group), "*")'));

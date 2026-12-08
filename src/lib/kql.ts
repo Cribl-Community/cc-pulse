@@ -100,7 +100,7 @@ const stateFlag = (s: AppSettings) => rollupOn(s) ? `${rollupFlag(s)}
 const foldWith = (aggs: string) => `| extend mw_sc = split("1,2,3", ",")
 | mv-expand mw_sc
 | extend mw_key = case(mw_sc == "3", strcat("i:", worker_group, "|", input), mw_sc == "2", strcat("g:", worker_group), "*")
-| lookup pulse_maintenance on mw_key
+| lookup pulse_maintenance.csv on mw_key
 | extend mw_tag = iff(isnotnull(mw_start) and now() >= todouble(mw_start) and now() < todouble(mw_end), strcat(mw_sc, coalesce(mw_reason, "maintenance")), "")
 | summarize mw_best = max(mw_tag), ${aggs}
           by worker_group, input, asset
@@ -126,10 +126,10 @@ ${maintenanceFold}
 | extend span_min = max_of(1, (last_seen - first_seen) / 60 + 1)
 | extend expected_gap_s = round(60 * span_min / active_min, 0)
 | extend vol_ratio = iff(span_min >= 180 and events > 0, round(events_1h * span_min / (60.0 * events), 2), 1.0)
-| lookup pulse_overrides on input, asset
+| lookup pulse_overrides.csv on input, asset
 | extend ov_on = isnotnull(action) and action != "none" and (isnull(until_s) or todouble(until_s) <= 0 or todouble(until_s) > now())
 | extend tolerance_s = iff(ov_on and action == "threshold" and todouble(max_gap_s) > 0, todouble(max_gap_s), max_of(${L.MIN_GAP}, min_of(${L.K} * expected_gap_s, ${L.MAX_GAP})))
-| lookup pulse_assets on asset
+| lookup pulse_assets.csv on asset
 | extend raw_state = case(active_min < ${L.LEARN_MIN}, "learning", silent_s > tolerance_s, "missing", silent_s > 0.6 * tolerance_s, "late", "ok")
 | extend signal = case(min_lag_s < -${L.FUTURE_S}, "clock_skew", lag_now_s > ${L.LAG_MAX}, "delayed", raw_state == "ok" and vol_ratio < ${L.VOL_MIN}, "low_volume", "")
 | extend state = case(maintenance != "", "maintenance", ov_on and action == "mute", "muted",
@@ -359,7 +359,7 @@ function alertMissing(s: AppSettings) {
   const cut = (x: string, n: number) => `substring(replace_regex(tostring(${x}),_re," "),0,${n})`;
   const label = `iff(isempty(display_name),substring(asset,0,32),strcat(substring(display_name,0,40),iff(strlen(display_name)>40,"…","")," (",substring(asset,0,32),")"))`;
   return `${feed}
-| lookup pulse_names on asset
+| lookup pulse_names.csv on asset
 | extend criticality = ${crit3}, team = ${teamOr}, silent_min = coalesce(todouble(silent_min), 0), tolerance_s = coalesce(todouble(tolerance_s), 0)
 | extend severity = case(criticality == "1", "critical", criticality == "2", "error", criticality == "3", "warning", "info")
 | extend _re=${re}, asset_u = substring(url_encode(asset),0,96), asset = ${label}
@@ -614,7 +614,7 @@ export const rollCallQuery = (s: AppSettings): string => {
   | where raw_state == "missing" and state in ("missing", "maintenance")
   | extend silent_s = max_of(0.0, now() - todouble(last_seen) - 60)
   | where silent_s <= ${forgetS}
-  | lookup pulse_overrides on input, asset
+  | lookup pulse_overrides.csv on input, asset
   | extend ov_on = isnotnull(action) and action != "none" and (isnull(until_s) or todouble(until_s) <= 0 or todouble(until_s) > now())
   | where not(ov_on)
 ${carriedFold}

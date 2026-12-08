@@ -26,7 +26,7 @@ for (const load of ['fast', 'standard', 'hourly', 'daily']) for (const rollup of
     const n = count(d.query, '| lookup ');
     const max = d.id === 'pulse_state' ? 3 : d.id === 'pulse_roll_call' ? 5 : 1;
     if (n > max) bad(`${d.id} load=${load} rollup=${rollup} has ${n} lookups (max ${max})`);
-    if (d.id === 'pulse_alert_missing' && count(d.query, 'lookup pulse_names on asset') !== 1) bad(`${d.id} load=${load} rollup=${rollup} needs exactly one 'lookup pulse_names on asset' (lookups ${n})`);
+    if (d.id === 'pulse_alert_missing' && count(d.query, 'lookup pulse_names.csv on asset') !== 1) bad(`${d.id} load=${load} rollup=${rollup} needs exactly one 'lookup pulse_names.csv on asset' (lookups ${n})`);
     if (d.id === 'pulse_state') {
       if (count(d.query, 'lookup pulse_maintenance') !== 1) bad(`${d.id} load=${load} rollup=${rollup} needs one lookup pulse_maintenance (lookups ${n})`);
       if (count(d.query, 'mv-expand') !== 1) bad(`${d.id} load=${load} rollup=${rollup} needs one mv-expand (lookups ${n})`);

@@ -31,10 +31,10 @@ for (const [name, o] of Object.entries(frozen.combos)) {
   const dg = q.pulse_source_digest ?? '';
   const rc = q.pulse_roll_call;
 
-  t(/\| lookup pulse_assets on asset/.test(st) && !/lookup pulse_names/.test(st) && /\| project [^\n]*\bdisplay_name\b/.test(st),
+  t(/\| lookup pulse_assets.csv on asset/.test(st) && !/lookup pulse_names/.test(st) && /\| project [^\n]*\bdisplay_name\b/.test(st),
     `${name}: pulse_state reads display_name from pulse_assets and projects it`);
 
-  const lk = am.indexOf('lookup pulse_names on asset');
+  const lk = am.indexOf('lookup pulse_names.csv on asset');
   t(lk > 0 && lk < am.indexOf('asset_u') && /url_encode\(asset\)/.test(am) && /project-away[^\n]*\bdisplay_name\b/.test(am.slice(lk)),
     `${name}: pulse_alert_missing joins pulse_names, link on received name, drops display_name`);
 

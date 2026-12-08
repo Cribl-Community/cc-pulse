@@ -3,6 +3,16 @@
 All notable Pulse changes are documented here. The public repository and the
 GitHub Release for each version carry the matching section.
 
+## [0.2.31] - 2026-12-08
+
+### Fixed
+
+- **Pulse no longer loads the Search config helper.** `pulse_state`, `pulse_alert_missing` and `pulse_roll_call` name
+  their lookups in full (`pulse_overrides.csv`, not `pulse_overrides`). A lookup named without its extension makes
+  Search list every lookup to find it. On Cribl Cloud versions without the fix for a Cribl bug in that listing, each
+  call is slower than the last, and the Search config helper climbs to full CPU over a few days. Results are
+  unchanged. After upgrading, choose **Deploy Search** so the searches are rewritten.
+
 ## [0.2.30] - 2026-12-07
 
 ### Added
