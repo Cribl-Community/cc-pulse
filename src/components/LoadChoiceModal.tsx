@@ -9,7 +9,7 @@ const BEST_FOR: Record<SearchLoad, string> = {
   standard: 'Short tests on a small fleet. Not for production.',
   fast: 'Most estates: alerts within about 30 minutes at a moderate load',
   hourly: 'Most estates: alerts within the hour at a light load',
-  daily: 'A daily roll call and the lightest load',
+  daily: 'A daily roll call and the lightest load, for fleets of up to 5,000 to 10,000 senders',
 };
 const METER_STEPS = 4;
 

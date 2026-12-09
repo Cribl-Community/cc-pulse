@@ -22,6 +22,27 @@ Rules every step follows:
 - The rule that matched is kept in `asset_src`, so the page can show how each sender was found.
 - An optional case rule (`PULSE_ASSET_CASE`) can keep, lower or shorten names: `WEB01.corp.local` becomes `web01` with `short`.
 
+## Key rule syntax
+
+A key rule tells Pulse where to read the sender name in each event. Set it in the **Key rule** field of the Key Advisor. Chain several rules with `" | "`, for example `json:deviceName | ip`: Pulse uses the first one that returns a usable value.
+
+| Rule | What it does |
+|---|---|
+| `host` | Uses the host field of the event. |
+| `field:hostname` | Uses the parsed field `hostname`. |
+| `field:host.name` | Uses the parsed field `host.name`. |
+| `json:deviceName` | Reads `deviceName` from the raw event, when the event is a JSON object. |
+| `json:observer.hostname` | Reads the nested path `observer.hostname` from the raw event, when it is a JSON object. |
+| `kv:devname` | Reads `devname=` from the raw event (Fortinet). |
+| `csv:2` | Uses the second comma-separated value of the raw event (PAN-OS serial). |
+| `syslog` | Uses the hostname in the syslog header (RFC 3164 or RFC 5424). |
+| `ip` | Uses the sender IP, with the port stripped. |
+| `regex:dvc=(\S+)` | Uses the first capture group of the pattern on the raw event. |
+| `none` | Uses no sender name: the whole Cribl source is one sender. |
+| `json:deviceName \| ip` | Reads `deviceName` from the raw JSON. When it is missing, uses the sender IP. |
+
+`json:` reads the raw event when it is a JSON object. When Cribl has already parsed the JSON into fields, use `field:` with the same path.
+
 ## The four verdicts
 
 Sender names gives each Cribl source one of four verdicts. The labels are the ones shown in the **Name quality** column and the metric cards.

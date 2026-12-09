@@ -24,6 +24,65 @@ const ALERT_GUARD_WHY =
 
 export const RELEASES: Release[] = [
   {
+    version: '0.2.37',
+    date: '2026-12-09',
+    summary: 'On the once-a-day load, the daily count now completes and keeps its results, so Pulse shows your senders after a reload and the daily notification is sent.',
+    changes: [
+      { where: 'search', id: 'pulse_roll_call', what: 'The daily count carries no notification anymore. Cribl Search marked the job failed when a notification sat on it, and a failed job keeps no results, so the pages stayed empty after the 07:00 run. It also no longer sorts its rows, which kept only the first 10,000 senders.', action: 'deploy-search' },
+      { where: 'search', id: 'pulse_roll_call_notify', what: 'New: a small search that reads the newest daily count and sends its notification once. It runs every hour for six hours after the count, so a count that starts late is still sent.', action: 'deploy-search' },
+      { where: 'notification', id: 'pulse_roll_call_notification', what: 'The daily notification moves onto pulse_roll_call_notify. Same targets and message.', action: 'deploy-search' },
+      { where: 'settings', what: 'Once a day suits fleets of up to 5,000 to 10,000 senders. Its one search reads a day of heartbeats at once: 5,000 senders took about 5 minutes, and 20,000 ran out of Search time and failed. Use Every hour or Every 15 minutes on a larger fleet.', action: 'none' },
+    ],
+    readsOld: true,
+  },
+  {
+    version: '0.2.36',
+    date: '2026-12-09',
+    summary: 'After a sender key change is counted, the Identity table counts only the senders seen since the change, and says why a daily count is missing.',
+    changes: [
+      { where: 'settings', what: 'After a sender key change is counted, the Identity table counts only the senders seen since the change, and shows a +N old names line for the names from before it. The notice under the source gives the same count as its row. No change to searches, notifications or settings.', action: 'none' },
+      { where: 'settings', what: 'A row waiting for its sender count is greyed out until Pulse counts it.', action: 'none' },
+      { where: 'settings', what: 'The Key Advisor warns before it applies another sender key while a previous key change is still waiting for its count.', action: 'none' },
+      { where: 'settings', what: 'On the Identity page, the line for a missing daily count says why: the roll call failed, ran and found no senders, or is still running.', action: 'none' },
+    ],
+    readsOld: true,
+  },
+  {
+    version: '0.2.35',
+    date: '2026-12-09',
+    summary: 'Pulse\'s automatic reload, when one of its files does not load, now happens once inside Cribl as intended, instead of repeating.',
+    changes: [
+      { where: 'settings', what: 'Inside Cribl, the automatic reload of 0.2.34 could repeat without end while a file kept failing: the mark that stops it did not survive a reload in the app frame. It now lives in the frame\'s name, and a page opened by any reload (Pulse\'s own, F5 or the Reload button) never reloads by itself. So Pulse reloads by itself at most once, only when first opened, then shows the notice. No change to searches, notifications or settings.', action: 'none' },
+    ],
+    readsOld: true,
+  },
+  {
+    version: '0.2.34',
+    date: '2026-12-09',
+    summary: 'When one of Pulse\'s own files does not load, Pulse asks for it again, says why it failed, and reloads once by itself when that can help.',
+    changes: [
+      { where: 'settings', what: 'When Pulse could not start, it asks for the file again and shows what came back: the HTTP status and type, the Via header, and the title of a proxy\'s block page. It says whether the request was dropped, the page came from an older version, a proxy or web filter answered in its place, the server refused it, or the connection was cut. No change to searches, notifications or settings.', action: 'none' },
+      { where: 'settings', what: 'Asking again bypasses the browser cache and replaces a bad copy kept there, so Reload then works as Ctrl+Shift+R would. The notice also says to use Ctrl+Shift+R (Cmd+Shift+R on a Mac) if the problem comes back.', action: 'none' },
+      { where: 'settings', what: 'When it can help, Pulse reloads once by itself: after a dropped request, a bad cached copy, an older page, a refusal or a cut connection. It does not reload on a block page, which would not change. A second failure within a minute shows the notice and says Pulse already reloaded once.', action: 'none' },
+    ],
+    readsOld: true,
+  },
+  {
+    version: '0.2.33',
+    date: '2026-12-09',
+    summary: 'A sender key change can be checked the same day when Pulse runs once a day: Count now is kept across a reload, the Identity page still lists changed sources before the daily count, and every key rule has an example.',
+    changes: [
+      { where: 'settings', what: 'Every sender key rule has an example: the Key rule field shows them while it is empty or auto, the When the host field is missing card adds json:observer.hostname, and the sender names guide has a Key rule syntax table. No change to searches, notifications or settings.', action: 'none' },
+      { where: 'settings', what: 'The Key Advisor suggests nested JSON paths (for example json:observer.hostname) when the last part of the path names a host.', action: 'none' },
+      { where: 'settings', what: 'When a json: rule finds no sender but Cribl has already parsed the JSON into fields, the Key Advisor says so and offers a Use field: button. It changes the rule only when you choose it. When the raw events are not JSON, it says that instead.', action: 'none' },
+      { where: 'settings', what: 'Count now rows are kept across a reload: the senders it counted still show on the source until Pulse counts them itself.', action: 'none' },
+      { where: 'settings', what: 'After a sender key change, and before Count now, the Found by and Sender names cells say the names are from before the change, with the time Pulse counts again or a prompt to use Count now.', action: 'none' },
+      { where: 'settings', what: 'When Pulse runs once a day, before its first daily count, the Identity page says when Pulse counts the senders (for example at 07:00 Europe/Paris) instead of repeating the same sentences.', action: 'none' },
+      { where: 'settings', what: 'During that gap, the Identity page still lists the sources whose sender key changed, with the Key rule, the change and Count now; their sender counts read Not counted yet until counted.', action: 'none' },
+    ],
+    readsOld: true,
+  },
+  {
     version: '0.2.32',
     date: '2026-12-08',
     summary: 'Pulse retries its own files when the network drops one, shows Loading Pulse… instead of a blank frame, and no longer ships a shell script that Import from Git flags.',

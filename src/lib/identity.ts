@@ -77,6 +77,38 @@ export function describeRule(s: string): string {
 }
 export const describeSpec = (spec: string) => (spec || 'auto').split(' | ').map(describeRule).join(', then ');
 
+export const KEY_RULE_EXAMPLE = 'For example json:observer.hostname, field:hostname or kv:devname | ip. Chain fallbacks with " | ".';
+export const JSON_VS_FIELD = '`json:` reads the raw event when it is a JSON object. When Cribl has already parsed the JSON into fields, use `field:` with the same path.';
+export function keyRuleHelp(spec: string): string {
+  const t = (spec || '').trim();
+  if (t === '' || t === 'auto') return KEY_RULE_EXAMPLE;
+  return `${describeSpec(spec)}. Chain fallbacks with " | ".`;
+}
+
+export type JsonFieldHint = { segment: string; replacement?: string; text: string };
+export function jsonFieldHint(spec: string, samples: { raw: string; fields: Record<string, unknown>; src_ip?: string }[]): JsonFieldHint | undefined {
+  const evs = samples.map((s) => ({ ...s.fields, _raw: s.raw, src_ip: s.src_ip }) as Ev);
+  if (!evs.length) return undefined;
+  const segment = spec.split(' | ').find((p) => p.startsWith('json:') && !evs.some((e) => applyRule(p, e)));
+  if (!segment) return undefined;
+  const replacement = 'field:' + segment.slice(5);
+  if (evs.some((e) => applyRule(replacement, e))) {
+    return { segment, replacement, text: `This source has already parsed the JSON. Use ${replacement}.` };
+  }
+  if (!samples.some((s) => typeof s.raw === 'string' && s.raw.charAt(0) === '{')) {
+    return { segment, text: 'The raw events are not JSON.' };
+  }
+  return undefined;
+}
+export function applyJsonFieldHint(spec: string, hint: JsonFieldHint): string {
+  if (!hint.replacement) return spec;
+  const parts = spec.split(' | ');
+  const i = parts.indexOf(hint.segment);
+  if (i < 0) return spec;
+  parts[i] = hint.replacement;
+  return parts.join(' | ');
+}
+
 /* ---------- identity health of a source (what the heartbeat already tells us) ---------- */
 export type IdHealth = 'strong' | 'fallback' | 'weak' | 'source';
 export const ID_LABEL: Record<IdHealth, string> = { strong: 'Identified', fallback: 'By sender IP', weak: 'Unreliable', source: 'One per source' };
@@ -191,7 +223,22 @@ function discoverSpecs(samples: Sample[]): Set<string> {
   for (const s of samples) {
     for (const [k, v] of Object.entries(s.fields)) if (typeof v === 'string' || typeof v === 'number') specs.add(`field:${k}`);
     for (const m of s.raw.matchAll(/(?:^|[\s,;|])([A-Za-z_][\w.]{1,40})=/g)) if (HOSTY.test(m[1])) specs.add(`kv:${m[1]}`);
-    if (s.raw.charAt(0) === '{') { try { for (const k of Object.keys(JSON.parse(s.raw))) if (HOSTY.test(k)) specs.add(`json:${k}`); } catch { /* not JSON */ } }
+    if (s.raw.charAt(0) === '{') {
+      try {
+        const obj = JSON.parse(s.raw);
+        for (const k of Object.keys(obj)) if (HOSTY.test(k)) specs.add(`json:${k}`);
+        // Nested paths a.b, at most 40 considered per sample.
+        let seen = 0;
+        for (const [k, v] of Object.entries(obj)) {
+          if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+          for (const [k2, v2] of Object.entries(v as Record<string, unknown>)) {
+            if (seen++ >= 40) break;
+            if ((typeof v2 === 'string' || typeof v2 === 'number') && HOSTY.test(k2)) specs.add(`json:${k}.${k2}`);
+          }
+          if (seen >= 40) break;
+        }
+      } catch { /* not JSON */ }
+    }
     const cols = s.raw.split(',');
     if (cols.length >= 6) cols.slice(0, 90).forEach((_, i) => specs.add(`csv:${i}`));
   }

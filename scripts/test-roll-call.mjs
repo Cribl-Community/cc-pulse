@@ -78,7 +78,17 @@ t('maintenance rows are not expected nor missing in the totals', () => /is_exp =
 t('today\'s scan uses the same three maintenance windows', () => K.entityQuery({ ...base('daily'), rollup: 'off' }).includes('mw_key = case(mw_sc == "3", strcat("i:", worker_group, "|", input), mw_sc == "2", strcat("g:", worker_group), "*")'));
 
 t('fields', () => ['n_expected', 'n_reporting', 'n_missing', 'missing_list', 'signal_list', 'computed_at = now()'].every((f) => q.includes(f)));
-t('missing first', () => /\| sort by iff\(state == "missing", 0, 1\) asc/.test(q));
+t('spec 077 D3: no sort (Cribl keeps 10,000 rows of a sort silently)', () => !/\| sort by/.test(q));
+// Spec 077: the reader that carries the notification.
+t('reader cron: minute+15, six hours after the roll call', () => K.rollCallNotifyCron({ hour: 7, minute: 0 }) === '15 8,9,10,11,12,13 * * *');
+t('reader cron wraps past midnight and past :59', () => K.rollCallNotifyCron({ hour: 21, minute: 50 }) === '5 23,0,1,2,3,4 * * *');
+t('reader query: no summarize/eventstats, leftanti on its own runs, one row, template columns first', () => {
+  const r = K.rollCallNotifyQuery();
+  return !/summarize|eventstats|\| sort/.test(r) && r.includes('join kind=leftanti (dataset="$vt_results" | where jobName == "pulse_roll_call_notify"')
+    && r.includes('| take 1') && r.trimEnd().endsWith('| project n_reporting, n_expected, n_missing, missing_list, signal_list, computed_at')
+    && r.includes('| where todouble(n_missing) > 0') && !K.rollCallNotifyQuery(true).includes('n_missing) > 0');
+});
+t('reader keeps its runs over the whole window', () => { const x = K.rollCallNotifySearch(base('daily')); return x.keepLastN >= 7 && x.id === 'pulse_roll_call_notify'; });
 t('the missing list is capped (characters, cut at a comma) with "+N more", no array_* functions', () => /extract\(@'\^\(\.\{0,\d+\}\),'/.test(q) && q.includes(' more') && !/array_|strcat_array|pack_array/.test(q));
 t('no rollup dataset', () => !/rollup/.test(K.rollCallQuery(base('daily', { rollup: 'auto' }))) && !/rollup/.test(K.rollCallQuery(base('standard', { rollup: 'auto' }))));
 t('message template', () => K.ROLL_CALL_MESSAGE.startsWith('Pulse roll call: {{resultSet[0].n_reporting}} of {{resultSet[0].n_expected}} senders reporting. Missing ({{resultSet[0].n_missing}}): ')

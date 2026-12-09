@@ -6,7 +6,7 @@ import { keyCountQuery, lookbackSeconds } from '../lib/kql';
 import { setOverrides } from '../lib/deploy';
 import { describeRule } from '../lib/identity';
 import { formatClock, formatTs } from '../lib/timefmt';
-import { SETTLE_S, countSummary, keyChangeStatus, oldNames, oldNameOverrides, type KeyChange, type KeyRow, type RollCallAt } from '../lib/keyChange';
+import { SETTLE_S, afterCountText, splitAtChange, countSummary, keyChangeStatus, oldNames, oldNameOverrides, type KeyChange, type KeyRow, type RollCallAt } from '../lib/keyChange';
 import type { SearchLoad } from '../lib/cadence';
 import type { Tz } from '../lib/timefmt';
 
@@ -20,11 +20,13 @@ export type KeyChangeNoticeProps = {
   onRetired?: () => void;
   /** Called with the Count now rows, so the sources table can show them until Pulse's own count catches up. */
   onCounted?: (rows: KeyRow[]) => void;
+  /** Count now rows saved before a reload; they seed the rows. */
+  savedRows?: KeyRow[];
 };
 
 /** Spec 074: what a sender key change means for the count, and a Count now that never runs by itself.
  *  The result stays in memory (never KV). */
-export function KeyChangeNotice({ change, sourceName, stateAsOf, load, rollCall, tz, shownN, group, onOpen, onRetired, onCounted }: KeyChangeNoticeProps) {
+export function KeyChangeNotice({ change, sourceName, stateAsOf, load, rollCall, tz, shownN, group, onOpen, onRetired, onCounted, savedRows }: KeyChangeNoticeProps) {
   const { settings, demo, fleet, applyOverride } = usePulse();
   const [open, setOpen] = useState(false);
   const [ticked, setTicked] = useState<string[]>([]);
@@ -33,7 +35,7 @@ export function KeyChangeNotice({ change, sourceName, stateAsOf, load, rollCall,
   const [retired, setRetired] = useState<number | undefined>();
   // Retired here: a name only Count now saw is not a row applyOverride can mark muted.
   const [retiredNames, setRetiredNames] = useState<string[]>([]);
-  const [rows, setRows] = useState<KeyRow[] | undefined>();
+  const [rows, setRows] = useState<KeyRow[] | undefined>(savedRows);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const nowS = Math.floor(Date.now() / 1000);
@@ -75,6 +77,8 @@ export function KeyChangeNotice({ change, sourceName, stateAsOf, load, rollCall,
   // A name already muted (retired here, or by hand) is not offered again.
   const muted = new Set(mine.filter((e) => e.state === 'muted').map((e) => e.asset));
   const old = oldNames(snapshot, change, nowS, rows).filter((o) => !muted.has(o.asset) && !retiredNames.includes(o.asset));
+  const lookbackForSplit = lookbackSeconds(settings.learning.LOOKBACK);
+  const countedSplit = status.phase === 'counted' ? splitAtChange(snapshot, change, lookbackForSplit, nowS) : undefined;
   const sure = old.filter((o) => o.ticked).length;
   const lookbackS = lookbackSeconds(settings.learning.LOOKBACK);
   // A snapshot from before the change can hold a last_seen up to a period older than the name's last heartbeat, which
@@ -110,7 +114,7 @@ export function KeyChangeNotice({ change, sourceName, stateAsOf, load, rollCall,
         {onOpen && <Button variant="secondary" onClick={onOpen}>Open</Button>}
       </div>
       {error && <Alert appearance="danger">{error}</Alert>}
-      {rows && <div><Text>{countSummary(rows, shownN, change, tz)}</Text></div>}
+      {(rows || countedSplit) && <div><Text>{countedSplit ? afterCountText(countedSplit, change, tz) : countSummary(rows ?? [], shownN, change, tz)}</Text></div>}
       {/* Only names found by a rule outside the new key are sure to stop; the others may just send rarely, so they
           are offered unticked in the modal but not announced. */}
       {sure > 0 && (

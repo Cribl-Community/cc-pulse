@@ -63,11 +63,17 @@ t('daily: roll call saved search, tz', !!rc && rc.body.schedule.tz === 'Europe/P
 // Spec 035 ID rule: the first target keeps pulse_roll_call_notification, the others get __<targetId>.
 const notes = d.calls.filter((c) => c.method !== 'GET' && c.body?.id?.startsWith('pulse_roll_call_notification'));
 t('daily: two roll call notifications', notes.length === 2 && notes.map((c) => c.body.id).sort().join() === 'pulse_roll_call_notification,pulse_roll_call_notification__b');
-t('daily: single target, no results, n_missing > 0', notes.every((c) => c.body.targets.length === 1 && c.body.targetConfigs[0].conf.includeResults === false && c.body.conf.customValue === 'n_missing > 0'));
+t('daily: single target, no results, on the reader (spec 077)', notes.every((c) => c.body.targets.length === 1 && c.body.targetConfigs[0].conf.includeResults === false
+  && c.body.conf.savedQueryId === 'pulse_roll_call_notify' && c.body.conf.triggerType === 'resultsCount' && c.body.conf.customValue === undefined));
+const reader = d.calls.find((c) => c.method !== 'GET' && c.body?.id === 'pulse_roll_call_notify');
+t('daily: the reader is written before the notifications, n_missing > 0 in its query', !!reader && d.calls.indexOf(reader) < d.calls.indexOf(notes[0])
+  && reader.body.query.includes('| where todouble(n_missing) > 0') && reader.body.schedule.enabled === true && !/summarize|eventstats/.test(reader.body.query));
+t('daily: the roll call itself carries no notification', !d.calls.some((c) => c.method !== 'GET' && /\/notifications/.test(c.u) && c.body?.conf?.savedQueryId === 'pulse_roll_call'));
 t('daily: no other notifications', !d.calls.some((c) => /\/notifications/.test(c.u) && c.method !== 'GET' && !c.body.id.startsWith('pulse_roll_call_')));
 const ac = await runAll(mk('daily', ['a'], { allClear: true }), IDS);
 const an = ac.calls.find((c) => c.body?.id === 'pulse_roll_call_notification');
-t('allClear fires every run', an.body.conf.customValue === 'true');
+const ar = ac.calls.find((c) => c.method !== 'GET' && c.body?.id === 'pulse_roll_call_notify');
+t('allClear fires every run (no n_missing filter on the reader)', an.body.conf.customValue === undefined && !ar.body.query.includes('n_missing) > 0'));
 
 // Off and absent: no request, and no step when the context lists what exists
 const none = await runAll(mk('daily', ['a']), []);
@@ -149,7 +155,7 @@ t('daily: route searches not re-created or updated with a schedule on', !eco.cal
 t('daily: unrelated search untouched', !eco.calls.some((c) => c.method !== 'GET' && /user_search/.test(c.u)));
 t('daily: no DELETE with route searches', !eco.calls.some((c) => c.method === 'DELETE'));
 const scheduled = [...eco.store.values()].filter((x) => x.id.startsWith('pulse_') && x.schedule?.enabled !== false).map((x) => x.id);
-t('daily: one scheduled Pulse search left (pulse_roll_call)', scheduled.join() === 'pulse_roll_call');
+t('daily: the roll call and its reader are the only scheduled Pulse searches', scheduled.sort().join() === 'pulse_roll_call,pulse_roll_call_notify');
 const onlyChild = D.alertsPlan(mk('daily', ['a']), true, { nowS: 0, existing: ['pulse_route_r1_missing'] }, []);
 t('daily: parent absent, its route search present (context): disable step kept', onlyChild.some((x) => x.id === 'pulse_alert_missing' && /^Disable/.test(x.title))
   && onlyChild.some((x) => x.id === 'pulse_alert_source_down' && /^Disable/.test(x.title)));

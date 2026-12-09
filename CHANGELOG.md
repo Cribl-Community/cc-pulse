@@ -3,6 +3,82 @@
 All notable Pulse changes are documented here. The public repository and the
 GitHub Release for each version carry the matching section.
 
+## [0.2.37] - 2026-12-09
+
+### Fixed
+
+- **The once-a-day count completes and keeps its results.** Cribl Search marked the daily count as failed because
+  its notification sat on it, and a failed job keeps no results. Every page stayed empty after a reload, and the daily
+  notification was never sent. The notification now comes from a small search, `pulse_roll_call_notify`, that reads
+  the newest count and sends it once, every hour for six hours after it. Deploy Search from Setup to apply it.
+- **More than 10,000 rows on the once-a-day load.** The daily count no longer sorts its rows, which kept only the
+  first 10,000.
+
+### Changed
+
+- **Economy · once a day is for fleets of up to 5,000 to 10,000 senders.** Its one search reads a day of heartbeats at
+  once: 5,000 senders took about 5 minutes, and 20,000 ran out of Search time and failed. Use Every hour or Every 15
+  minutes on a larger fleet. The load picker and the docs say so.
+
+## [0.2.36] - 2026-12-09
+
+### Changed
+
+- **Only the new senders are counted after a key change.** Once a sender key change is counted, the Identity table
+  counts only the senders seen since the change, and shows a *+N old names* line for the names from before it. The
+  notice under the source gives the same count as its row.
+- **Waiting rows are greyed out.** A row waiting for its sender count is greyed out until Pulse counts it.
+- **Warning before a second key change.** The Key Advisor warns before it applies another sender key while a previous
+  key change is still waiting for its count.
+- **Why the daily count is missing.** On the Identity page, the line for a missing daily count says why: the roll call
+  failed, ran and found no senders, or is still running.
+
+## [0.2.35] - 2026-12-09
+
+### Fixed
+
+- **The automatic reload happens once inside Cribl.** In 0.2.34 it could repeat without end while a file kept
+  failing, because the mark that stops it did not survive a reload in the app frame. It now lives in the frame's
+  name, and a page opened by any reload (Pulse's own, F5 or the Reload button) never reloads by itself. Pulse
+  reloads by itself at most once, only when first opened, then shows the notice.
+
+## [0.2.34] - 2026-12-09
+
+### Fixed
+
+- **Pulse says why it could not start.** When one of its own files does not load, Pulse asks for it again and shows
+  what came back: the HTTP status and type, the `Via` header and the title of a proxy's block page. It says whether
+  the request was dropped, the page came from an older version, a proxy or web filter answered in its place, the
+  server refused the file, or the connection was cut. If a network that inspects traffic is the cause, ask your
+  network team to exempt your Cribl host from inspection.
+- **Reload works like Ctrl+Shift+R.** Asking again bypasses the browser cache and replaces a bad copy kept there.
+  The notice also says to use Ctrl+Shift+R (Cmd+Shift+R on a Mac) if the problem comes back.
+- **One automatic reload.** When it can help, Pulse reloads once by itself: after a dropped request, a bad cached
+  copy, an older page, a refusal or a cut connection. It does not reload on a block page, which would not change. A
+  second failure within a minute shows the notice and says Pulse already reloaded once.
+
+## [0.2.33] - 2026-12-09
+
+### Changed
+
+- **Every sender key rule has an example.** The **Key rule** field shows the examples while it is empty or `auto`,
+  the *When the host field is missing* card adds `json:observer.hostname`, and the sender names guide has a
+  *Key rule syntax* table.
+- **Nested JSON suggestions.** The Key Advisor suggests nested JSON paths, such as `json:observer.hostname`, when the
+  last part of the path names a host.
+- **The 'use field:' hint.** When a `json:` rule finds no sender but Cribl has already parsed the JSON into fields,
+  the Key Advisor says so and offers a **Use field:** button. It changes the rule only when you choose it. When the
+  raw events are not JSON, it says that instead.
+- **Count now is kept across a reload.** The senders it counted still show on the source until Pulse counts them
+  itself.
+- **Names from before the change.** After a sender key change, and before Count now, the *Found by* and *Sender
+  names* cells say the names are from before the change, with the time Pulse counts again or a prompt to use
+  Count now.
+- **Economy says when the gap ends.** Before the first daily count, the Identity page says when Pulse counts the
+  senders, for example *at 07:00 Europe/Paris*.
+- **Changed sources during the gap.** The Identity page still lists the sources whose sender key changed, with the
+  Key rule, the change and Count now. Their sender counts read *Not counted yet* until counted.
+
 ## [0.2.32] - 2026-12-08
 
 ### Fixed

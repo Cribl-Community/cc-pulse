@@ -12,7 +12,15 @@ const SEARCH = '/m/default_search';
 export const JOBS_LIMIT = 100;
 export const JOBS_MAX_PAGES = 5;
 
-type Job = { correlationId: string; status: string; timeCreated: number };
+/** error: the job's failure text, when the jobs response carries one (same fields the diagnostics bundle reads). */
+type Job = { correlationId: string; status: string; timeCreated: number; error?: string };
+
+/** The first non-empty error string a search job row carries: error, errorMessage, stats.error, statusMessage. */
+export function jobError(j: Record<string, unknown>): string | undefined {
+  const stats = j.stats && typeof j.stats === 'object' ? (j.stats as Record<string, unknown>) : {};
+  const err = [j.error, j.errorMessage, stats.error, j.statusMessage].find((x) => typeof x === 'string' && x);
+  return typeof err === 'string' ? err : undefined;
+}
 /** A GET reader: `api` by default; the diagnostics bundle (spec 061) passes a memoized one so shared reads go out once. */
 export type Get = <T = unknown>(path: string) => Promise<T>;
 
@@ -34,7 +42,9 @@ export async function listScheduledJobs(get: Get = api): Promise<Job[]> {
     const rows = items(r);
     for (const j of rows) {
       const cid = String(j.correlationId ?? '');
-      if (cid.startsWith('pulse_')) out.push({ correlationId: cid, status: String(j.status ?? ''), timeCreated: Number(j.timeCreated ?? 0) });
+      if (!cid.startsWith('pulse_')) continue;
+      const error = jobError(j);
+      out.push({ correlationId: cid, status: String(j.status ?? ''), timeCreated: Number(j.timeCreated ?? 0), ...(error ? { error } : {}) });
     }
     if (rows.length < JOBS_LIMIT) break;
   }

@@ -69,6 +69,7 @@ const noComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/(^|[\s;{}
 const offenders = [];
 for (const f of files) {
   if (relative(root, f) === 'src/lib/cadence.ts') continue; // R1: the one place LOAD_LABEL spells the load names
+  if (relative(root, f) === 'src/lib/snapshot.ts') continue; // spec 075 D6: dailyGapText is contract text naming Economy, and snapshot.ts has no imports to reach LOAD_LABEL
   const code = noComments(readFileSync(f, 'utf8'));
   code.split('\n').forEach((line, i) => { if (/\b(Standard|Hourly|Economy)\b/.test(line)) offenders.push(`${relative(root, f)}:${i + 1}: ${line.trim().slice(0, 100)}`); });
 }

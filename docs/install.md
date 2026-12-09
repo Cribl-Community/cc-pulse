@@ -45,7 +45,7 @@ Every setting has a safe default, so Pulse deploys with no configuration. The se
 
 **Search load** (Settings → Setup → Search) sets how often Cribl Search runs Pulse's saved searches. Four loads exist, lightest first:
 
-* **Economy · once a day** runs one roll call a day, at the time and in the time zone you choose. It sends no incident alerts.
+* **Economy · once a day** runs one roll call a day, at the time and in the time zone you choose. It sends no incident alerts. It suits fleets of up to 5,000 to 10,000 senders: its one search reads a day of heartbeats at once, and on a larger fleet it can run out of Search time and fail. Use Every hour or Every 15 minutes there.
 * **Every hour** runs 145 searches a day and alerts about 90 min after a sender goes silent.
 * **Every 15 minutes (recommended)** runs 600 searches a day and alerts about 27 min after.
 * **Every 5 minutes (experimental)** runs about 3× the searches of every 15 minutes and alerts about 11 min after. It sits under *Advanced*, and it is meant for short tests on a small fleet.

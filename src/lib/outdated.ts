@@ -1,6 +1,6 @@
 // Spec 043 §1: the Search card's "<k> searches outdated" counts classify's upgrade, edited and missing rows
 // (not the 038 `extra && exists` count, which only saw another load's searches). Pure.
-import { ROLL_CALL_MESSAGE, savedSearches } from './kql';
+import { ROLL_CALL_MESSAGE, rollCallNotifySearch, savedSearches } from './kql';
 import { classify, hashOf, type DriftObject, type DriftRow, type DriftStatus, type SearchManifest } from './drift';
 import { derivedBuilders, overridesTable, savedBodyFor, type Override } from './deploy';
 import { inventoryTable, namesTable, type ClassRule, type Clusters, type Inventory } from './inventory';
@@ -71,6 +71,12 @@ export function desiredDerived(s: AppSettings, manifest: Manifest | null, target
   const { routeSearches, defaultSearches } = derivedBuilders(base);
   const out = new Map<string, DriftObject>();
   for (const d of savedSearches(base)) {
+    // Spec 077: Economy's roll call notifies from its reader, written in the roll-call step.
+    if (d.id === 'pulse_roll_call' && d.enabled !== false) {
+      const x = rollCallNotifySearch(base);
+      out.set(x.id, { kind: 'saved', id: x.id, body: savedBodyFor(base, x, enabled) });
+      continue;
+    }
     if (d.enabled === false || !d.notify || d.id === 'pulse_roll_call') continue;
     const all = notificationsFor(d, routes, { targets: base.notify.targets, email: base.notify.email, events: evs }, { targetTypes, origin: link.origin, base: link.base });
     const defs = [...defaultSearches(d, all.filter((n) => !n.id.startsWith(`${d.id}_route_`))).searches,

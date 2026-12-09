@@ -2,7 +2,7 @@
 import { kvPut } from './api';
 import { apiBase } from './host';
 import { cadenceOf, freshS, type SearchLoad } from './cadence';
-import { formatClock, type Tz } from './timefmt';
+import { formatClock, formatTs, type Tz } from './timefmt';
 import { chainOf, describeRule } from './identity';
 import type { Override } from './deploy';
 
@@ -152,10 +152,96 @@ export function oldNameOverrides(names: KeyRow[], change: KeyChange, lookbackS: 
 /** What the sources table shows for a changed source after Count now, until Pulse's own count catches up: the senders
  *  seen since the change settled (the same rows countSummary counts), how they were found, and their names. */
 export function countedView(rows: readonly KeyRow[], change: KeyChange): { n: number; how: string; names: string[]; rows: KeyRow[] } {
-  const live = rows.filter((r) => r.last_seen > change.atS + SETTLE_S).slice().sort((a, b) => a.asset.localeCompare(b.asset));
+  return viewOf(rows.filter((r) => r.last_seen > change.atS + SETTLE_S));
+}
+function viewOf(rows: readonly KeyRow[]): { n: number; how: string; names: string[]; rows: KeyRow[] } {
+  const live = rows.slice().sort((a, b) => a.asset.localeCompare(b.asset));
   const by: Record<string, number> = {};
   live.forEach((r) => { by[r.key_src] = (by[r.key_src] ?? 0) + 1; });
   const rules = Object.entries(by).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
   const how = rules.map(([k, n]) => `${describeRule(k)}${rules.length > 1 ? ` (${n})` : ''}`).join(', ');
   return { n: live.length, how, names: live.map((r) => r.asset), rows: live };
+}
+
+/** D1: countedView(list, change) plus the names that stopped at the change.
+ *  With nowS, a name last seen before the change whose lookback has already passed (last_seen + lookbackS ≤ nowS) is
+ *  not an old name: the daily roll call carries a missing sender forward with its original last_seen, so it is a
+ *  missing sender still in the count. It stays in n, rows, names and how, and the split ends by itself once every
+ *  old name has left the lookback. */
+export type ChangeSplit = { n: number; how: string; names: string[]; rows: KeyRow[]; oldN: number; untilS: number };
+export function splitAtChange(list: KeyRow[], change: KeyChange, lookbackS: number, nowS?: number): ChangeSplit | undefined {
+  const settled = change.atS + SETTLE_S;
+  const newest = new Map<string, KeyRow>();
+  for (const r of list) {
+    const had = newest.get(r.asset);
+    if (had === undefined || Number(r.last_seen) > Number(had.last_seen)) newest.set(r.asset, r);
+  }
+  const before = [...newest.values()].filter((r) => Number(r.last_seen) <= settled);
+  const inLookback = (r: KeyRow) => nowS === undefined || Number(r.last_seen) + lookbackS > nowS;
+  const old = before.filter(inLookback).map((r) => Number(r.last_seen));
+  if (!old.length) return undefined;
+  const carried = before.filter((r) => !inLookback(r)).map((r) => ({ asset: r.asset, key_src: r.key_src, last_seen: r.last_seen }));
+  const live = viewOf([...list.filter((r) => r.last_seen > settled), ...carried]);
+  return { ...live, oldN: old.length, untilS: Math.max(...old) + lookbackS };
+}
+export function oldNamesLine(split: ChangeSplit, change: KeyChange, tz: Tz): string {
+  return `+${split.oldN} old ${split.oldN === 1 ? 'name' : 'names'} from before ${formatClock(change.atS, tz)}, in the count until ${formatTs(split.untilS, tz).slice(0, 16)}.`;
+}
+export function afterCountText(split: ChangeSplit, change: KeyChange, tz: Tz): string {
+  return `${split.n} ${split.n === 1 ? 'sender' : 'senders'} since ${formatClock(change.atS, tz)}${split.how ? `, found by ${split.how}` : ''}. The table counts only these.`;
+}
+export function pendingChangeText(change: KeyChange, status: KeyChangeStatus, tz: Tz): string {
+  if (status.phase === 'counted') return '';
+  const head = `You changed this key at ${formatClock(change.atS, tz)} to ${change.spec}.`;
+  const tail = 'Applying another key now restarts the wait.';
+  if (status.phase === 'late') return `${head} It is not counted yet: use Count now to see what it finds. ${tail}`;
+  return `${head} Pulse counts it about ${formatClock(status.etaS, tz)}. ${tail}`;
+}
+
+/** Count now rows kept across a reload (spec 075). */
+export const KEY_COUNT_CAP = 1000;
+export type SavedCount = { atS: number; countedAtS: number; rows: KeyRow[] };
+export const keyCountPath = (group: string): string => `keycounts/${group}`;
+
+/** A missing key is {}; any other failed read throws, so saveKeyCount never overwrites data it could not read. */
+export async function loadKeyCounts(group: string): Promise<Record<string, SavedCount>> {
+  const res = await fetch(`${apiBase()}/kvstore/${keyCountPath(group)}`);
+  if (res.status === 404) return {};
+  if (!res.ok) throw new Error(`Saved counts for ${group} did not load (${res.status})`);
+  let v: unknown = await res.text();
+  for (let i = 0; i < 3 && typeof v === 'string'; i++) { try { v = JSON.parse(v); } catch { break; } }
+  const env = v as { items?: { value?: unknown }[] } | null;
+  if (env && Array.isArray(env.items)) v = env.items[0]?.value;
+  if (typeof v === 'string') { try { v = JSON.parse(v); } catch { /* raw */ } }
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, SavedCount>) : {};
+}
+
+export async function saveKeyCount(group: string, input: string, count: SavedCount): Promise<Record<string, SavedCount>> {
+  const stored = await loadKeyCounts(group);
+  const merged = { ...stored, [input]: count };
+  await kvPut(keyCountPath(group), merged);
+  return merged;
+}
+export function packCount(rows: KeyRow[], change: KeyChange, countedAtS: number): SavedCount | undefined {
+  if (rows.length > KEY_COUNT_CAP) return undefined;
+  return { atS: change.atS, countedAtS, rows: rows.map((r) => ({ asset: r.asset, key_src: r.key_src, last_seen: r.last_seen })) };
+}
+export function savedCountFor(saved: SavedCount | undefined, change: KeyChange | undefined, counted: boolean): KeyRow[] | undefined {
+  if (!saved || !change || counted || saved.atS !== change.atS) return undefined;
+  return saved.rows;
+}
+export function beforeChangeText(status: KeyChangeStatus, tz: Tz): string {
+  if (status.phase === 'waiting') return `Before the change. Pulse counts again about ${formatClock(status.etaS, tz)}.`;
+  if (status.phase === 'late') return 'Before the change. Use Count now.';
+  return '';
+}
+export function gapSources(fleetIds: ReadonlySet<string>, changes: Record<string, Record<string, KeyChange>>): { group: string; input: string }[] {
+  const out: { group: string; input: string }[] = [];
+  for (const group of Object.keys(changes)) {
+    for (const input of Object.keys(changes[group] ?? {})) {
+      if (!fleetIds.has(`${group}|${input}`)) out.push({ group, input });
+    }
+  }
+  const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+  return out.sort((a, b) => cmp(a.group, b.group) || cmp(a.input, b.input));
 }

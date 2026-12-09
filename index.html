@@ -34,7 +34,80 @@
           }
           return true;
         }
-        function show(what) {
+        // The browser's error event says only that a file failed, not why. Asking for it once more tells a dropped
+        // request (it downloads now) from an older page (404), a proxy's block page (HTML in place of the script),
+        // a refusal (other HTTP status) and a cut connection (no answer), so a customer's screenshot names the cause
+        // (2026-12-09: state-….js on a corporate network). cache: 'reload' sends no-cache to any proxy on the way and
+        // replaces the browser's stored copy, so Reload then works like Ctrl+Shift+R for this file: a bad copy kept by
+        // a cache is what a hard reload fixes and a normal one does not. The path is made relative to the page, as packFile.ts
+        // fetches ./cribl-pulse.crbl, so the platform's fetch never mistakes it for an external domain.
+        function rel(url) {
+          var dir = location.href.split(/[?#]/)[0].replace(/[^/]*$/, '');
+          return url.indexOf(dir) === 0 ? './' + url.slice(dir.length) : url;
+        }
+        // One automatic reload when it can help (2026-12-09): after a dropped request or a bad cached copy the probe has
+        // just fetched the file afresh, an older page gets the current index.html, and a refusal or a cut connection may
+        // have been brief. A block page the probe saw live will not change, so it is left to the user.
+        // The guard against a loop must survive a reload inside Cribl's sandboxed frame. history.state did not (0.2.34:
+        // a state-….js blocked in DevTools reloaded the frame without end): the platform takes over history in the frame.
+        // Two guards now, either one stops a loop. The frame's window.name holds the time of the automatic reload (a
+        // reload and a new src keep it; it is not storage), and a document opened by any reload (Pulse's own, F5, the
+        // Reload button) never reloads by itself. So the automatic reload happens only on a fresh open.
+        var MARK = /\s*pulseBootRetry:(\d+)/, RETRY_WITHIN_MS = 60000;
+        function frameName() { try { return String(window.name || ''); } catch (e) { return ''; } }
+        function markedAt() { var m = MARK.exec(frameName()); return m ? Number(m[1]) : 0; }
+        function navType() { try { var n = performance.getEntriesByType('navigation')[0]; return n ? n.type : ''; } catch (e) { return ''; } }
+        var ownRetry = markedAt() > 0 && Date.now() - markedAt() < RETRY_WITHIN_MS;
+        var retried = ownRetry || navType() === 'reload';
+        function reloadOnce() {
+          var at = Date.now();
+          try { var base = frameName().replace(MARK, ''); window.name = (base ? base + ' ' : '') + 'pulseBootRetry:' + at; } catch (e) { return false; }
+          if (markedAt() !== at) return false; // the mark did not hold: no automatic reload without a guard
+          location.reload();
+          return true;
+        }
+        // Once Pulse has started, the frame gets its own name back.
+        if (MARK.test(frameName())) {
+          document.addEventListener('DOMContentLoaded', function () {
+            var r = document.getElementById('root');
+            if (!r || !window.MutationObserver) return;
+            var mo = new MutationObserver(function () {
+              if (shown || notStarted()) return;
+              mo.disconnect();
+              try { window.name = frameName().replace(MARK, ''); } catch (e) { /* keep it: it expires after a minute */ }
+            });
+            mo.observe(r, { childList: true });
+          });
+        }
+        function probe(url, out, done) {
+          if (!/^https?:/.test(url) || !window.fetch) return done(null);
+          out.textContent = 'Asking for the file again…';
+          var host = location.host;
+          var letThrough = ' If it keeps failing, ask your network team to let ' + host + ' through without inspection.';
+          var ctl = window.AbortController ? new AbortController() : null;
+          var timer = setTimeout(function () { if (ctl) ctl.abort(); }, 10000);
+          fetch(rel(url), { cache: 'reload', signal: ctl ? ctl.signal : undefined }).then(function (res) {
+            var type = (res.headers.get('content-type') || '').split(';')[0].trim();
+            var via = res.headers.get('via');
+            var got = 'Asked again: HTTP ' + res.status + (type ? ', ' + type : '') + (via ? ', via ' + via : '');
+            var js = /javascript|ecmascript/i.test(type), html = /html/i.test(type);
+            if (res.ok && js) return { text: got + '. It downloads now, so the first request was dropped on the way. Reload.', retry: true };
+            if (res.status === 404) return { text: got + '. This file is not in the installed Pulse, so the page came from an older version. Reload.', retry: true };
+            return (html ? res.text() : Promise.resolve('')).then(function (body) {
+              var t = /<title[^>]*>([^<]{1,100})/i.exec(body);
+              var title = t ? ' "' + t[1].trim() + '"' : '';
+              if (res.ok || html) {
+                return { text: got + title + '. Something between this browser and Cribl answered with ' + (html ? 'a web page' : 'something other than a script') +
+                  ' in place of Pulse\'s file: usually a proxy or web filter that inspects traffic.' + letThrough, retry: false };
+              }
+              return { text: got + '. The server or a proxy on the way refused the file. Reload.' + letThrough, retry: true };
+            });
+          }).catch(function (e) {
+            var why = e && e.name === 'AbortError' ? 'no answer within 10 s' : 'no response (' + ((e && e.message) || e) + ')';
+            return { text: 'Asked again: ' + why + '. The connection was cut or held before an answer came back: usually a proxy, firewall or VPN. Reload.' + letThrough, retry: true };
+          }).then(function (r) { clearTimeout(timer); out.textContent = r.text; done(r); });
+        }
+        function show(what, url) {
           if (shown || !notStarted()) return;
           shown = true;
           var r = document.getElementById('root');
@@ -42,10 +115,19 @@
           var box = document.createElement('div'); box.className = 'pulse-boot'; box.setAttribute('role', 'alert');
           var h = document.createElement('strong'); h.textContent = 'Pulse could not start';
           var p = document.createElement('p');
-          p.textContent = 'The network dropped one of its files, or Pulse was upgraded while this page was cached. Reload to get the current version.';
+          p.textContent = 'The network dropped one of its files, or Pulse was upgraded while this page was cached. Reload to get the current version.' +
+            ' If it comes back, reload without the browser cache: ' + (/Mac|iPhone|iPad/.test(navigator.platform) ? 'Cmd+Shift+R' : 'Ctrl+Shift+R') + '.';
           var c = document.createElement('p'); var code = document.createElement('code'); code.textContent = what; c.appendChild(code);
+          var d = document.createElement('p'); d.setAttribute('data-pulse-probe', '');
           var b = document.createElement('button'); b.type = 'button'; b.textContent = 'Reload'; b.onclick = function () { location.reload(); };
-          box.appendChild(h); box.appendChild(p); box.appendChild(c); box.appendChild(b); r.appendChild(box);
+          box.appendChild(h); box.appendChild(p); box.appendChild(c); box.appendChild(d); box.appendChild(b); r.appendChild(box);
+          // data-pulse-probe-done marks the final notice (no automatic reload coming), for tests and screenshots alike.
+          var finish = function (r) {
+            if (r && r.retry && !retried && reloadOnce()) { d.textContent = r.text + ' Reloading once by itself…'; return; }
+            if (ownRetry) d.textContent = (d.textContent ? d.textContent + ' ' : '') + 'Pulse already reloaded once by itself.';
+            d.setAttribute('data-pulse-probe-done', '');
+          };
+          if (url) probe(url, d, finish); else finish(null);
         }
         setTimeout(function () {
           if (shown || !notStarted()) return;
@@ -54,8 +136,8 @@
         }, 15000);
         window.addEventListener('error', function (e) {
           var t = e.target;
-          if (t && t !== window && t.tagName === 'SCRIPT') return show('did not load: ' + (t.src || 'a script'));
-          if (t && t !== window && t.tagName === 'LINK' && t.rel === 'modulepreload') return show('did not load: ' + t.href);
+          if (t && t !== window && t.tagName === 'SCRIPT') return show('did not load: ' + (t.src || 'a script'), t.src);
+          if (t && t !== window && t.tagName === 'LINK' && t.rel === 'modulepreload') return show('did not load: ' + t.href, t.href);
           if (t === window || !t) show(String(e.message || 'Script error'));
         }, true);
       })();

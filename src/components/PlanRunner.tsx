@@ -8,7 +8,7 @@ type Confirm = null | 'apply' | 'restart';
 
 /** Shows a plan as numbered steps; nothing runs until "Apply plan" is confirmed. When a step fails the plan stops
  *  there, and the user can retry the step, skip it and carry on, or restart the whole plan (spec 016). */
-export function PlanRunner({ title, steps, onDone }: { title: string; steps: Step[]; onDone?: () => void }) {
+export function PlanRunner({ title, steps, onDone, warning }: { title: string; steps: Step[]; onDone?: () => void; warning?: string }) {
   const [status, setStatus] = useState<PlanState>({});
   const [confirm, setConfirm] = useState<Confirm>(null);
   // Spec 043 §6: Skip on a skippable step (the rollup backfill), pending or running. One per run.
@@ -82,6 +82,7 @@ export function PlanRunner({ title, steps, onDone }: { title: string; steps: Ste
       </Card.Content>
       <Modal isOpen={confirm !== null} title={confirm === 'restart' ? 'Restart this plan?' : 'Apply this plan?'} confirmButtonText={confirm === 'restart' ? 'Restart' : 'Apply'}
         onConfirm={onConfirm} onClose={() => setConfirm(null)}>
+        {warning ? <Alert appearance="warning">{warning}</Alert> : null}
         <Text>{`${confirm === 'restart' ? 'All steps run again from step 1. Steps that already succeeded are re-applied (they are safe to repeat). ' : ''}${steps.length} step(s) will change Cribl configuration: ${steps.map((s) => s.title).join(' · ')}. Route and saved-search changes overwrite the existing Pulse objects.`}</Text>
       </Modal>
     </Card>

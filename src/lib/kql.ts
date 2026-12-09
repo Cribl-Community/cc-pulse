@@ -636,9 +636,55 @@ ${carriedFold}
 | extend signal_list = trim_end(@'[, ]+', strcat(iff(n_delayed > 0, strcat(tostring(n_delayed), " delayed, "), ""),
     iff(n_skew > 0, strcat(tostring(n_skew), " clock ahead, "), ""), iff(n_low > 0, strcat(tostring(n_low), " low volume, "), "")))
 | extend computed_at = now()
-| project-away is_exp, is_rep, is_miss, is_del, is_skew, is_low, missing_asset, n_delayed, n_skew, n_low, missing_names, missing_all, missing_cut, n_names, n_shown
-| sort by iff(state == "missing", 0, 1) asc, silent_min desc`;
+| project-away is_exp, is_rep, is_miss, is_del, is_skew, is_low, missing_asset, n_delayed, n_skew, n_low, missing_names, missing_all, missing_cut, n_names, n_shown`;
+  // Spec 077 D3: no trailing sort. Cribl's `sort` keeps 10,000 rows silently ("applying implicit topN to sort"), so
+  // a fleet past 10k senders lost rows from the snapshot. Nothing needs the order: the app sorts, the totals are
+  // eventstats over every row, and the notification (on the reader below) carries no result rows.
 };
+
+/* ---------- spec 077: the roll call's notification moves onto a thin reader ---------- */
+/** The reader that carries the roll-call notification. The roll call itself carries none: Cribl Search marks a
+ *  scheduled job `failed` when a notification sits on a search whose summarize/eventstats emit preview signals
+ *  ("Signal event received in notify pipeline function, which cannot handle previews", SEARCH-10203), and a failed
+ *  job keeps no $vt_results, so Economy never had a snapshot (org, 2026-12-09). The other loads already notify from
+ *  thin $vt_results readers (spec 029), which complete. */
+export const ROLL_CALL_NOTIFY = 'pulse_roll_call_notify';
+/** Hours after the roll call the reader runs (one run per hour). The scheduler started the 07:00 roll call at 07:53
+ *  on 2026-12-09, so one run an hour later is not enough. */
+export const ROLL_CALL_NOTIFY_HOURS = 6;
+/** A roll-call run older than this is never sent: a run missed for the whole window is dropped, not sent a day late. */
+export const ROLL_CALL_NOTIFY_FRESH_S = (ROLL_CALL_NOTIFY_HOURS + 1) * 3600;
+/** The reader keeps its own runs over the whole window, so the leftanti below always sees the run that sent. */
+export const ROLL_CALL_NOTIFY_KEEP = ROLL_CALL_NOTIFY_HOURS + 2;
+/** The columns the roll-call message reads (resultSet sees only the first 20, spec 057), then computed_at. */
+export const ROLL_CALL_NOTIFY_COLUMNS = ['n_reporting', 'n_expected', 'n_missing', 'missing_list', 'signal_list', 'computed_at'];
+
+/** The reader's cron: minute+15 of the roll call, every hour for ROLL_CALL_NOTIFY_HOURS hours after it (wraps past
+ *  midnight). Same tz as the roll call (savedBodyFor takes it from the cadence). */
+export function rollCallNotifyCron(rollCall: { hour: number; minute?: number } | undefined): string {
+  const h = rollCall?.hour ?? 6;
+  const m0 = (rollCall?.minute ?? 0) + 15;
+  const carry = m0 >= 60 ? 1 : 0;
+  const hours = Array.from({ length: ROLL_CALL_NOTIFY_HOURS }, (_, i) => (h + 1 + i + carry) % 24);
+  return `${m0 % 60} ${hours.join(',')} * * *`;
+}
+
+/** One row of the newest roll-call run this reader has not sent yet: no summarize, no eventstats (no preview signal
+ *  reaches the notify function). The leftanti on its own runs makes each roll-call run send once, whichever hourly
+ *  run sees it first. Without allClear only a run with missing senders gives a row (the notification's condition). */
+export const rollCallNotifyQuery = (allClear = false): string =>
+  `dataset="$vt_results" | where jobName == "pulse_roll_call"
+| where todouble(computed_at) >= now() - ${ROLL_CALL_NOTIFY_FRESH_S}${allClear ? '' : '\n| where todouble(n_missing) > 0'}
+| join kind=leftanti (dataset="$vt_results" | where jobName == "${ROLL_CALL_NOTIFY}" | project computed_at) on computed_at
+| take 1
+| project ${ROLL_CALL_NOTIFY_COLUMNS.join(', ')}`;
+
+/** The reader's saved-search definition (Economy only), in the shape savedBodyFor takes. */
+export const rollCallNotifySearch = (s: AppSettings) => ({
+  id: ROLL_CALL_NOTIFY, desc: 'Pulse roll call notification: sends the newest roll call once (spec 077)',
+  query: rollCallNotifyQuery(!!s.rollCall?.allClear), cron: rollCallNotifyCron(s.rollCall), earliest: `-${ROLL_CALL_NOTIFY_FRESH_S / 3600 + 1}h`, latest: 'now',
+  keepLastN: ROLL_CALL_NOTIFY_KEEP,
+});
 
 /** The roll call notification message (resultSet[0] carries the totals). */
 export const ROLL_CALL_MESSAGE = 'Pulse roll call: {{resultSet[0].n_reporting}} of {{resultSet[0].n_expected}} senders reporting. Missing ({{resultSet[0].n_missing}}): {{resultSet[0].missing_list}}. Signals: {{resultSet[0].signal_list}}.';
@@ -666,6 +712,7 @@ export const savedSearches = (s: AppSettings): SavedSearchDef[] => {
       query: digest(s),
       message: 'Pulse digest: {{resultSet[0].input}} has {{resultSet[0].current}}/{{resultSet[0].expected}} senders reporting. Missing: {{resultSet[0].missing_list}}. Signals: {{resultSet[0].signal_list}}.' },
     ...(normalizeLoad(s.searchLoad) === 'daily' ? [{ id: 'pulse_roll_call' as const, ...sched(c, 'pulse_roll_call'), earliest: rollCallEarliest(s), latest: 'now',
+      // notify: its notifications live on the reader, pulse_roll_call_notify (spec 077), written in the same step.
       notify: true, desc: 'Pulse roll call: who is reporting, who is missing (once a day)', query: rollCallQuery(s), message: ROLL_CALL_MESSAGE }] : []),
   ];
 };

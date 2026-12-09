@@ -10,18 +10,20 @@ import { CaptureError, captureEvents } from '../lib/capture';
 import { keyFor, keyPlan, loadKeys, nextKeys } from '../lib/deploy';
 import { settleKeyLoad, specsIfReady, type KeyLoad } from '../lib/scanKeys';
 import { refusedDisplayName, saveAssetInfo, saveInventory, type AssetInfo, type ClassRule, type Clusters, type Inventory } from '../lib/inventory';
-import { PRESETS, candidates, describeRule, describeSpec, keyVerdict, namesWouldChange, noSamplesText, resolve, rulesFor, samplesFromCapture, scanSamplesFinal, showNoSamplesCopy, sourceIdentity, type Candidate, type KeyVerdict, type Sample } from '../lib/identity';
+import { PRESETS, applyJsonFieldHint, jsonFieldHint, keyRuleHelp, candidates, describeRule, describeSpec, keyVerdict, namesWouldChange, noSamplesText, resolve, rulesFor, samplesFromCapture, scanSamplesFinal, showNoSamplesCopy, sourceIdentity, type Candidate, type KeyVerdict, type Sample } from '../lib/identity';
 import { scanEstimate, scanRenamedTotal, scanSources, scanSummaryLine, type ScanResult } from '../lib/identityScan';
 import { beginScanRows, commitScanRows, noteScanRow, scanRows, staleScanRow, subscribeScanRows } from '../lib/scanKeep';
-import { retiredQuery, samplesQuery } from '../lib/kql';
+import { lookbackSeconds, retiredQuery, samplesQuery } from '../lib/kql';
 import { fmtDur, type Entity } from '../lib/model';
 import { knownSeen, nameConflict, parseNamesCsv, senderLabel, stampLastInput } from '../lib/senderNames';
 import { cols, rowsOf, vis } from '../lib/table';
 import { usePulse } from '../state';
 import { useTimeScope } from '../scopeContext';
 import { KeyChangeNotice } from '../components/KeyChangeNotice';
-import { countedView, keyChangeStatus, loadKeyChanges, oldNames, type KeyChange, type KeyRow } from '../lib/keyChange';
+import { beforeChangeText, countedView, gapSources, keyChangeStatus, loadKeyChanges, loadKeyCounts, oldNames, oldNamesLine, pendingChangeText, splitAtChange, packCount, savedCountFor, saveKeyCount, type KeyChange, type KeyRow, type SavedCount } from '../lib/keyChange';
 import { normalizeLoad } from '../lib/cadence';
+
+const NOT_COUNTED = 'Not counted yet';
 
 type Src = { id: string; group: string; input: string; list: Entity[]; health: ReturnType<typeof sourceIdentity>; how: string };
 
@@ -29,7 +31,7 @@ type Src = { id: string; group: string; input: string; list: Entity[]; health: R
 const ORPHAN_S = 86400;
 
 export function Identity() {
-  const { fleet, demo, loading, error, updatedAt, refresh, setup, rawInventory, setInventory, inventory, clusters, rules, entities, settings } = usePulse();
+  const { fleet, demo, loading, error, updatedAt, refresh, setup, rawInventory, setInventory, inventory, clusters, rules, entities, settings, deployments } = usePulse();
   const [quiet, setQuiet] = useState<{ asset: string; input: string }[]>([]);
   useEffect(() => {
     if (demo || !settings) {
@@ -66,17 +68,34 @@ export function Identity() {
   const [justRetired, setJustRetired] = useState<Set<string>>(() => new Set());
   // Count now rows per source (in memory only): the table shows them until Pulse's own count has the change.
   const [countedRows, setCountedRows] = useState<Record<string, KeyRow[]>>({});
-  const noteCounted = (id: string) => (rows: KeyRow[]) => setCountedRows((cur) => ({ ...cur, [id]: rows }));
+  // Count now rows kept in KV across a reload, per group and source.
+  const [saved, setSaved] = useState<Record<string, Record<string, SavedCount>>>({});
+  const noteCounted = (id: string) => (rows: KeyRow[]) => {
+    setCountedRows((cur) => ({ ...cur, [id]: rows }));
+    const [group = '', input = ''] = id.split('|');
+    const change = changes[group]?.[input];
+    const packed = change && group && !demo ? packCount(rows, change, Math.floor(Date.now() / 1000)) : undefined;
+    if (packed && change && group) {
+      setSaved((cur) => ({ ...cur, [group]: { ...cur[group], [change.input]: packed } }));
+      // A failed save is ignored: the rows still show in memory.
+      try { saveKeyCount(group, change.input, packed).catch(() => undefined); } catch { /* ignored */ }
+    }
+  };
   const keyGen = useRef(0);
-  const groups = useMemo(() => [...new Set(fleet.map((e) => e.group))].sort(), [fleet]);
+  // The fleet is empty in a snapshot gap, so the deployments/<group> records name the groups too.
+  const groups = useMemo(() => [...new Set([...fleet.map((e) => e.group), ...(deployments ?? []).map((d) => d.group)].filter((g): g is string => !!g))].sort(), [fleet, deployments]);
   const stamp = `${demo ? 'demo' : 'live'}|${groups.join(',')}`;
   useEffect(() => {
     let cancelled = false;
     (async () => {
       const out: Record<string, Record<string, KeyChange>> = {};
+      const counts: Record<string, Record<string, SavedCount>> = {};
       if (demo) Object.assign(out, (await import('../lib/demo')).keyChanges());
-      else await Promise.all(groups.map(async (g) => { try { out[g] = await loadKeyChanges(g); } catch { /* a failed read shows no notice */ } }));
-      if (!cancelled) setChanges(out);
+      else await Promise.all(groups.map(async (g) => {
+        try { out[g] = await loadKeyChanges(g); } catch { /* a failed read shows no notice */ }
+        try { counts[g] = await loadKeyCounts(g); } catch { /* no saved counts */ }
+      }));
+      if (!cancelled) { setSaved(counts); setChanges(out); }
     })().catch(() => { if (!cancelled) setChanges({}); });
     return () => { cancelled = true; };
   }, [stamp]); // eslint-disable-line react-hooks/exhaustive-deps -- stamp is demo plus the sorted group list
@@ -110,7 +129,13 @@ export function Identity() {
     const how = Object.entries(by).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k === 'unknown' ? 'pack older than 1.2' : describeRule(k)}${Object.keys(by).length > 1 ? ` (${n})` : ''}`).join(', ');
     return { id, group, input, list, health: sourceIdentity(list.map((e) => ({ asset: e.asset, key_src: e.key_src }))), how };
   }).sort((a, b) => ['weak', 'source', 'fallback', 'strong'].indexOf(a.health.health) - ['weak', 'source', 'fallback', 'strong'].indexOf(b.health.health)), [fleet]);
-  const open = srcs.find((s) => s.id === params.get('source'));
+  // Snapshot gap (D7): no fleet rows, so the changed sources come from keychanges/<group>.
+  const gapSrcs = useMemo<Src[]>(() => !gap || srcs.length ? [] : gapSources(new Set(srcs.map((s) => s.id)), changes).map(({ group, input }) => (
+    { id: `${group}|${input}`, group, input, list: [], health: sourceIdentity([]), how: NOT_COUNTED }
+  )), [gap, srcs, changes]);
+  const inGap = gapSrcs.length > 0;
+  const tableSrcs = inGap ? gapSrcs : srcs;
+  const open = tableSrcs.find((s) => s.id === params.get('source'));
   const highlightScan = params.get('scan') === '1';
   const n = (h: string) => srcs.filter((s) => s.health.health === h).length;
 
@@ -175,24 +200,37 @@ export function Identity() {
   const nowKc = Math.floor(Date.now() / 1000);
   const loadKc = normalizeLoad(settings.searchLoad);
   const rollKc = settings.rollCall;
-  const changed = srcs.flatMap((s) => {
+  const changed = tableSrcs.flatMap((s) => {
     const change = changes[s.group]?.[s.input];
     if (!change) return [];
     const status = keyChangeStatus({ change, stateAsOf: countsAsOf, load: loadKc, rollCall: rollKc, nowS: nowKc, tz: scope.tz });
     const old = oldNames(s.list.map((e) => ({ asset: e.asset, key_src: e.key_src, last_seen: e.last_seen })), change, nowKc);
     const retired = !justRetired.has(s.id) && old.length > 0 && old.every((o) => s.list.find((e) => e.asset === o.asset)?.state === 'muted');
     const expired = status.phase === 'counted' && nowKc >= change.atS + 86400;
-    return expired || retired ? [] : [{ s, change, counted: status.phase === 'counted' }];
+    return expired || retired ? [] : [{ s, change, status, counted: status.phase === 'counted', savedRows: savedCountFor(saved[s.group]?.[s.input], change, status.phase === 'counted') }];
   }).sort((a, b) => b.change.atS - a.change.atS);
   const notCounted = new Set(changed.filter((c) => !c.counted).map((c) => c.s.id));
+  const before = new Map(changed.filter((c) => !c.counted).map((c) => [c.s.id, beforeChangeText(c.status, scope.tz)] as const));
   // Spec 074 follow-up: once Count now has answered, the row shows its senders, how they were found and their names,
   // until a Pulse count newer than the change replaces them.
   const counted = new Map(changed.flatMap((c) => {
-    const rows = countedRows[c.s.id];
+    const rows = countedRows[c.s.id] ?? c.savedRows;
     if (c.counted || !rows) return [];
     const v = countedView(rows, c.change);
     return v.n ? [[c.s.id, { ...v, health: sourceIdentity(v.rows.map((r) => ({ asset: r.asset, key_src: r.key_src }))) }] as const] : [];
   }));
+
+  // Spec 076: a counted change splits the snapshot rows at the change (from the changes record, so it works after the notice hides).
+  const lookbackKc = lookbackSeconds(settings.learning.LOOKBACK);
+  const splits = new Map(tableSrcs.flatMap((s) => {
+    const change = changes[s.group]?.[s.input];
+    if (!change) return [];
+    const status = keyChangeStatus({ change, stateAsOf: countsAsOf, load: loadKc, rollCall: rollKc, nowS: nowKc, tz: scope.tz });
+    if (status.phase !== 'counted') return [];
+    const split = splitAtChange(s.list.map((e) => ({ asset: e.asset, key_src: e.key_src, last_seen: e.last_seen })), change, lookbackKc, nowKc);
+    return split ? [[s.id, { split, change, health: sourceIdentity(split.rows.map((r) => ({ asset: r.asset, key_src: r.key_src }))) }] as const] : [];
+  }));
+  const waitingEmpty = (id: string) => notCounted.has(id) && !counted.has(id);
 
   const openAdvisor = (s: Src, scanSamples?: Sample[]) => {
     setAdvisorScanSamples(scanSamples !== undefined ? { sourceId: s.id, samples: scanSamples } : undefined);
@@ -220,30 +258,34 @@ export function Identity() {
                 ? <Button size="sm" variant={highlightScan ? 'primary' : 'secondary'} autoFocus={highlightScan} onClick={startSourceCheck}>Check all sources</Button>
                 : <Button size="sm" variant={highlightScan ? 'primary' : 'secondary'} disabled>Check all sources</Button>}
         </div> : undefined}>
-        {!srcs.length && gap ? <EmptyState title={gap.title} description={gap.description} size="md">{gap.cta}</EmptyState>
-          : !srcs.length ? <EmptyState title="No Cribl source yet" description="Deploy Pulse to a worker group first." size="md">{setup === 'not-deployed' ? <SetupPulseButton /> : null}</EmptyState>
+        {!tableSrcs.length && gap ? <EmptyState title={gap.title} description={gap.description} size="md">{gap.cta}</EmptyState>
+          : !tableSrcs.length ? <EmptyState title="No Cribl source yet" description="Deploy Pulse to a worker group first." size="md">{setup === 'not-deployed' ? <SetupPulseButton /> : null}</EmptyState>
           : <>
+            {inGap && gap && <Alert appearance="warning" title={gap.title}><div className="stack-sm"><Text>{gap.description}</Text>{gap.cta}</div></Alert>}
             {changed.slice(0, 5).map((c) => (
-              <KeyChangeNotice key={c.s.id} change={c.change} sourceName={srcName(c.s.input)} stateAsOf={countsAsOf} load={loadKc}
+              <KeyChangeNotice key={`${c.s.id}:${c.savedRows ? 's' : ''}`} savedRows={c.savedRows} change={c.change} sourceName={srcName(c.s.input)} stateAsOf={countsAsOf} load={loadKc}
                 rollCall={rollKc} tz={scope.tz} shownN={c.s.list.length} group={c.s.group} onOpen={() => openAdvisor(c.s)}
                 onRetired={() => setJustRetired((cur) => new Set(cur).add(c.s.id))} onCounted={noteCounted(c.s.id)} />
             ))}
             {changed.length > 5 && <Text variant="body-sm-normal" color="subtle">{`and ${changed.length - 5} more`}</Text>}
-          <Table density="compact" appearance="flat" items={rowsOf(srcs, ['input', 'health', 'assets', 'how', 'examples', 'key', 'check', 'act'])} visibleColumns={vis(['input', 'health', 'assets', 'how', 'examples', 'key', 'check', 'act'])}
+          <Table density="compact" appearance="flat" items={rowsOf(tableSrcs, ['input', 'health', 'assets', 'how', 'examples', 'key', 'check', 'act'])} visibleColumns={vis(['input', 'health', 'assets', 'how', 'examples', 'key', 'check', 'act'])}
             columns={cols([
               { id: 'input', label: 'Cribl source', render: (_, s: Src) => <div className="cell2"><Link className="lk" to={groupPath(s.group, s.input)}>{srcName(s.input)}</Link><Text variant="body-xs-normal" color="subtle">{s.group}</Text></div> },
-              { id: 'health', label: 'Name quality', render: (_, s: Src) => { const h = counted.get(s.id)?.health ?? s.health; return <span title={h.why}><IdTag health={h.health} /></span>; } },
+              { id: 'health', label: 'Name quality', render: (_, s: Src) => { const h = counted.get(s.id)?.health ?? splits.get(s.id)?.health ?? s.health; return <span title={h.why}><IdTag health={h.health} /></span>; } },
               { id: 'assets', label: 'Senders', render: (_, s: Src) => { const cv = counted.get(s.id);
                 return cv ? <span className="num" title={`From Count now. Pulse counted ${s.list.length} before the change.`}>{cv.n} <Tag size="sm" color="info">Counted now</Tag></span>
+                  : inGap ? <Text color="subtle">{NOT_COUNTED}</Text>
+                  : splits.has(s.id) ? <span className="num">{splits.get(s.id)!.split.n}<br /><Text variant="body-xs-normal" color="subtle">{oldNamesLine(splits.get(s.id)!.split, splits.get(s.id)!.change, scope.tz)}</Text></span>
+                  : waitingEmpty(s.id) ? <span className="num"><Text color="subtle">{s.list.length}</Text> <Tag size="sm" color="warning">Key changed</Tag></span>
                   : <span className="num">{s.list.length}{notCounted.has(s.id) && <> <Tag size="sm" color="warning">Key changed</Tag></>}</span>; } },
-              { id: 'how', label: 'Found by', render: (_, s: Src) => <span className="why-cell">{counted.get(s.id)?.how ?? s.how}</span> },
-              { id: 'examples', label: 'Sender names', render: (_, s: Src) => counted.has(s.id) ? <span className="why-cell">{counted.get(s.id)!.names.slice(0, 3).map((a, i) => {
+              { id: 'how', label: 'Found by', render: (_, s: Src) => <span className="why-cell">{waitingEmpty(s.id) ? <Text color="subtle">{s.how}</Text> : (counted.get(s.id)?.how ?? splits.get(s.id)?.split.how ?? s.how)}{!counted.has(s.id) && before.get(s.id) ? <><br /><Text variant="body-xs-normal" color="subtle">{before.get(s.id)}</Text></> : null}</span> },
+              { id: 'examples', label: 'Sender names', render: (_, s: Src) => counted.has(s.id) || splits.has(s.id) ? <span className="why-cell">{(counted.get(s.id)?.names ?? splits.get(s.id)!.split.names).slice(0, 3).map((a, i) => {
                 const named = senderLabel(a, inventory);
                 return <span key={a}>{i ? ', ' : ''}{named.label}{named.received ? <> <Text variant="body-xs-normal" color="subtle">{named.received}</Text></> : null}</span>;
-              })}{counted.get(s.id)!.names.length > 3 ? '…' : ''}</span> : <span className="why-cell">{s.list.slice(0, 3).map((e, i) => {
+              })}{(counted.get(s.id)?.names ?? splits.get(s.id)!.split.names).length > 3 ? '…' : ''}</span> : inGap ? <Text color="subtle">{NOT_COUNTED}</Text> : <span className="why-cell">{s.list.slice(0, 3).map((e, i) => {
                 const named = senderLabel(e.asset, inventory);
-                return <span key={e.asset}>{i ? ', ' : ''}{named.label}{named.received ? <> <Text variant="body-xs-normal" color="subtle">{named.received}</Text></> : null}</span>;
-              })}{s.list.length > 3 ? '…' : ''}</span> },
+                return <span key={e.asset}>{i ? ', ' : ''}{waitingEmpty(s.id) ? <Text color="subtle">{named.label}</Text> : named.label}{named.received ? <> <Text variant="body-xs-normal" color="subtle">{named.received}</Text></> : null}</span>;
+              })}{s.list.length > 3 ? '…' : ''}{before.get(s.id) ? <><br /><Text variant="body-xs-normal" color="subtle">{before.get(s.id)}</Text></> : null}</span> },
               { id: 'key', label: 'Key rule', render: (_, s: Src) => <span className="why-cell">{savedKeys ? describeSpec(keyFor(savedKeys[s.group] ?? {}, s.input)) : keyLoad.status === 'error' && keyLoad.stamp === stamp ? 'Keys did not load' : '…'}</span> },
               { id: 'check', label: 'Check', render: (_, s: Src) => <CheckVerdictCell result={scanResults.get(s.id)} onVerdict={() => {
                 const r = scanResults.get(s.id);
@@ -264,14 +306,14 @@ export function Identity() {
             <li><Text>The sender IP address</Text></li>
             <li><Text>Nothing found: the Cribl source is watched as one entity, so it still alerts when it goes quiet</Text></li>
           </ol>
-          <div className="stack-sm"><Text>A key rule per Cribl source replaces this order: a CSV column (Palo Alto serial), a key=value field, a JSON path, a field, a regular expression, or a chain such as <span className="mono">kv:devname | ip</span>.</Text>
+          <div className="stack-sm"><Text>A key rule per Cribl source replaces this order: a CSV column (Palo Alto serial), a key=value field, a JSON path, a field, a regular expression, or a chain such as <span className="mono">kv:devname | ip</span>. Example JSON path: <span className="mono">json:observer.hostname</span>.</Text>
             <Text color="subtle">Every heartbeat records which rule matched (<code>asset_src</code>), so this page shows how each sender was found. The Key Advisor listens to the Cribl source when the drawer opens, and uses dataset samples only for groups still on pack 1.3 or older.</Text></div>
         </div>
       </Section>
 
       {open && <KeyAdvisor src={open} current={savedKeys ? (savedKeys[open.group] ?? {}) : undefined}
         change={changes[open.group]?.[open.input]}
-        onCounted={noteCounted(open.id)}
+        onCounted={noteCounted(open.id)} hasCountRows={counted.has(open.id)}
         onChange={(c) => setChanges((cur) => ({ ...cur, [open.group]: { ...cur[open.group], [open.input]: c } }))}
         keysError={keyLoad.status === 'error' && keyLoad.stamp === stamp}
         scanSamples={advisorScanSamples?.sourceId === open.id ? advisorScanSamples.samples : undefined}
@@ -524,13 +566,15 @@ function keyChangeShown(change: KeyChange, countsAsOf: number | undefined, setti
   return !(st.phase === 'counted' && nowS >= change.atS + 86400);
 }
 
-function KeyAdvisor({ src, current, keysError = false, scanSamples, change, onChange, onCounted, onClose, onSaved }: {
-  src: Src; current: Record<string, string> | undefined; keysError?: boolean; scanSamples?: Sample[]; change?: KeyChange; onChange: (c: KeyChange) => void; onCounted?: (rows: KeyRow[]) => void;
+function KeyAdvisor({ src, current, keysError = false, scanSamples, change, hasCountRows = false, onChange, onCounted, onClose, onSaved }: {
+  src: Src; current: Record<string, string> | undefined; keysError?: boolean; scanSamples?: Sample[]; change?: KeyChange; hasCountRows?: boolean; onChange: (c: KeyChange) => void; onCounted?: (rows: KeyRow[]) => void;
   onClose: () => void; onSaved: (k: Record<string, string>) => void;
 }) {
   const { settings, demo, refresh, deployments, stateAsOf, stateSource, updatedAt } = usePulse();
   const advisorAsOf = demo ? undefined : countsComputedAt(stateSource, stateAsOf, updatedAt);
   const { scope } = useTimeScope();
+  const pendingStatus = change ? keyChangeStatus({ change, stateAsOf: advisorAsOf, load: normalizeLoad(settings.searchLoad), rollCall: settings.rollCall, nowS: Math.floor(Date.now() / 1000), tz: scope.tz }) : undefined;
+  const pendingWarning = change && pendingStatus && pendingStatus.phase !== 'counted' && !hasCountRows ? pendingChangeText(change, pendingStatus, scope.tz) : '';
   const pack = useMemo(() => {
     const rec = deployments?.find((d) => d.group === src.group);
     const p = rec?.pack;
@@ -689,6 +733,7 @@ function KeyAdvisor({ src, current, keysError = false, scanSamples, change, onCh
   }, [src.id, demo, scanSamples]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const cands = useMemo(() => (samples ? candidates(samples) : []), [samples]);
+  const jsonHint = useMemo(() => (samples && specReady ? jsonFieldHint(spec, samples) : undefined), [samples, spec, specReady]);
   const preview = useMemo(() => (samples ?? []).slice(0, 8).map((s) => ({ s, r: resolve({ ...s.fields, _raw: s.raw, src_ip: s.src_ip }, spec) })), [samples, spec]);
   const distinct = new Set(preview.map((p) => p.r.asset)).size;
   const steps = useMemo(() => (specReady && current ? keyPlan(src.group, src.input, spec, current) : []), [specReady, current, src, spec]);
@@ -727,7 +772,13 @@ function KeyAdvisor({ src, current, keysError = false, scanSamples, change, onCh
 
         <Text variant="heading-xs">Or a known format</Text>
         <div className="chips">{PRESETS.map((p) => <button key={p.spec} className="chip" title={p.hint} disabled={!specReady} onClick={() => setSpec(p.spec)}>{p.label}</button>)}</div>
-        <TextField label="Key rule" value={specReady ? spec : ''} onChange={setSpec} disabled={!specReady} helperText={specReady ? `${describeSpec(spec)}. Chain fallbacks with " | ".` : keysError ? 'Saved sender keys did not load.' : 'Loading saved sender keys…'} />
+        <TextField label="Key rule" value={specReady ? spec : ''} onChange={setSpec} disabled={!specReady} helperText={specReady ? keyRuleHelp(spec) : keysError ? 'Saved sender keys did not load.' : 'Loading saved sender keys…'} />
+        {jsonHint && <Alert appearance="warning">
+          <div className="stack-sm">
+            <Text>{jsonHint.text}</Text>
+            {jsonHint.replacement && <div><Button onClick={() => setSpec(applyJsonFieldHint(spec, jsonHint))}>{`Use ${jsonHint.replacement}`}</Button></div>}
+          </div>
+        </Alert>}
 
         {preview.length > 0 && <div className="stack-sm"><Text variant="heading-xs">Preview on samples</Text>
           <Text variant="body-xs-normal" color="subtle">{distinct} distinct sender{distinct === 1 ? '' : 's'} in {preview.length} samples</Text>
@@ -767,12 +818,14 @@ function KeyAdvisor({ src, current, keysError = false, scanSamples, change, onCh
         </div> : null}
 
         {keysError && !specReady ? <Alert appearance="warning" title="Saved sender keys did not load">Apply stays off until the keys for this group load, so other sources keep their keys.</Alert>
-          : specReady && current ? <PlanRunner title="Apply to the worker group" steps={changed ? steps : []} onDone={() => {
+          : specReady && current ? <>
+            {pendingWarning && change && pendingStatus && <Alert appearance="warning">{pendingChangeText(change, pendingStatus, scope.tz)}</Alert>}
+            <PlanRunner title="Apply to the worker group" warning={pendingWarning || undefined} steps={changed ? steps : []} onDone={() => {
             // atS comes from the remember step's own result: no KV re-read.
             const atS = steps.find((st) => st.id === 'remember')?.atS;
             if (atS !== undefined) onChange({ input: src.input, spec, prev: keyFor(current, src.input), atS });
             onSaved(nextKeys(current, src.input, spec)); void refresh();
-          }} />
+          }} /></>
           : <div className="stack-sm"><Skeleton /><Text>Loading saved sender keys…</Text></div>}
         {change && keyChangeShown(change, advisorAsOf, settings, scope.tz) && <KeyChangeNotice change={change} sourceName={srcName(src.input)}
           stateAsOf={advisorAsOf} load={normalizeLoad(settings.searchLoad)}

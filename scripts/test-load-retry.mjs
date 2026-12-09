@@ -160,8 +160,36 @@ if (!pwPath) {
   try { execFileSync(join(root, 'node_modules/.bin/vite'), ['build', '--outDir', dist, '--emptyOutDir', '--logLevel', 'error'], { cwd: root, stdio: 'pipe' }); }
   catch (e) { console.log(String(e.stderr ?? e.message).slice(0, 800)); }
   const types = { js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', html: 'text/html' };
+  // What a network between the browser and Cribl does to one file (2026-12-09, state-….js on a corporate network):
+  // the boot notice asks for it again and names which of these happened.
+  const asked = {};
+  const served = {};
+  // A block page the browser keeps for an hour, then the real file: a normal reload serves the kept copy again,
+  // Ctrl+Shift+R (or the boot probe, which asks past the cache) does not.
+  const cachedOnce = (key) => (req, res) => (asked[key]
+    ? res.writeHead(200, { 'content-type': 'text/javascript', 'cache-control': 'max-age=3600' }).end('export {};')
+    : res.writeHead(200, { 'content-type': 'text/html', 'cache-control': 'max-age=3600' }).end('<html><title>Blocked</title></html>'));
+  const network = {
+    '/blocked.js': (req, res) => res.writeHead(403, { 'content-type': 'text/html; charset=utf-8', via: '1.1 webfilter' })
+      .end('<html><head><title>Access Denied - Web Filter</title></head><body>Blocked by policy</body></html>'),
+    '/bad-gateway.js': (req, res) => res.writeHead(502, { 'content-type': 'text/plain' }).end('bad gateway'),
+    '/dropped.js': (req) => req.socket.destroy(),
+    '/cached.js': cachedOnce('cached'),
+    '/cached-auto.js': cachedOnce('cached-auto'),
+    '/once.js': (req, res) => (asked.once ? res.writeHead(200, { 'content-type': 'text/javascript' }).end('export {};')
+      : res.writeHead(500, { 'content-type': 'text/plain' }).end('x')),
+    '/once-frame.js': (req, res) => (asked['once-frame'] ? res.writeHead(200, { 'content-type': 'text/javascript' }).end('export {};')
+      : res.writeHead(500, { 'content-type': 'text/plain' }).end('x')),
+    '/once-auto.js': (req, res) => (asked['once-auto'] ? res.writeHead(200, { 'content-type': 'text/javascript' }).end('export {};')
+      : res.writeHead(500, { 'content-type': 'text/plain' }).end('x')),
+  };
   const server = createServer((req, res) => {
     const path = (req.url ?? '/').split('?')[0];
+    // A sandboxed frame has an opaque origin, so its module requests are CORS requests.
+    res.setHeader('access-control-allow-origin', '*');
+    const net = network[path];
+    if (net) { net(req, res); asked[path.slice(1, -3)] = (asked[path.slice(1, -3)] ?? 0) + 1; return; }
+    served[path] = (served[path] ?? 0) + 1;
     const base = path.startsWith('/dist/') ? dist : dir;
     const f = join(base, path.replace(/^\/(dist\/)?/, ''));
     if (!f.startsWith(base) || !existsSync(f)) { res.writeHead(404).end(); return; }
@@ -170,12 +198,108 @@ if (!pwPath) {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const at = (name) => `http://127.0.0.1:${server.address().port}/${name}`;
   const browser = await chromium.launch();
+  // The notice is final once it carries data-pulse-probe-done (no automatic reload coming). A reload in between
+  // destroys the page's context, so every read here survives one.
+  const rootText = async (pg) => { try { return (await pg.textContent('#root')) ?? ''; } catch { return ''; } };
+  const settle = async (pg, ms = 8000) => {
+    for (const end = Date.now() + ms; Date.now() < end; await pg.waitForTimeout(100)) {
+      try { if (await pg.$('[data-pulse-probe-done]')) break; } catch { /* reloading */ }
+    }
+    return rootText(pg);
+  };
+  const loads = async (pg, name, n) => {
+    for (const end = Date.now() + 8000; Date.now() < end && (served[`/${name}`] ?? 0) < n; await pg.waitForTimeout(100));
+    await pg.waitForTimeout(800);
+    return served[`/${name}`] ?? 0;
+  };
+  const preload = (src) => page(`<link rel="modulepreload" crossorigin href="./${src}">`);
+  const pre = (src) => { const name = `pre-${src}.html`; writeFileSync(join(dir, name), preload(src)); return name; };
   try {
+    // What the notice says for each cause, with the automatic reload already used (q), so its text stays on screen.
+    const q = await browser.newPage();
+    await q.addInitScript(() => { window.name = `pulseBootRetry:${Date.now()}`; });
+    await q.goto(at('missing.html'));
+    const t1 = await settle(q);
+    ok(/Pulse could not start/.test(t1) && !/Loading Pulse/.test(t1) && /index-gone\.js/.test(t1) && await q.isVisible('text=Reload'), 'an entry script that does not load shows the notice and Reload');
+    ok(/Asked again: HTTP 404/.test(t1) && /older version/.test(t1), 'the notice asks for the file again: a 404 says the page came from an older version');
+    ok(/(Ctrl|Cmd)\+Shift\+R\./.test(t1) && /'Cmd\+Shift\+R' : 'Ctrl\+Shift\+R'/.test(html), 'the notice says how to reload without the browser cache (Ctrl+Shift+R, Cmd+Shift+R on a Mac)');
+    ok(/Pulse already reloaded once by itself\./.test(t1), 'after its one automatic reload, the notice says Pulse already tried');
+    // A modulepreload, as for state-….js in the customer's screenshot.
+    for (const [src, want, what] of [
+      ['blocked.js', /HTTP 403, text\/html, via 1\.1 webfilter "Access Denied - Web Filter"\. .*a web page in place of Pulse's file.*proxy or web filter.*let 127\.0\.0\.1:\d+ through without inspection/, 'a proxy block page is named, with its title and Via'],
+      ['bad-gateway.js', /HTTP 502, text\/plain\. The server or a proxy on the way refused the file/, 'a 502 is named as a refusal'],
+      ['dropped.js', /no response \(.+\)\. The connection was cut/, 'a connection cut before any answer is named'],
+      ['once.js', /HTTP 200, text\/javascript\. It downloads now, so the first request was dropped/, 'a file that loads when asked again says the first request was dropped'],
+      ['cached.js', /HTTP 200, text\/javascript\. It downloads now/, 'a bad copy kept by the browser cache is asked for again past the cache'],
+    ]) {
+      await q.goto(at(pre(src)));
+      const t = await settle(q);
+      ok(want.test(t) && t.includes(`did not load: ${at(src)}`), `${what}${want.test(t) ? '' : ` (got: ${t})`}`);
+    }
+    await q.reload(); await q.waitForTimeout(500);
+    ok(!/could not start/.test(await rootText(q)) && asked.cached === 2,
+      'after the notice, a normal Reload gets the good copy: the probe replaced the cached one, as Ctrl+Shift+R would');
+    await q.close();
+
+    // The one automatic reload (p: a fresh tab, no marker).
     const p = await browser.newPage();
-    await p.goto(at('missing.html')); await p.waitForTimeout(300);
-    const t1 = await p.textContent('#root');
-    ok(/Pulse could not start/.test(t1) && !/Loading Pulse/.test(t1) && /index-gone\.js/.test(t1) && await p.isVisible('text=Reload'), 'an entry script that does not load shows the notice and Reload');
+    for (const [src, n, clears, what] of [
+      ['once-auto.js', 2, true, 'a dropped request: Pulse reloads once by itself and starts'],
+      ['cached-auto.js', 2, true, 'a bad copy in the browser cache: Pulse reloads once by itself and starts, no Ctrl+Shift+R needed'],
+      ['bad-gateway.js', 2, false, 'a refusal that lasts: one automatic reload, then the notice'],
+      ['dropped.js', 2, false, 'a cut connection that lasts: one automatic reload, then the notice'],
+      ['blocked.js', 1, false, 'a live block page: no automatic reload, it would not change'],
+    ]) {
+      const name = pre(src); served[`/${name}`] = 0;
+      await p.evaluate(() => { window.name = ''; }).catch(() => {}); // a fresh open: the tab keeps window.name across pages
+      await p.goto(at(name));
+      const got = await loads(p, name, n);
+      const t = clears ? await rootText(p) : await settle(p);
+      const fine = clears ? !/could not start/.test(t) : /could not start/.test(t) && (n === 2) === /already reloaded once/.test(t);
+      ok(got === n && fine, `${what}${got === n && fine ? '' : ` (page loads: ${got}, got: ${t.slice(0, 160)})`}`);
+    }
+    {
+      const name = pre('dropped.js'); served[`/${name}`] = 0;
+      const r = await browser.newPage();
+      await r.addInitScript(() => { if (!/pulseBootRetry/.test(window.name)) window.name = `pulseBootRetry:${Date.now() - 120000}`; });
+      await r.goto(at(name));
+      ok(await loads(r, name, 2) === 2, 'a marker older than a minute does not stop the automatic reload of a later failure');
+      await r.close();
+    }
+    {
+      // In a sandboxed frame whose history the platform takes over, as Cribl's is: 0.2.34 kept its guard in
+      // history.state and reloaded without end there. Each guard is checked alone, then the real frame.
+      const framed = (src, stub) => {
+        const name = `frame-${src}-${stub.length}.html`;
+        writeFileSync(join(dir, name), preload(src).replace('<head>', `<head><script>${stub}</script>`));
+        const host = `host-${name}`;
+        writeFileSync(join(dir, host), `<!doctype html><iframe sandbox="allow-scripts" src="./${name}"></iframe>`);
+        served[`/${name}`] = 0;
+        return { name, host };
+      };
+      const takeHistory = 'history.replaceState = function () {}; history.pushState = function () {};';
+      const noNavType = `performance.getEntriesByType = function () { return [{ type: 'navigate' }]; };`;
+      const noName = `window.name = '';`;
+      const h = await browser.newPage();
+      for (const [src, stub, n, starts, what] of [
+        ['dropped.js', takeHistory, 2, false, 'in a sandboxed frame whose history is taken over: one automatic reload, then the notice (no loop)'],
+        ['dropped.js', takeHistory + noNavType, 2, false, 'in that frame, window.name alone stops the loop'],
+        ['dropped.js', takeHistory + noName, 2, false, 'in that frame, the navigation type alone stops the loop'],
+        ['once-frame.js', takeHistory, 2, true, 'in that frame, a dropped request: one automatic reload and Pulse starts'],
+      ]) {
+        const f = framed(src, stub);
+        await h.goto(at(f.host));
+        const got = await loads(h, f.name, n);
+        await h.waitForTimeout(1500);
+        const after = served[`/${f.name}`];
+        const t = await h.frames()[1]?.textContent('#root').catch(() => '') ?? '';
+        const fine = starts ? !/could not start/.test(t) : /could not start/.test(t) && /already reloaded once|no response/.test(t);
+        ok(got === n && after === n && fine, `${what}${got === n && after === n && fine ? '' : ` (frame loads: ${after}, got: ${t.slice(0, 120)})`}`);
+      }
+      await h.close();
+    }
     await p.goto(at('throws.html')); await p.waitForTimeout(300);
+    ok((await p.$('[data-pulse-probe]')) && !/Asked again|Reloading once/.test(await p.textContent('#root')), 'an entry that throws asks for no file again and does not reload');
     ok(/boot broke/.test(await p.textContent('#root')), 'an entry that throws before rendering shows the notice');
     await p.goto(at('fine.html')); await p.waitForTimeout(300);
     ok((await p.textContent('#root')) === 'app', 'an app that rendered is left alone (a broken image does not trigger it)');
@@ -188,6 +312,8 @@ if (!pwPath) {
     await p.waitForTimeout(600);
     const slow = await p.textContent('#root');
     ok(await p.isVisible('text=Loading Pulse…') && /Still loading/.test(slow) && !/could not start/.test(slow), 'a slow load shows Loading Pulse…, then says it is still loading');
+    // Leave the page first: closing the held file fails it, and the watchdog would reload slow.html once by itself.
+    await p.goto('about:blank');
     hold.closeAllConnections?.(); hold.close();
     if (existsSync(join(dist, 'index.html'))) {
       await p.goto(at('dist/index.html')); await p.waitForTimeout(1500);

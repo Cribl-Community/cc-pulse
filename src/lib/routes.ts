@@ -839,13 +839,19 @@ export function staleRollCall(targets: string[], existingIds: string[]): string[
   return existingIds.filter((id) => (id === ROLL_CALL_NOTE || id.startsWith(`${ROLL_CALL_NOTE}__`)) && !live.has(id));
 }
 
-/** Daily load: the roll-call notifications, one per target (spec 035 ID rule, rollCallNotificationIds). They fire when
- *  n_missing > 0, or on every run with allClear, and carry no result rows. */
+/** Spec 077: the saved search the roll-call notifications sit on (kql.ts ROLL_CALL_NOTIFY; kept inline, kql.ts imports
+ *  this module). */
+export const ROLL_CALL_NOTIFY_ID = 'pulse_roll_call_notify';
+
+/** Daily load: the roll-call notifications, one per target (spec 035 ID rule, rollCallNotificationIds). They sit on the
+ *  reader pulse_roll_call_notify (spec 077), which returns one row per roll-call run, once, and only when n_missing > 0
+ *  unless allClear (the condition is in its query, as on the route searches). They fire on resultsCount > 0, so an
+ *  empty reader run sends nothing, and carry no result rows. `allClear` stays in the signature for the callers. */
 export const rollCallNotifications = (targets: string[], o: { email?: string; allClear: boolean; message: string }): NotificationBody[] =>
   [...new Set(targets)].map((t, i) => ({
     id: i === 0 ? ROLL_CALL_NOTE : `${ROLL_CALL_NOTE}__${t}`, disabled: false, condition: 'search', group: 'default_search', targets: [t], metadata: [],
     targetConfigs: [{ id: t, conf: t === 'system_email'
       ? { emailRecipient: { to: o.email, ccEnabled: false }, subject: 'Pulse roll call', includeResults: false, attachmentType: 'inline' }
       : { includeResults: false } }],
-    conf: { triggerType: 'custom', customValue: o.allClear ? 'true' : 'n_missing > 0', savedQueryId: 'pulse_roll_call', message: o.message },
+    conf: { triggerType: 'resultsCount', triggerComparator: '>', triggerCount: 0, savedQueryId: ROLL_CALL_NOTIFY_ID, message: o.message },
   }));

@@ -1,5 +1,5 @@
 import { api, items, runSearch, commitGroup, deployGroup, kvGet, kvPut, listDatasets, publishLookup, setPackVar, ApiError, type LakeDataset, type Row } from './api';
-import { savedSearches, rollupQuery, lookbackSeconds, ROLL_CALL_MESSAGE } from './kql';
+import { savedSearches, rollupQuery, lookbackSeconds, ROLL_CALL_MESSAGE, ROLL_CALL_NOTIFY, rollCallNotifySearch } from './kql';
 import { recordApiError } from './clientErrors';
 import { apiBase } from './host';
 import { conflictFiles, editsIn, unpackCrbl, type PackEdit } from './packEdits';
@@ -843,11 +843,13 @@ export function alertsPlan(s: AppSettings, enabled: boolean, ctx?: RollupContext
     }
     if (d0.id === 'pulse_roll_call') return [{
       id: d0.id, title: `Saved search ${d0.id}`, volatile: true,
-      detail: `${d0.cron} (${cad.tz}) · ${enabled ? 'enabled' : 'disabled'} · notify → ${notifyTargets(s).map(named).join(', ') || 'no targets'} · ${s.rollCall?.allClear ? 'every run' : 'when n_missing > 0'}`,
+      detail: `${d0.cron} (${cad.tz}) · ${enabled ? 'enabled' : 'disabled'} · notify from ${ROLL_CALL_NOTIFY} (${rollCallNotifySearch(s).cron}) → ${notifyTargets(s).map(named).join(', ') || 'no targets'} · ${s.rollCall?.allClear ? 'every run' : 'when n_missing > 0'}`,
       lines: noteLines(rollCallNotes(notifyTargets(s))),
       run: async () => {
         const d = all().find((x) => x.id === d0.id)!;
         const exists = await upsertSaved(savedBody(d));
+        // Spec 077: the notifications sit on the reader, so it is written before them (their savedQueryId names it).
+        await upsertSaved(savedBody(rollCallNotifySearch(s)));
         const targets = notifyTargets(s);
         const ns = rollCallNotes(targets);
         const have = items<{ id: string; disabled?: boolean; status?: unknown; [k: string]: unknown }>(await api(NOTES));
@@ -861,7 +863,7 @@ export function alertsPlan(s: AppSettings, enabled: boolean, ctx?: RollupContext
           await writeNote(disabledNotification(cur) as unknown as NotificationBody, known);
           off.push(id);
         }
-        return `${exists ? 'updated' : 'created'}${ns.map((n) => ` + ${n.id}`).join('')}${off.length ? ` · disabled ${off.join(', ')}` : ''}`;
+        return `${exists ? 'updated' : 'created'} + ${ROLL_CALL_NOTIFY}${ns.map((n) => ` + ${n.id}`).join('')}${off.length ? ` · disabled ${off.join(', ')}` : ''}${lateNote([d0.id, ROLL_CALL_NOTIFY])}`;
       } }];
     const ds0 = d0.notify ? defaultSearch(d0) : undefined;
     const main: Step = {
@@ -948,13 +950,17 @@ export function alertsPlan(s: AppSettings, enabled: boolean, ctx?: RollupContext
   // deleted. Spec 038: emitted in every load but daily whatever ctx.existing says; the run skips when absent or off.
   const rollCallOff: Step[] = !daily ? [{
     id: 'pulse_roll_call', title: 'Disable pulse_roll_call if installed (schedule off, never deleted)', volatile: true,
-    detail: `the ${load} load does not run pulse_roll_call: sets schedule.enabled false and disabled: true on its pulse_roll_call_notification* notifications (never deleted)`,
+    detail: `the ${load} load does not run pulse_roll_call: sets schedule.enabled false on it and on ${ROLL_CALL_NOTIFY}, and disabled: true on its pulse_roll_call_notification* notifications (never deleted)`,
     run: async () => {
       const done: string[] = [];
-      const cur = items<Saved & { id: string }>(await api(`${SEARCH}/search/saved`)).find((x) => x.id === 'pulse_roll_call');
-      if (cur && cur.schedule?.enabled !== false) {
-        await disableSaved(cur);
-        done.push('pulse_roll_call');
+      const saved = items<Saved & { id: string }>(await api(`${SEARCH}/search/saved`));
+      const cur = saved.find((x) => x.id === 'pulse_roll_call');
+      // Spec 077: its reader goes off with it.
+      for (const x of [cur, saved.find((y) => y.id === ROLL_CALL_NOTIFY)]) {
+        if (x && x.schedule?.enabled !== false) {
+          await disableSaved(x);
+          done.push(x.id);
+        }
       }
       const have = items<{ id: string; disabled?: boolean; status?: unknown; [k: string]: unknown }>(await api(NOTES));
       const known = new Set(have.map((x) => x.id));
