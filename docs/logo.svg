@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20">
+  <defs>
+    <linearGradient id="pulse-bg" x1="10" y1="20" x2="10" y2="0" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#004f52"/>
+      <stop offset="1" stop-color="#00c4c4"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#pulse-bg)" d="M4.36517,0h11.57945c2.23823,0,4.05538,1.81716,4.05538,4.05538v11.57945c0,2.4092-1.95597,4.36517-4.36517,4.36517H4.36517c-2.4092,0-4.36517-1.95597-4.36517-4.36517V4.36517C0,1.95597,1.95597,0,4.36517,0Z"/>
+  <path d="M3.4 10.8H6.1L7.8 6.1L10.3 14.6L11.9 10.8H13.4" fill="none" stroke="#fff" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>
+  <circle cx="15.6" cy="10.8" r="1.25" fill="#fff"/>
+</svg>

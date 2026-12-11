@@ -3,6 +3,13 @@
 All notable Pulse changes are documented here. The public repository and the
 GitHub Release for each version carry the matching section.
 
+## [0.2.38] - 2026-12-11
+
+### Added
+
+- **Pulse has a logo.** The Cribl Apps page and the Cribl Marketplace show it in place of the default App icon. No
+  change to searches, notifications or settings.
+
 ## [0.2.37] - 2026-12-09
 
 ### Fixed

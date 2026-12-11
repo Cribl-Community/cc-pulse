@@ -24,6 +24,15 @@ const ALERT_GUARD_WHY =
 
 export const RELEASES: Release[] = [
   {
+    version: '0.2.38',
+    date: '2026-12-11',
+    summary: 'Pulse has its own logo on the Cribl Apps page and in the Cribl Marketplace.',
+    changes: [
+      { where: 'settings', what: 'Pulse ships a logo, shown in place of the default App icon on the Apps page and in the Marketplace. No change to searches, notifications or settings.', action: 'none' },
+    ],
+    readsOld: true,
+  },
+  {
     version: '0.2.37',
     date: '2026-12-09',
     summary: 'On the once-a-day load, the daily count now completes and keeps its results, so Pulse shows your senders after a reload and the daily notification is sent.',
