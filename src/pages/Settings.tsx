@@ -15,6 +15,7 @@ import { useSetupGuide } from '../lib/setupGuide';
 import { Thresholds } from './Thresholds';
 import { Policies } from './Policies';
 import { Setup } from './Setup';
+import { Health } from './Health';
 
 const REFRESH_ITEMS = [{ id: '1m', label: 'Every 1 minute' }, { id: '2m', label: 'Every 2 minutes' }, { id: '5m', label: 'Every 5 minutes' }, { id: '15m', label: 'Every 15 minutes' }, { id: 'manual', label: 'Manual' }];
 const ROLLUP_REASON: Record<string, string> = {
@@ -27,7 +28,7 @@ const PROVIDERS = [{ id: 'cribl', label: 'Cribl AI (this organization’s AI Set
 
 /* Spec 013 §1: Settings hosts the config pages as header tabs, one route each: /settings/<tab>.
    Tabs: SETTINGS_TABS in lib/nav (General · Setup · Thresholds · Policies). Spec 068: Alerts moved into Setup → Search. */
-const TAB_CONTENT: Record<SettingsTab, ComponentType> = { general: General, setup: Setup, thresholds: Thresholds, policies: Policies };
+const TAB_CONTENT: Record<SettingsTab, ComponentType> = { general: General, setup: Setup, health: Health, thresholds: Thresholds, policies: Policies };
 
 /** Capra TabNav for Settings. Each tab is its own path, so the selected tab comes from the URL. */
 export function SettingsTabs({ active }: { active: SettingsTab }) {

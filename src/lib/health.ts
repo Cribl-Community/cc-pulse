@@ -1,7 +1,8 @@
 // Spec 044 §4: the health check. Pure — no network, no React; the clock is an input (nowMs).
-import { cadenceOf, type SearchLoad, type SavedId } from './cadence';
+import { cadenceOf, recommendLoad, loadVerdict, type SearchLoad, type SavedId } from './cadence';
 import { sourceIdentity } from './identity';
 import { utcMinute } from './rollup';
+import { CENSUS_TTL_S } from './census';
 
 export type HealthStatus = 'ok' | 'warn' | 'fail' | 'unknown';
 export type HealthLane = 'stream' | 'lake' | 'search' | 'alerts' | 'identity';
@@ -29,7 +30,8 @@ export type HealthInput = {
   /** The roll-call hour and time zone (settings.rollCall); hourly and daily crons depend on it. Missing = 06:00 UTC. */
   rollCall?: { hour: number; tz: string };
   saved?: Slot<{ id: string; enabled: boolean; cron: string }[]>;
-  jobs?: Slot<{ correlationId: string; status: string; timeCreated: number }[]>;
+  /** id (spec 078): the search job id, when the jobs list carries it; a failed run's check links to its Drawer. */
+  jobs?: Slot<{ id?: string; correlationId: string; status: string; timeCreated: number }[]>;
   /** notify.targets from settings and the targets named by routes. */
   targets?: string[];
   routeTargets?: string[];
@@ -46,7 +48,17 @@ export type HealthInput = {
   searchOutdated?: Slot<number>;
   /** Spec 063 D3: when the rollup is a lookback old, so rollup_ok holds again (the warm-up end, epoch ms). Absent = not known. */
   rollupReadyAtMs?: number;
+  /** Spec 078: the sender census by source (census/latest). Absent or empty = no fleet-size check. */
+  census?: Parameters<typeof recommendLoad>[0];
+  /** When the census was counted (census/latest `at`, epoch ms). A census CENSUS_TTL_S old or older is not used (D1:
+   *  reused for 1 h), so no fleet-size row; the row names the time it was counted. Absent = not known. */
+  censusAt?: number;
 };
+
+/** D1: a census counted at `at` is still usable at `nowMs` (younger than CENSUS_TTL_S). Unknown `at` = usable. */
+export function censusFresh(at: number | undefined, nowMs: number): boolean {
+  return at === undefined || nowMs - at < CENSUS_TTL_S * 1000;
+}
 
 /** Spec 063 D3: the fix of a pause: Settings → Rollup: Off, then Deploy Search. */
 export const PAUSE_FIX = { label: 'Set Rollup to Off', to: '/settings/general' };
@@ -63,6 +75,8 @@ export function pausedShort(nowMs: number, readyAtMs?: number): string {
 }
 
 const SETUP = '/settings/setup';
+/** Spec 078 D7: the fix of a failed-job check opens that run's Drawer on Settings → Health (?job=<id>). */
+export const runFix = (jobId: string) => ({ label: 'See why', to: `/settings/health?job=${encodeURIComponent(jobId)}` });
 const mk = (id: string, lane: HealthLane, title: string, status: HealthStatus, detail: string, fix?: { label: string; to: string }): HealthCheck =>
   ({ id, lane, status, title, detail, ...(fix ? { fix } : {}) });
 const unknown = (id: string, lane: HealthLane, title: string, why: string) => mk(id, lane, title, 'unknown', `Not checked: ${why}`);
@@ -138,9 +152,10 @@ export function healthChecks(input: HealthInput): HealthCheck[] {
     const stuck = newest && (newest.status === 'failed' || newest.status === 'running') && (!sn || sn.newestHeartbeatMs == null) ? newest : null;
     if (stuck) {
       const at = Number.isFinite(stuck.timeCreated) ? ` (${new Date(stuck.timeCreated).toISOString().slice(11, 16)} UTC)` : '';
-      out.push(unknown(id, 'lake', t, stuck.status === 'failed'
-        ? `the last ${job} run failed${at}, so there is no snapshot to read.`
-        : `the last ${job} run is still running${at}, so there is no snapshot to read yet.`));
+      if (stuck.status === 'failed') {
+        const d = `Not checked: the last ${job} run failed${at}, so there is no snapshot to read.`;
+        out.push(mk(id, 'lake', t, 'unknown', d, stuck.id ? runFix(stuck.id) : undefined));
+      } else out.push(unknown(id, 'lake', t, `the last ${job} run is still running${at}, so there is no snapshot to read yet.`));
     } else if (!sn) out.push(unknown(id, 'lake', t, 'no snapshot yet.'));
     else if (sn.newestHeartbeatMs == null) {
       out.push(groups.some((g) => g.deployed)
@@ -216,7 +231,8 @@ export function healthChecks(input: HealthInput): HealthCheck[] {
       if (!last) out.push(mk(id, 'search', t, 'fail', `No ${job} run was found.`, fix));
       else {
         const age = input.nowMs - last.timeCreated, m = min(age);
-        if (last.status === 'failed') out.push(mk(id, 'search', t, 'fail', `The last ${job} run (${m} min ago) failed.`, fix));
+        // Spec 078 D7: a failed run links to its Drawer, which says why; a row without an id keeps the Setup fix.
+        if (last.status === 'failed') out.push(mk(id, 'search', t, 'fail', `The last ${job} run (${m} min ago) failed.`, last.id ? runFix(last.id) : fix));
         else if (age > 2 * maxMs) out.push(mk(id, 'search', t, 'fail', `The last ${job} run was ${m} min ago, more than twice the expected ${min(maxMs)} min.`, fix));
         else if (age > maxMs) out.push(mk(id, 'search', t, 'warn', `The last ${job} run was ${m} min ago; it is late (expected within ${min(maxMs)} min).`, fix));
         else if (last.status !== 'completed') out.push(mk(id, 'search', t, 'warn', `The last ${job} run (${m} min ago) is ${last.status}.`, fix));
@@ -234,6 +250,17 @@ export function healthChecks(input: HealthInput): HealthCheck[] {
     else if (input.rollupReadyAtMs !== undefined && input.rollupReadyAtMs > input.nowMs)
       out.push(mk(id, 'search', t, 'ok', `The rollup is current and fills until ${utcMinute(input.rollupReadyAtMs)} UTC (it needs 24 h of data).`));
     else out.push(mk(id, 'search', t, 'warn', 'The rollup is behind.', { label: 'Open Setup', to: SETUP }));
+  }
+
+  // Spec 078 D4: the installed load against the senders seen. No census, or one past CENSUS_TTL_S (D1), = nothing to
+  // judge, so no row.
+  if (input.census && input.census.length > 0 && censusFresh(input.censusAt, input.nowMs)) {
+    const id = 'search:fleet-size', t = 'Fleet size', rec = recommendLoad(input.census);
+    const v = loadVerdict(load, rec.total);
+    const when = input.censusAt !== undefined ? ` Counted at ${utcMinute(input.censusAt)} UTC.` : '';
+    if (rec.suspect.length) out.push(mk(id, 'search', t, 'warn', `${rec.suspect.map((s) => s.input).join(', ')} ${rec.suspect.length > 1 ? 'have' : 'has'} sender names that change, which inflates the count of about ${rec.total} senders.${when}`, { label: 'Open Sender names', to: '/sender-names' }));
+    else if (v.level !== 'ok') out.push(mk(id, 'search', t, 'warn', `${v.text}${when}`, { label: 'Open Setup → Search', to: SETUP }));
+    else out.push(mk(id, 'search', t, 'ok', `About ${rec.total} senders fit the ${load} load.${when}`));
   }
 
   // ---- alerts

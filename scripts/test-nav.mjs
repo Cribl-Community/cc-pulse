@@ -96,7 +96,7 @@ const alertsNav = returned('/alerts?x=1', app.LegacyAlertsRedirect, {});
 ok(alertsNav?.type === Navigate && alertsNav.props.to === '/settings/setup?view=search' && alertsNav.props.replace === true, `/alerts redirects (replace) to /settings/setup?view=search (got ${alertsNav?.props?.to})`);
 const settingsAlerts = returned('/settings/alerts', () => settings.Settings(), {}, '/settings/:tab');
 ok(settingsAlerts?.type === Navigate && settingsAlerts.props.to === '/settings/setup?view=search' && settingsAlerts.props.replace === true, `/settings/alerts redirects (replace) to /settings/setup?view=search (got ${settingsAlerts?.props?.to})`);
-ok(!nav.SETTINGS_TABS.some((t) => t.key === 'alerts') && nav.SETTINGS_TABS.length === 4, 'Settings has four tabs: General, Setup, Thresholds, Policies');
+ok(!nav.SETTINGS_TABS.some((t) => t.key === 'alerts') && nav.SETTINGS_TABS.length === 5 && nav.SETTINGS_TABS.map((t) => t.key).join() === 'general,setup,health,thresholds,policies', 'Settings has five tabs: General, Setup, Health, Thresholds, Policies (spec 078)');
 const deployLeaf = leaf('/deploy');
 ok(deployLeaf?.route.path === '/deploy', '/deploy route still exists');
 const deployQ = '?x=1';

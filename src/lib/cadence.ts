@@ -1,4 +1,6 @@
 // Spec 033 §2: every number that follows the search cadence. Pure: no React, no fetch.
+/** Structurally the SourceCensus of census.ts (kept here so this file imports nothing). */
+type SourceCensus = { worker_group: string; input: string; senders: number; perMinute: number; churn: number; srcs: { asset_src: string; senders: number }[]; suspect: boolean };
 type Tz = 'local' | 'utc';
 
 /** 'today' | 'yesterday' | short date ('Nov 19') for asOfS relative to nowS, by calendar day in tz. */
@@ -29,6 +31,58 @@ export const LOAD_LABEL: Record<SearchLoad, string> = {
   hourly: 'Every hour',
   daily: 'Economy · once a day',
 };
+
+/** Spec 078 D3: how many senders each load holds. Starting values until T0-5 measures them. */
+export const LOAD_CEILING: Record<SearchLoad, { fits: number; risky?: number; disabledAbove?: number }> = {
+  daily: { fits: 5000, risky: 10000, disabledAbove: 10000 },
+  hourly: { fits: 10000 },
+  fast: { fits: 10000 },
+  standard: { fits: 10000 },
+};
+/** One Pulse count cannot hold more rows than this in Search. */
+export const SEARCH_ROWS_MAX = 50000;
+
+const fmtN = (n: number): string => Math.round(n).toLocaleString('en-US');
+
+/** Spec 078 D4: advice only; never saved as the load. */
+export function recommendLoad(sources: SourceCensus[]): { total: number; totalClean: number; suspect: SourceCensus[]; load: SearchLoad; why: string } {
+  const list = sources ?? [];
+  const total = list.reduce((a, s) => a + s.senders, 0);
+  const suspect = list.filter((s) => s.suspect);
+  const totalClean = list.filter((s) => !s.suspect).reduce((a, s) => a + s.senders, 0);
+  if (list.length === 0 || total === 0) {
+    return { total, totalClean, suspect, load: RECOMMENDED_LOAD, why: '' };
+  }
+  const basis = suspect.length ? totalClean : total;
+  const load: SearchLoad = basis <= LOAD_CEILING.daily.fits ? RECOMMENDED_LOAD : 'hourly';
+  const fitText = basis <= LOAD_CEILING.fast.fits ? 'any load fits' : 'Every hour fits best';
+  let why: string;
+  if (suspect.length) {
+    const names = suspect.map((s) => `${s.input} (${s.worker_group}, ${fmtN(s.senders)})`).join(', ');
+    why = `About ${fmtN(total)} senders. ${fmtN(suspect.reduce((a, s) => a + s.senders, 0))} come from ${names}, whose sender names change: fix its sender name first. Without it, about ${fmtN(totalClean)} senders: ${fitText}.`;
+  } else {
+    why = `About ${fmtN(total)} senders: ${fitText}.`;
+  }
+  return { total, totalClean, suspect, load, why };
+}
+
+/** Spec 078 D3: does this load hold this many senders? */
+export function loadVerdict(load: SearchLoad, senders: number): { level: 'ok' | 'risky' | 'over' | 'beyond'; text: string } {
+  if (senders > SEARCH_ROWS_MAX) {
+    return { level: 'beyond', text: `Beyond what one Pulse count can hold in Search (${fmtN(SEARCH_ROWS_MAX)} senders). See Sender names.` };
+  }
+  const c = LOAD_CEILING[load];
+  if (c.disabledAbove !== undefined && senders > c.disabledAbove) {
+    return { level: 'over', text: `Not available above ${fmtN(c.disabledAbove)} senders: the once-a-day count would run out of Search time.` };
+  }
+  if (senders > c.fits) {
+    return {
+      level: 'risky',
+      text: load === 'daily' ? 'May run out of Search time at this many senders.' : `Not tested above ${fmtN(c.fits)} senders.`,
+    };
+  }
+  return { level: 'ok', text: `Fits about ${fmtN(senders)} senders.` };
+}
 /** Seconds between pulse_state and the next link. Daily keeps the standard step; nothing on that load reads it. */
 export function chainStepS(load: SearchLoad): number {
   return load === 'fast' ? 240 : load === 'hourly' ? 600 : 120;

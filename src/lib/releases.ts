@@ -24,6 +24,17 @@ const ALERT_GUARD_WHY =
 
 export const RELEASES: Release[] = [
   {
+    version: '0.2.39',
+    date: '2026-12-14',
+    summary: 'Pulse recommends a load from your sender count, shows sender names during a gap, and adds a Health tab with a run doctor.',
+    changes: [
+      { where: 'settings', what: 'The load picker shows the senders count and recommends a load.', action: 'none' },
+      { where: 'settings', what: 'Sender names during a gap shows a table of the census and a Sample names Drawer with key hints.', action: 'none' },
+      { where: 'settings', what: 'Settings has a Health tab with a Search runs table. A run Drawer lists findings, offers Ask AI and Download for support. No change to searches, notifications or settings.', action: 'none' },
+    ],
+    readsOld: true,
+  },
+  {
     version: '0.2.38',
     date: '2026-12-11',
     summary: 'Pulse has its own logo on the Cribl Apps page and in the Cribl Marketplace.',

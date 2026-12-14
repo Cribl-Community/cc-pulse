@@ -1,0 +1,13 @@
+{
+ "id": "pulse_roll_call.1796799177124.oY7jBC",
+ "totalMetrics": {
+  "eventsIn": 1742,
+  "eventsOut": 166,
+  "bytesIn": 512000,
+  "startTime": 1796802357124,
+  "endTime": 1796802417124
+ },
+ "cpuMetrics": {
+  "totalCPUSeconds": 41.2
+ }
+}

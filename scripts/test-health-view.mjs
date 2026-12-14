@@ -35,6 +35,6 @@ t('no POST to /search/jobs in health sources', ![sec, setup, data].some((s) => /
 t('no job start helpers', ![sec, setup, data].some((s) => /runJob\(|startJob\(|createJob\(/.test(s)));
 t('no timer in the section', !/setInterval|setTimeout/.test(sec));
 t('section has id health and title', /id="health"/.test(sec) && /Health check/.test(sec) && /Check again/.test(sec) && /Show all \$\{/.test(sec));
-t('Setup renders it only once deployed', /newestDeployment && !demo && rows && <HealthSection/.test(setup));
+t('Setup renders its summary only once deployed', /newestDeployment && !demo && rows && <HealthSummary/.test(setup));
 t('scrolls on #health', /#health/.test(sec) && /scrollIntoView/.test(sec));
 process.exit(fail ? 1 : 0);

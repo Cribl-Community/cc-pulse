@@ -94,6 +94,24 @@ When you change the key of a Cribl source, its senders get new names. The source
 
 **Retire old names** mutes the old sender names of the changed key, so they stop showing as missing. A muted name comes back into the list only when it leaves the 24 h window. Pulse asks you to confirm first, because this rewrites the Search lookup `pulse_overrides.csv`, and each muted name gets a note that says why. Clearing a tick in the list only leaves that name out of the mute: it does not unmute a name that is already muted. To unmute a name early, for example when you revert the key and the old name sends again, open its sender page and choose **Unmute**.
 
+## During a gap
+
+When the daily count is missing or failed, **Sender names** shows a notice with a **See why** link to [Health and Search runs](health-and-runs.md). Below it, a census table lists, for each Cribl source, the senders the last census found.
+
+| Column | Meaning |
+|---|---|
+| **Source** | The Cribl source. |
+| **Senders** | How many senders the census saw. |
+| **Sample names** | Opens a Drawer with a few example sender names. |
+
+Key hints in the Sample names Drawer:
+
+- **ip**: the names are IP addresses. Choose a key that carries a host name.
+- **host**: the names are host names. Check that they are the ones you expect.
+- **custom rule**: a rule you wrote found the names. Check the rule if they look wrong.
+
+In the load picker, the **senders** count shows how many senders the last census found, and a recommendation suggests the load that fits that count.
+
 ## Display names and received names
 
 A **received name** is the name Pulse gets from the event. It stays the key for incidents, acks and links. A **display name** is a label you set to replace an unreadable received name. Only the label changes, not the Stream pack.

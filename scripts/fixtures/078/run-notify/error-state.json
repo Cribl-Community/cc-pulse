@@ -1,0 +1,11 @@
+{
+ "coordinated": true,
+ "errors": [
+  {
+   "message": "Signal event received in notify pipeline function, which cannot handle previews"
+  },
+  {
+   "message": "Signal event received in notify pipeline function, which cannot handle previews"
+  }
+ ]
+}

@@ -1,0 +1,1 @@
+import{a as e,r as t}from"./factory-CagAF5Eo.js";import{Cr as n,Er as r,_i as i,g as a}from"./healthData-CJtQerti.js";var o=e(t(),1);function s(){let{settings:e,historyLoaded:t,loadCharts:s}=a(),c=n(r(e?.searchLoad),e?.rollCall).historyOnTick,l=!!s&&i({historyOnTick:c,loaded:!!t});(0,o.useEffect)(()=>{l&&s()},[l])}export{s as t};

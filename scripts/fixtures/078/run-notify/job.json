@@ -1,0 +1,26 @@
+{
+ "id": "pulse_roll_call.1796799177124.oY7jBC",
+ "correlationId": "pulse_roll_call",
+ "appId": "cc-pulse",
+ "group": "default_search",
+ "type": "scheduled",
+ "user": "user-redacted",
+ "displayUsername": "A User",
+ "status": "failed",
+ "query": "dataset=\"pulse_metrics\" _metric==\"pulse.heartbeat\" | summarize last_seen=max(_time) by worker_group, input, asset | sort by worker_group, input, asset",
+ "earliest": "-26h",
+ "latest": "now",
+ "timezone": "Europe/Paris",
+ "timeCreated": 1796796000000,
+ "timeStarted": 1796802357124,
+ "timeCompleted": 1796802417124,
+ "internal": {
+  "maxResultsPerSearch": 50000
+ },
+ "stages": [
+  {
+   "id": "root",
+   "dependencies": []
+  }
+ ]
+}

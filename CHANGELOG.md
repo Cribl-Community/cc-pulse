@@ -3,6 +3,15 @@
 All notable Pulse changes are documented here. The public repository and the
 GitHub Release for each version carry the matching section.
 
+## [0.2.39] - 2026-12-14
+
+### Added
+
+- **The load picker recommends a load.** It shows your senders count and suggests the load that fits.
+- **Sender names during a gap.** A census table and a Sample names Drawer with ip, host and custom rule hints.
+- **Health tab and run doctor.** Settings → Health lists Search runs. A run Drawer shows findings, Ask AI and Download for support.
+  No change to searches, notifications or settings.
+
 ## [0.2.38] - 2026-12-11
 
 ### Added

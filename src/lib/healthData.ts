@@ -13,7 +13,12 @@ export const JOBS_LIMIT = 100;
 export const JOBS_MAX_PAGES = 5;
 
 /** error: the job's failure text, when the jobs response carries one (same fields the diagnostics bundle reads). */
-type Job = { correlationId: string; status: string; timeCreated: number; error?: string };
+type Job = {
+  correlationId: string; status: string; timeCreated: number; error?: string;
+  /** Spec 078: for the Search runs table. Missing fields stay undefined (the field names are best guesses). */
+  id?: string; timeStarted?: number; timeCompleted?: number; cpuS?: number; rowsIn?: number;
+};
+const numOf = (...v: unknown[]): number | undefined => { for (const x of v) { if (typeof x === 'number' && Number.isFinite(x)) return x; } return undefined; };
 
 /** The first non-empty error string a search job row carries: error, errorMessage, stats.error, statusMessage. */
 export function jobError(j: Record<string, unknown>): string | undefined {
@@ -44,7 +49,16 @@ export async function listScheduledJobs(get: Get = api): Promise<Job[]> {
       const cid = String(j.correlationId ?? '');
       if (!cid.startsWith('pulse_')) continue;
       const error = jobError(j);
-      out.push({ correlationId: cid, status: String(j.status ?? ''), timeCreated: Number(j.timeCreated ?? 0), ...(error ? { error } : {}) });
+      const cm = (j.cpuMetrics && typeof j.cpuMetrics === 'object' ? j.cpuMetrics : {}) as Record<string, unknown>;
+      const tm = (j.totalMetrics && typeof j.totalMetrics === 'object' ? j.totalMetrics : {}) as Record<string, unknown>;
+      const extra = {
+        ...(typeof j.id === 'string' ? { id: j.id } : {}),
+        ...(numOf(j.timeStarted) !== undefined ? { timeStarted: numOf(j.timeStarted) } : {}),
+        ...(numOf(j.timeCompleted) !== undefined ? { timeCompleted: numOf(j.timeCompleted) } : {}),
+        ...(numOf(j.cpuSeconds, j.cpuTime, cm.totalCPUSeconds) !== undefined ? { cpuS: numOf(j.cpuSeconds, j.cpuTime, cm.totalCPUSeconds) } : {}),
+        ...(numOf(j.eventsIn, j.rowsIn, tm.eventsIn) !== undefined ? { rowsIn: numOf(j.eventsIn, j.rowsIn, tm.eventsIn) } : {}),
+      };
+      out.push({ correlationId: cid, status: String(j.status ?? ''), timeCreated: Number(j.timeCreated ?? 0), ...(error ? { error } : {}), ...extra });
     }
     if (rows.length < JOBS_LIMIT) break;
   }
@@ -59,6 +73,10 @@ export type HealthLoaderArgs = {
   packs?: Record<string, string | null>;
   snapshot?: HealthInput['snapshot'];
   load?: SearchLoad;
+  /** Spec 078: the sender census by source, for search:fleet-size. */
+  census?: HealthInput['census'];
+  /** When that census was counted (census/latest `at`, epoch ms): past CENSUS_TTL_S, no fleet-size row. */
+  censusAt?: number;
   /** settings.rollCall: the hour the hourly digest and the daily roll call are scheduled at. */
   rollCall?: { hour: number; tz: string };
   rollupMode?: boolean;
@@ -188,7 +206,7 @@ export async function loadHealthInput(a: HealthLoaderArgs, get: Get = api): Prom
   return {
     nowMs: a.nowMs, groups: a.groups, bundledPackVersion: a.bundledPackVersion,
     packs: a.packs ? { data: a.packs } : undefined,
-    routes, dests, datasets, rollupMode: a.rollupMode, ...(a.rollupReadyAtMs !== undefined ? { rollupReadyAtMs: a.rollupReadyAtMs } : {}), snapshot: a.snapshot, load: a.load, rollCall: a.rollCall,
+    routes, dests, datasets, rollupMode: a.rollupMode, ...(a.rollupReadyAtMs !== undefined ? { rollupReadyAtMs: a.rollupReadyAtMs } : {}), snapshot: a.snapshot, load: a.load, ...(a.census ? { census: a.census, ...(a.censusAt !== undefined ? { censusAt: a.censusAt } : {}) } : {}), rollCall: a.rollCall,
     saved, jobs, targets: a.targets, routeTargets: a.routeTargets, email: a.email, existingTargets: existing,
     ...(searchDeploy ? { searchDeploy: 'data' in searchDeploy ? { data: searchDeploy.data ? { app: searchDeploy.data.app, at: searchDeploy.data.at,
       // Spec 062 D4: a record written after a failed step says where it stopped.

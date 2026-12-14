@@ -59,6 +59,7 @@ export const DOCS_TREE: DocGroup[] = [
     title: 'Troubleshooting',
     pages: [
       { slug: 'health-check', title: 'Health check', file: 'health-check.md' },
+      { slug: 'health-and-runs', title: 'Health and Search runs', file: 'health-and-runs.md' },
       { slug: 'diagnostics', title: 'Diagnostics bundle', file: 'diagnostics.md' },
       { slug: 'common-problems', title: 'Common problems', file: 'common-problems.md' },
     ],

@@ -7,7 +7,7 @@ import type { SearchLoad } from '../lib/cadence';
 import { useKeepInProduct } from '../components/useKeepInProduct';
 import { summaryTail } from '../lib/beforeDeploy';
 import { RECOMMENDED_LOAD } from '../lib/cadence';
-import { HealthSection } from '../components/HealthSection';
+import { HealthSummary } from '../components/HealthSection';
 import { healthSnapshot, rollupView, watchedHealthGroups } from '../lib/healthData';
 import { NextStepsCard } from '../components/NextStepsCard';
 import { DemoNextSteps } from '../components/DemoNextSteps';
@@ -812,8 +812,8 @@ export function Setup() {
         {demo ? <DemoNextSteps onAction={(n) => { if (n.id === 'wait-heartbeats') { reloadAll(); return true; } }} />
           : !guided && <NextStepsCard items={steps.list} onDismiss={steps.onDismiss}
           onAction={(n) => { if (n.id === 'add-channel') { void openAddChannel(); return true; } if (n.id === 'wait-heartbeats') { reloadAll(); return true; } }} />}
-        {/* Spec 044 §4: the Health check (#health), once deployed; GETs only, never a search job. */}
-        {newestDeployment && !demo && rows && <HealthSection args={{
+        {/* Spec 078 D7: the checks live on Settings → Health; Setup keeps a one-line summary that links there (GETs only). */}
+        {newestDeployment && !demo && rows && <HealthSummary args={{
           groups: watchedHealthGroups(rows.map((g) => g.id), deployments),
           packs: Object.fromEntries(rows.map((g) => [g.id, g.pulse ?? null])), bundledPackVersion: PACK_VERSION, snapshot: healthSnap,
           load: settings.searchLoad, rollCall: settings.rollCall, rollupMode: rv.rollupMode, rollupReadyAtMs: rv.rollupReadyAtMs, targets: settings.notify?.targets ?? [],
@@ -832,8 +832,8 @@ export function Setup() {
           </div>
         </Section>
         <div className="span-12 stack">{deployBar('all')}{guideNav}</div>
-        {/* Demo: the Health check runs on the demo groups' local input (demoHealthInput), with no request. */}
-        {demo && <HealthSection args={{ groups: [] }} />}
+        {/* Demo: the summary runs on the demo groups' local input (demoHealthInput), with no request. */}
+        {demo && <HealthSummary args={{ groups: [] }} />}
       </>}
 
       {view === 'stream' && <>

@@ -4,10 +4,14 @@ import type { AiSettings, AppSettings } from './settings';
 /* Cribl AI = the org's own AI Settings, reached through the generic agent endpoint (same contract as
    the pack-generator app): NDJSON stream, keep chunk.content, drop reasoning; the agent ignores the
    system role so the system prompt is prepended to the user message. */
-async function criblAi(system: string, user: string): Promise<string> {
+export type Turn = { role: 'user' | 'assistant'; content: string };
+const turnsOf = (user: string | Turn[]): Turn[] => (typeof user === 'string' ? [{ role: 'user', content: user }] : user);
+
+async function criblAi(system: string, user: string | Turn[]): Promise<string> {
+  const ms = turnsOf(user).map((m, i) => (i === 0 ? { ...m, content: `${system}\n\n---\n\n${m.content}` } : m));
   const res = await fetch(`${apiBase()}/ai/q/agents/open_investigator`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messages: [{ role: 'user', content: `${system}\n\n---\n\n${user}` }], stream: true, context: {}, tools: [], sessionId: crypto.randomUUID() }),
+    body: JSON.stringify({ messages: ms, stream: true, context: {}, tools: [], sessionId: crypto.randomUUID() }),
   });
   if (!res.ok) throw new Error(`Cribl AI ${res.status}: ${(await res.text()).slice(0, 200)}`);
   let out = '';
@@ -26,21 +30,21 @@ async function criblAi(system: string, user: string): Promise<string> {
 
 /* External providers: the app calls the public URL with no key; config/proxies.yml injects the key
    from the encrypted KV entry secrets/<provider>ApiKey. */
-async function anthropic(model: string, system: string, user: string) {
+async function anthropic(model: string, system: string, user: string | Turn[]) {
   const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST',
     headers: { 'Content-Type': 'application/json', 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify({ model, max_tokens: 2000, system, messages: [{ role: 'user', content: user }] }) });
+    body: JSON.stringify({ model, max_tokens: 2000, system, messages: turnsOf(user) }) });
   if (!r.ok) throw new Error(`Anthropic ${r.status}`);
   return ((await r.json()) as { content: { text?: string }[] }).content.map((c) => c.text ?? '').join('');
 }
-async function openai(model: string, system: string, user: string) {
+async function openai(model: string, system: string, user: string | Turn[]) {
   const r = await fetch('https://api.openai.com/v1/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }) });
+    body: JSON.stringify({ model, messages: [{ role: 'system', content: system }, ...turnsOf(user)] }) });
   if (!r.ok) throw new Error(`OpenAI ${r.status}`);
   return ((await r.json()) as { choices: { message: { content: string } }[] }).choices[0].message.content;
 }
 
-export const complete = (ai: AiSettings, system: string, user: string) =>
+export const complete = (ai: AiSettings, system: string, user: string | Turn[]) =>
   ai.provider === 'anthropic' ? anthropic(ai.model, system, user) : ai.provider === 'openai' ? openai(ai.model, system, user) : criblAi(system, user);
 
 /* ---------- Ask Pulse: closed action set, plan-then-confirm ---------- */

@@ -1,10 +1,11 @@
 /* Spec 013 §1 navigation consolidation: the config pages live as tabs under /settings/<tab>, and their
    old top-level routes redirect there. Pure helpers, kept out of the .tsx files so those only export components. */
 
-export type SettingsTab = 'general' | 'setup' | 'thresholds' | 'policies';
+export type SettingsTab = 'general' | 'setup' | 'health' | 'thresholds' | 'policies';
 export const SETTINGS_TABS: readonly { key: SettingsTab; name: string }[] = [
   { key: 'general', name: 'General' },
   { key: 'setup', name: 'Setup' },
+  { key: 'health', name: 'Health' },
   { key: 'thresholds', name: 'Thresholds' },
   { key: 'policies', name: 'Policies' },
 ];

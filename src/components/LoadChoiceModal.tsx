@@ -1,9 +1,15 @@
 import { useState } from 'react';
+import { Link as RouterLink } from 'react-router-dom';
 import { Alert, Button, Checkbox, Collapse, Modal, RadioGroup, RadioTile, Tag, Text } from '@capra/core';
-import { EXPERIMENTAL_LOADS, LOAD_LABEL, OFFERED_LOADS, RECOMMENDED_LOAD, alertDelayMaxS, cadenceOf, normalizeLoad, searchesVsRecommended, type SearchLoad } from '../lib/cadence';
+import {
+  EXPERIMENTAL_LOADS, LOAD_CEILING, LOAD_LABEL, OFFERED_LOADS, RECOMMENDED_LOAD, SEARCH_ROWS_MAX, alertDelayMaxS, cadenceOf,
+  loadVerdict, normalizeLoad, recommendLoad, searchesVsRecommended, type SearchLoad,
+} from '../lib/cadence';
+import type { SourceCensus } from '../lib/census';
 import { experimentalGainLine, experimentalWarning } from '../lib/loadLabels';
 import type { RollCall } from '../lib/settings';
 import { EconomyFields } from './EconomyFields';
+import { useCensus } from './useCensus';
 
 const BEST_FOR: Record<SearchLoad, string> = {
   standard: 'Short tests on a small fleet. Not for production.',
@@ -36,23 +42,44 @@ export type LoadChoice = { searchLoad: SearchLoad; searchLoadChosenAt: string; r
 /** Save / Next stay off while an experimental load is chosen and its box is not ticked (spec 046 D8 step 5). */
 export const loadBlocked = (load: SearchLoad, ack: boolean): boolean => isExperimental(load) && !ack;
 
+const fmtN = (n: number): string => Math.round(n).toLocaleString('en-US');
+
+/** Spec 078 D3: the Economy tile is off above its ceiling (also when the count is beyond what Search can hold). */
+export const economyOff = (senders: number | undefined): boolean =>
+  senders !== undefined && senders > (LOAD_CEILING.daily.disabledAbove ?? Infinity);
+
 /** The reusable content: tiles, notes, the roll-call time and zone. Controlled by the parent (also page 1 of the first-deploy Modal).
- *  The experimental tiles sit under a collapsed Advanced section that opens on its own when `current` is one of them. */
-export function LoadChoiceBody({ value, onChange, rollCall, onRollCallChange, groups, sources, current, ack, onAckChange }: {
+ *  The experimental tiles sit under a collapsed Advanced section that opens on its own when `current` is one of them.
+ *  Spec 078: it runs the sender census when it opens (useCensus; `census` overrides it in tests). The recommendation is
+ *  advice only: a Tag and a line of text, never a call to onChange. */
+export function LoadChoiceBody({ value, onChange, rollCall, onRollCallChange, groups, sources, current, ack, onAckChange, census }: {
   value: SearchLoad; onChange: (l: SearchLoad) => void;
   rollCall: RollCall; onRollCallChange: (r: RollCall) => void;
   groups: number; sources: number;
   current?: SearchLoad;
   ack: boolean; onAckChange: (v: boolean) => void;
+  census?: SourceCensus[];
 }) {
+  const live = useCensus();
+  const seen = census ?? (!live.loading && !live.error ? live.sources : []);
+  const rec = recommendLoad(seen);
+  const known = seen.length > 0 && rec.total > 0 ? rec : undefined;
+  const beyond = !!known && known.total > SEARCH_ROWS_MAX;
+  const recommended: SearchLoad = known ? known.load : RECOMMENDED_LOAD;
+  const recCount = known ? (known.suspect.length ? known.totalClean : known.total) : 0;
   const tile = (id: SearchLoad) => {
     const c = cadenceOf(id, rollCall);
+    const verdict = known ? loadVerdict(id, known.total) : undefined;
+    const off = id === 'daily' && economyOff(known?.total);
+    const overReason = off && verdict?.level !== 'over' ? loadVerdict('daily', SEARCH_ROWS_MAX).text : undefined;
     return (
-      <RadioTile key={id} value={id} description={`Best for: ${BEST_FOR[id]}`}>
+      <RadioTile key={id} value={id} description={`Best for: ${BEST_FOR[id]}`} disabled={off}>
         {LOAD_LABEL[id]}
-        {id === RECOMMENDED_LOAD && <> <Tag size="sm" color="default">Recommended</Tag></>}
+        {id === recommended && <> <Tag size="sm" color="default">{known ? `Recommended for about ${fmtN(recCount)} senders` : 'Recommended'}</Tag></>}
         {isExperimental(id) && <> <Tag size="sm" color="warning">Experimental</Tag></>}
         <div>
+          {verdict && <><Text variant="body-sm-normal" color={verdict.level === 'ok' ? 'subtle' : 'warning'}>{verdict.text}</Text><br /></>}
+          {overReason && <><Text variant="body-sm-normal" color="warning">{overReason}</Text><br /></>}
           <Text variant="body-sm-normal" color="subtle">{`Alerts: ${alertsText(id)}`}</Text><br />
           <Text variant="body-sm-normal" color="subtle">{searchText(id, c.runsPerDay)}</Text><br />
           <Text variant="body-sm-normal" color="subtle">{`Overview: at most ${humanAge(c.snapshotMaxAgeS)} old`}</Text>
@@ -66,6 +93,16 @@ export function LoadChoiceBody({ value, onChange, rollCall, onRollCallChange, gr
   const pick = (v: string) => { const l = normalizeLoad(v); if (l !== value || isExperimental(l)) onAckChange(false); onChange(l); };
   return (
     <div className="stack">
+      {known && (
+        <div>
+          {known.suspect.length > 0 && <><Text color="warning">{known.why}</Text><br /></>}
+          <Text>{known.suspect.length > 0
+            ? `Senders seen in the last hour: about ${fmtN(known.totalClean)} senders, not counting the sources whose names change.`
+            : `Senders seen in the last hour: about ${fmtN(known.total)} senders.`}</Text>
+          {beyond && <><br /><Text color="warning">{`More than ${fmtN(SEARCH_ROWS_MAX)} senders: beyond what one Pulse count can hold in Search.`}</Text></>}
+          {(known.suspect.length > 0 || beyond) && <>{' '}<RouterLink className="lk" to="/sender-names">Sender names</RouterLink></>}
+        </div>
+      )}
       <RadioGroup name="load-choice" aria-label="How often should Pulse check?" value={value} layout="vertical" onChange={(e) => pick(e.target.value)}>
         {main.map(tile)}
         <Collapse title="Advanced" defaultExpanded={isExperimental(current ?? value)}>

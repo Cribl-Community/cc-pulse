@@ -22,6 +22,9 @@ import { useTimeScope } from '../scopeContext';
 import { KeyChangeNotice } from '../components/KeyChangeNotice';
 import { beforeChangeText, countedView, gapSources, keyChangeStatus, loadKeyChanges, loadKeyCounts, oldNames, oldNamesLine, pendingChangeText, splitAtChange, packCount, savedCountFor, saveKeyCount, type KeyChange, type KeyRow, type SavedCount } from '../lib/keyChange';
 import { normalizeLoad } from '../lib/cadence';
+import { CensusRowsSection } from '../components/CensusRows';
+
+const CENSUS_DAILY_DESCRIPTION = 'Counted from the last hour of heartbeats, because the daily count did not finish';
 
 const NOT_COUNTED = 'Not counted yet';
 
@@ -135,7 +138,9 @@ export function Identity() {
   )), [gap, srcs, changes]);
   const inGap = gapSrcs.length > 0;
   const tableSrcs = inGap ? gapSrcs : srcs;
-  const open = tableSrcs.find((s) => s.id === params.get('source'));
+  const [censusPick, setCensusPick] = useState<Src | undefined>();
+  const dailyLoad = normalizeLoad(settings?.searchLoad) === 'daily';
+  const open = tableSrcs.find((s) => s.id === params.get('source')) ?? (!tableSrcs.length && gap && censusPick?.id === params.get('source') ? censusPick : undefined);
   const highlightScan = params.get('scan') === '1';
   const n = (h: string) => srcs.filter((s) => s.health.health === h).length;
 
@@ -244,7 +249,7 @@ export function Identity() {
       <Metric label="By sender IP only" value={n('fallback')} loading={busy} tag={n('fallback') ? { label: "Relays and NAT", color: "info" } : undefined} hint="relays and NAT can hide senders" />
       <Metric label="Needs a key" value={n('weak') + n('source')} loading={busy} tag={n('weak') + n('source') ? { label: "Action", color: "warning" } : undefined} hint="placeholder names or one entity for the whole Cribl source" />
 
-      <Section title="Cribl sources" description="worst first" loading={busy} error={error} onRetry={refresh}
+      <Section title="Cribl sources" description={!tableSrcs.length && gap ? (dailyLoad ? CENSUS_DAILY_DESCRIPTION : gap.description) : 'worst first'} loading={busy} error={error} onRetry={refresh}
         action={srcs.length ? <div className="row wrap stack-sm" style={{ alignItems: 'center' }}>
           {scanRunning && scanProgress
             ? <Text variant="body-sm-normal">{scanSummaryLine(`${scanProgress.done} of ${scanProgress.total} finished`, renamedTotal)}</Text>
@@ -258,8 +263,16 @@ export function Identity() {
                 ? <Button size="sm" variant={highlightScan ? 'primary' : 'secondary'} autoFocus={highlightScan} onClick={startSourceCheck}>Check all sources</Button>
                 : <Button size="sm" variant={highlightScan ? 'primary' : 'secondary'} disabled>Check all sources</Button>}
         </div> : undefined}>
-        {!tableSrcs.length && gap ? <EmptyState title={gap.title} description={gap.description} size="md">{gap.cta}</EmptyState>
-          : !tableSrcs.length ? <EmptyState title="No Cribl source yet" description="Deploy Pulse to a worker group first." size="md">{setup === 'not-deployed' ? <SetupPulseButton /> : null}</EmptyState>
+        {!tableSrcs.length && gap ? <div className="stack-sm">
+            <Alert appearance="warning" title={gap.title}><div className="stack-sm"><Text>{gap.description}</Text>{gap.cta}</div></Alert>
+            <CensusRowsSection labels={{ sample: 'Sample names', choose: 'Choose key', changing: 'Changing' }} onChoose={(c) => {
+              const id = `${c.worker_group}|${c.input}`;
+              setCensusPick({ id, group: c.worker_group, input: c.input, list: [], health: sourceIdentity([]), how: NOT_COUNTED });
+              setAdvisorScanSamples(undefined);
+              setParams((prev) => { const next = new URLSearchParams(prev); next.set('source', id); return next; });
+            }} />
+          </div>
+          :!tableSrcs.length ? <EmptyState title="No Cribl source yet" description="Deploy Pulse to a worker group first." size="md">{setup === 'not-deployed' ? <SetupPulseButton /> : null}</EmptyState>
           : <>
             {inGap && gap && <Alert appearance="warning" title={gap.title}><div className="stack-sm"><Text>{gap.description}</Text>{gap.cta}</div></Alert>}
             {changed.slice(0, 5).map((c) => (

@@ -1,0 +1,77 @@
+{
+ "note": "synthetic census rows (spec 078 D1), -1h",
+ "rows": [
+  {
+   "worker_group": "prod-eu",
+   "input": "wef:in_wef_windows",
+   "asset_src": "field:Computer",
+   "senders": 1200,
+   "heartbeats": 432000,
+   "minutes": 60,
+   "sender_minutes": 72000
+  },
+  {
+   "worker_group": "prod-eu",
+   "input": "syslog:in_syslog_net",
+   "asset_src": "syslog",
+   "senders": 90,
+   "heartbeats": 32400,
+   "minutes": 60,
+   "sender_minutes": 5400
+  },
+  {
+   "worker_group": "prod-eu",
+   "input": "syslog:in_syslog_net",
+   "asset_src": "ip",
+   "senders": 6,
+   "heartbeats": 2160,
+   "minutes": 60,
+   "sender_minutes": 360
+  },
+  {
+   "worker_group": "prod-us",
+   "input": "http:in_http_app",
+   "asset_src": "host",
+   "senders": 40,
+   "heartbeats": 14400,
+   "minutes": 60,
+   "sender_minutes": 2400
+  },
+  {
+   "worker_group": "prod-us",
+   "input": "tcp:in_tcp_fw",
+   "asset_src": "csv:2",
+   "senders": 24,
+   "heartbeats": 8640,
+   "minutes": 60,
+   "sender_minutes": 1440
+  },
+  {
+   "worker_group": "prod-us",
+   "input": "splunk_tcp:in_s2s",
+   "asset_src": "host",
+   "senders": 50,
+   "heartbeats": 18000,
+   "minutes": 60,
+   "sender_minutes": 3000
+  },
+  {
+   "worker_group": "edge-paris",
+   "input": "http:in_edge_otel",
+   "asset_src": "field:host.name",
+   "senders": 12,
+   "heartbeats": 4320,
+   "minutes": 60,
+   "sender_minutes": 720
+  },
+  {
+   "worker_group": "edge-paris",
+   "input": "syslog:in_syslog_ups",
+   "asset_src": "kv:devname",
+   "senders": 8,
+   "heartbeats": 2880,
+   "minutes": 60,
+   "sender_minutes": 480
+  }
+ ]
+}

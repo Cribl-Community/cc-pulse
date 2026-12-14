@@ -84,6 +84,21 @@ ok(st(job(100), 'search.state') === 'warn', 'state late → warn');
 ok(st(job(141), 'search.state') === 'fail', 'state > 2× → fail');
 ok(st(job(10, 'failed'), 'search.state') === 'fail', 'state failed → fail');
 ok(st(w({ jobs: data([]) }), 'search.state') === 'fail', 'state none → fail');
+// Spec 078 D7 (review R3): a failed run's check links to its run Drawer, /settings/health?job=<id>.
+{
+  const failedRow = (extra = {}) => w({ jobs: data([{ id: '1765432100.123_ab/c', correlationId: 'pulse_state', status: 'failed', timeCreated: ago(10), ...extra }]) });
+  const f = get(failedRow(), 'search.state');
+  ok(f?.status === 'fail' && f.fix?.to === '/settings/health?job=1765432100.123_ab%2Fc' && f.fix?.label === 'See why',
+    `failed run → fix See why /settings/health?job=<id> (got ${JSON.stringify(f?.fix)})`);
+  const noId = get(w({ jobs: data([{ correlationId: 'pulse_state', status: 'failed', timeCreated: ago(10) }]) }), 'search.state');
+  ok(noId?.status === 'fail' && noId.fix?.to === '/settings/setup', `failed run without an id → Setup fix (got ${JSON.stringify(noId?.fix)})`);
+  const late = get(w({ jobs: data([{ id: 'j1', correlationId: 'pulse_state', status: 'completed', timeCreated: ago(141) }]) }), 'search.state');
+  ok(late?.status === 'fail' && late.fix?.to === '/settings/setup', 'late (not failed) run keeps the Setup fix');
+  const lf = get(w({ snapshot: undefined, jobs: data([{ id: 'j9', correlationId: 'pulse_state', status: 'failed', timeCreated: ago(10) }]) }), 'lake.fresh');
+  ok(lf?.status === 'unknown' && /failed/.test(lf.detail) && lf.fix?.to === '/settings/health?job=j9', `lake.fresh, failed snapshot run → See why its Drawer (got ${JSON.stringify(lf?.fix)})`);
+  const lr = get(w({ snapshot: undefined, jobs: data([{ id: 'j9', correlationId: 'pulse_state', status: 'running', timeCreated: ago(10) }]) }), 'lake.fresh');
+  ok(lr?.status === 'unknown' && !lr.fix, 'lake.fresh, running snapshot run → no fix');
+}
 ok(st(job(10, 'completed', [{ correlationId: 'pulse_state', status: 'failed', timeCreated: ago(200) }, { correlationId: 'other', status: 'failed', timeCreated: ago(1) }]), 'search.state') === 'ok', 'newest by timeCreated among matching rows');
 ok(st(job(100, 'failed', [{ correlationId: 'pulse_state', status: 'completed', timeCreated: ago(5) }]), 'search.state') === 'ok', 'newest wins regardless of order');
 ok(st(w({ load: 'daily', jobs: data([{ correlationId: 'pulse_roll_call', status: 'completed', timeCreated: ago(600) }]), saved: data([{ id: 'pulse_roll_call', enabled: true, cron: '0 6 * * *' }]) }), 'search.state') === 'ok', 'daily uses pulse_roll_call');
@@ -128,6 +143,7 @@ ok(idFix?.to === '/sender-names' && idFix?.label === 'Open Sender names', `ident
     w({ saved: data([]) }), w({ jobs: data([]) }), w({ snapshot: { ...good.snapshot, rollupOk: false } }),
     w({ targets: ['system_notifications'] }), w({ existingTargets: data([]) }), src([{ asset: '(source)', key_src: 'none' }]),
     w({ datasets: { forbidden: '/products/lake/lakes/default/datasets' } }), w({ jobs: { error: '500' } }),
+    w({ jobs: data([{ id: 'j1', correlationId: 'pulse_state', status: 'failed', timeCreated: ago(10) }]) }),
   ];
   const fixes = bad.flatMap((i) => H.healthChecks(i)).filter((c) => c.fix).map((c) => `${c.id} → ${c.fix.to}`);
   const dead = [...new Set(fixes)].filter((f) => !matches(f.split(' → ')[1]));

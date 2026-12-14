@@ -117,27 +117,27 @@ export function dailyGapText(rollCall: { hour: number; minute?: number; tz: stri
   return `Economy counts senders once a day, at ${p(rollCall.hour)}:${p(rollCall.minute ?? 0)} ${rollCall.tz}. It has not run since you chose it. Until then, Compute now on the Overview loads the senders. A reload clears them.`;
 }
 
-export type RollCallJob = { status: string; createdS: number; error?: string };
+export type RollCallJob = { id?: string; status: string; createdS: number; error?: string };
 
 /** The newest pulse_roll_call job created in the last 26 h, timeCreated (ms) turned into seconds, with its error if any. */
-export function newestRollCall(jobs: { correlationId: string; status: string; timeCreated: number; error?: string }[], nowMs: number): RollCallJob | undefined {
-  let best: { status: string; timeCreated: number; error?: string } | undefined;
+export function newestRollCall(jobs: { id?: string; correlationId: string; status: string; timeCreated: number; error?: string }[], nowMs: number): RollCallJob | undefined {
+  let best: { id?: string; status: string; timeCreated: number; error?: string } | undefined;
   for (const j of jobs) {
     if (j.correlationId !== 'pulse_roll_call' || !(j.timeCreated > 0) || nowMs - j.timeCreated > 26 * 3600 * 1000) continue;
     if (!best || j.timeCreated > best.timeCreated) best = j;
   }
   if (!best) return undefined;
-  return { status: best.status, createdS: best.timeCreated / 1000, ...(best.error ? { error: best.error } : {}) };
+  return { ...(best.id ? { id: best.id } : {}), status: best.status, createdS: best.timeCreated / 1000, ...(best.error ? { error: best.error } : {}) };
 }
 
 /** Why the daily count left no senders, from the newest roll-call job (spec 076 D5). */
-export function dailyGapReason(rollCall: { hour: number; minute?: number; tz: string }, job: RollCallJob | undefined): string {
+export function dailyGapReason(rollCall: { hour: number; minute?: number; tz: string }, job: RollCallJob | undefined, finding?: { title: string }): string {
   if (!job) return dailyGapText(rollCall);
   const parts = new Intl.DateTimeFormat('en-GB', { timeZone: rollCall.tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(job.createdS * 1000));
   const get = (t: string) => parts.find((x) => x.type === t)?.value ?? '00';
   const hhmm = `${get('hour').padStart(2, '0')}:${get('minute').padStart(2, '0')}`;
   if (job.status === 'failed') {
-    return `The daily count at ${hhmm} failed${job.error ? `: ${job.error.slice(0, 160)}` : ''}. Compute now on the Overview loads the senders; a reload clears them. If it fails again, deploy Search from Setup.`;
+    return `The daily count at ${hhmm} failed${job.error ? `: ${job.error.slice(0, 160)}` : finding ? `: ${finding.title}` : ''}. Compute now on the Overview loads the senders; a reload clears them. If it fails again, deploy Search from Setup.`;
   }
   if (job.status === 'completed') return `The daily count ran at ${hhmm} but saved no senders. Compute now on the Overview loads them; a reload clears them.`;
   return `The daily count started at ${hhmm} and has not finished. Reload in a few minutes.`;

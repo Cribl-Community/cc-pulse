@@ -99,7 +99,7 @@ t('live: older pack warns', st('stream.pack.g1') === 'warn');
 t('live: no heartbeat while deployed is a Problem', H.healthChecks({ ...inp, snapshot: empty }).find((c) => c.id === 'lake.fresh').status === 'fail');
 const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 const setupSrc = strip(readFileSync(join(root, 'src/pages/Setup.tsx'), 'utf8'));
-const liveArgs = (setupSrc.match(/newestDeployment && !demo && rows && <HealthSection args=\{\{[\s\S]*?\}\} \/>/) ?? [''])[0];
+const liveArgs = (setupSrc.match(/newestDeployment && !demo && rows && <HealthSummary args=\{\{[\s\S]*?\}\} \/>/) ?? [''])[0];
 t('Setup: live HealthSection args pass the snapshot', /snapshot: healthSnap/.test(liveArgs) && /healthSnapshot\(\{ fleet, stateSource, stateReason, rollupVerdict \}\)/.test(setupSrc));
 t('Setup: live HealthSection args pass bundledPackVersion = PACK_VERSION', /bundledPackVersion: PACK_VERSION/.test(liveArgs));
 const secSrc = strip(readFileSync(join(root, 'src/components/HealthSection.tsx'), 'utf8'));

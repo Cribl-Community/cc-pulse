@@ -37,7 +37,7 @@ export function listPackRoutes() { return Promise.resolve([]); }
 export function api(path) { return Promise.resolve({ items: [{ version: '4.19.0' }] }); }
 `;
 const STATE = `export function usePulse() { return globalThis.__PULSE; }`;
-const stub = (name) => `export function ${name}() { return null; }`;
+const stub = (name) => `export function ${name}() { return null; }${name === 'HealthSection' ? ' export function HealthSummary() { return null; }' : ''}`;
 await build({
   entryPoints: [join(dir, 'entry.tsx')], bundle: true, format: 'iife', platform: 'browser', outfile: join(dir, 'app.js'), logLevel: 'error', jsx: 'automatic',
   loader: { '.css': 'empty', '.svg': 'empty', '.png': 'empty', '.woff': 'empty', '.woff2': 'empty', '.ttf': 'empty' },

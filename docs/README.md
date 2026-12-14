@@ -63,6 +63,7 @@ Pulse works with Stream, Search, Lake, and Cribl.Cloud and hybrid worker groups.
 ### Troubleshooting
 
 * [Health check](health-check.md): what each lane checks.
+* [Health and Search runs](health-and-runs.md): the Health tab, the run Drawer, findings, Ask AI and Download for support.
 * [Diagnostics bundle](diagnostics.md): building a bundle to send for support.
 * [Common problems and known limits](common-problems.md): the usual fixes and the known limits.
 
