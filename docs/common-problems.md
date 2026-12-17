@@ -23,7 +23,7 @@
 Open **Settings → Setup → Health check** first. It shows which lane (Stream, Lake, Search, Alerts or Sender names) is failing and why.
 
 * Heartbeats take about 15 minutes to arrive. If Overview still shows *No senders yet* after that, check that the worker group deployed successfully and that the watched sources receive events.
-* If the lanes look fine but the first alert is late, remember that a new install learns for a day before incident alerts run. The Alerts page shows *Learning* until then. On *Every hour* an alert comes about 90 min after a sender goes silent, so wait for that before you assume the alert is broken.
+* If the lanes look fine but the first alert is late, remember that a new install learns for a day before incident alerts run. The Alerts page shows *Learning* until then. On *Every hour* an alert comes about 2 hours after a sender goes silent, so wait for that before you assume the alert is broken.
 
 ### Download diagnostics
 

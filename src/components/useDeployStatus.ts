@@ -82,7 +82,9 @@ export type StatusRead = { manifest: SearchDeployment | null; all: { id: string;
 
 /** One read of what is deployed (GET only): deployments/search, and the saved searches, the group list and the extra
  *  reads when asked for. A failed part reads as empty, so the line shows what is known. */
-export async function readDeployStatus({ saved, groups }: { saved: boolean; groups: boolean }): Promise<StatusRead> {
+export async function readDeployStatus({ saved, groups, demo = false }: { saved: boolean; groups: boolean; demo?: boolean }): Promise<StatusRead> {
+  // Demo (spec 081 F6): no request; the searches the last demo deploy installed (none before one).
+  if (demo) return (await import('../lib/demo')).demoStatusRead();
   const [manifest, all, gs, extra] = await Promise.all([
     loadSearchManifest().catch(() => null),
     saved ? listSaved().catch(() => []) : Promise.resolve([]),
@@ -90,6 +92,16 @@ export async function readDeployStatus({ saved, groups }: { saved: boolean; grou
     saved ? readExtra() : Promise.resolve(null),
   ]);
   return { manifest, all, groupIds: gs.map((g) => g.id), extra };
+}
+
+/** Spec 083 D6 (review R2): the review read before one group's Accuracy change from Settings (GET only), as switchReview
+ *  takes it. Unlike readDeployStatus a failed part throws: an unread drift must not read as "nothing edited". */
+export async function readSwitchReview(settings: AppSettings): Promise<{ deployed: boolean; drift: DriftRow[] }> {
+  const m = await loadSearchManifest();
+  if (!m) return { deployed: false, drift: [] };
+  const [all, extra] = await Promise.all([listSaved(), readExtra()]);
+  if (!extra.notifications || !extra.targetTypes || !extra.lookups || !extra.sources) throw new Error('the notifications or lookups could not be read');
+  return { deployed: true, drift: driftOf(settings, all, m, extra) };
 }
 
 /**
@@ -104,9 +116,8 @@ export function useDeployStatus({ settings, records, groups, saved = true, reads
     () => (demo ? { manifest: null, all: [], groupIds: [], extra: null } : null));
   const readGroups = groups === undefined;
   useEffect(() => {
-    if (demo) return; // demo: nothing is read
-    let on = true;
-    void readDeployStatus({ saved, groups: readGroups }).then((r) => { if (on) setRead(r); });
+    let on = true; // demo: nothing is requested, only the last demo deploy is read back
+    void readDeployStatus({ saved, groups: readGroups, demo }).then((r) => { if (on) setRead(r); });
     return () => { on = false; };
   }, [demo, saved, readGroups, reads]);
   return useMemo(() => {

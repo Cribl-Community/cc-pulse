@@ -116,7 +116,7 @@ try {
   await page.waitForFunction(() => document.getElementById('line')?.textContent !== 'loading', null, { timeout: 15000 });
   const banner0 = await text(page, 'banner');
   ok(/deployed: 0\.2\.11/.test(banner0), `on mount: the upgrade banner from 0.2.11 (${banner0.slice(0, 70)}…)`);
-  ok((await text(page, 'mixed')) === 'Economy · once a day+Every 5 minutes (experimental)', 'on mount: two search loads are running');
+  ok((await text(page, 'mixed')) === 'Once a day+Every 5 minutes (experimental)', 'on mount: two search loads are running');
   ok((await reads(page)) === 1, 'on mount: deployments/search read once');
 
   // A re-render that does not bump `reads` reads nothing.

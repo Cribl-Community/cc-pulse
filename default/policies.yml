@@ -33,13 +33,21 @@ policies:
   # Search only lets a policiesOnly app read a dataset if it is listed here BY NAME (no wildcard) —
   # otherwise jobs fail with 500 "All the datasets addressed in this query are disallowed by permissions".
   # Policies are app-wide: anyone the app is shared with can read these datasets through Pulse.
-  # A custom dataset chosen on the Deploy page must be added here too, with its <dataset>_5m rollup (then re-package / upgrade the app).
+  # A custom dataset chosen on the Deploy page must be added here too, with its <dataset>_5m, _15m and _1h rollups (then re-package / upgrade the app).
   - { object: '/m/default_search/search/datasets/pulse_metrics', actions: ['GET'] }
   # Spec 015: the Parquet dataset an existing JSON install moves to (a format is never changed in place, CRIBL-37604).
   - { object: '/m/default_search/search/datasets/pulse_metrics_pq', actions: ['GET'] }
   # Spec 026: the 5-minute rollup datasets (<dataset>_5m) — a custom dataset needs its own _5m grant too.
   - { object: '/m/default_search/search/datasets/pulse_metrics_5m', actions: ['GET'] }
   - { object: '/m/default_search/search/datasets/pulse_metrics_pq_5m', actions: ['GET'] }
+  # Spec 083 D10: the 15-minute (Every hour) and 1-hour (Every 6 hours) rollups, same rule as _5m: by name, GET only.
+  - { object: '/m/default_search/search/datasets/pulse_metrics_15m', actions: ['GET'] }
+  - { object: '/m/default_search/search/datasets/pulse_metrics_1h', actions: ['GET'] }
+  - { object: '/m/default_search/search/datasets/pulse_metrics_pq_15m', actions: ['GET'] }
+  - { object: '/m/default_search/search/datasets/pulse_metrics_pq_1h', actions: ['GET'] }
+  # Spec 084 D11a: the known senders (<dataset>_seen), written by pulse_seen, read by the roll call, the ledgers and the pages.
+  - { object: '/m/default_search/search/datasets/pulse_metrics_seen', actions: ['GET'] }
+  - { object: '/m/default_search/search/datasets/pulse_metrics_pq_seen', actions: ['GET'] }
   # Spec 026: pulse_rollup and its backfill end in `| export to lake <dataset>_5m`. Search's export operator checks this
   # runtime permission first (it is what the built-in Search Runtime Maintainer role grants); without it a policiesOnly
   # app gets 400 "Not allowed to export data to lake dataset '<dataset>_5m'". The only other way in is '*' on the

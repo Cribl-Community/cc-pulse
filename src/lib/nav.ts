@@ -24,13 +24,16 @@ export function settingsPath(tab: string | undefined, search = ''): string {
 /* Spec 068: Setup is one page with three views: Overview, Stream (worker groups) and Search (alerts). The view is the
    `?view=` query, so a link or a redirect lands on it. Alerts is no longer a Settings tab: /settings/alerts and /alerts
    land on the Search view. */
-export type SetupView = 'overview' | 'stream' | 'search';
+/* Spec 080 D6: two guide-only views, Listen and Sender keys. They are steps of the guide, not view tabs. */
+export type SetupView = 'overview' | 'stream' | 'listen' | 'keys' | 'search';
 export const SETUP_VIEWS: readonly { key: SetupView; name: string }[] = [
   { key: 'overview', name: 'Overview' },
   { key: 'stream', name: 'Stream' },
   { key: 'search', name: 'Search' },
 ];
-export const isSetupView = (v: string | null | undefined): v is SetupView => SETUP_VIEWS.some((s) => s.key === v);
+const GUIDE_ONLY_VIEWS: readonly SetupView[] = ['listen', 'keys'];
+export const isSetupView = (v: string | null | undefined): v is SetupView =>
+  SETUP_VIEWS.some((s) => s.key === v) || GUIDE_ONLY_VIEWS.includes(v as SetupView);
 
 /** The view named by a query string; `fallback` when it names none (or an unknown one). */
 export function setupViewOf(search: string, fallback: SetupView = 'overview'): SetupView {
@@ -43,10 +46,35 @@ export function setupPath(view: SetupView = 'overview'): string {
   return view === 'overview' ? '/settings/setup' : `/settings/setup?view=${view}`;
 }
 
-/** The first-run guide (spec 068 D3): three steps, each one a view. */
+/** The first-run guide (spec 068 D3, spec 080 D6): five steps, each one a view. */
 export const GUIDE_STEPS: readonly { view: SetupView; title: string; subtitle: string }[] = [
   { view: 'stream', title: 'Choose worker groups', subtitle: 'Where Pulse listens' },
+  { view: 'listen', title: 'Listen', subtitle: 'Measure every sender key' },
+  { view: 'keys', title: 'Sender keys', subtitle: 'One key per source' },
   { view: 'search', title: 'Set up alerts', subtitle: 'How often, and who is told' },
   { view: 'overview', title: 'Deploy', subtitle: 'Check, then deploy' },
 ];
 export const guideIndex = (view: SetupView) => Math.max(0, GUIDE_STEPS.findIndex((g) => g.view === view));
+
+/* Spec 080 D7: Measure keys (5 min) on Sender names opens the Sender keys table, filtered to the measured groups.
+   The link carries the groups (`?view=keys&groups=a,b`), so it works on an install that is already deployed (no guide). */
+export function measureKeysPath(groups: readonly string[], source?: string): string {
+  const q = new URLSearchParams({ view: 'keys', groups: groups.join(',') });
+  if (source) q.set('source', source);
+  return `/settings/setup?${q.toString()}`;
+}
+
+/** The groups named by `?groups=` (comma separated), in order, without blanks or repeats. */
+export function groupsOfSearch(search: string): string[] {
+  const raw = new URLSearchParams(search).get('groups') ?? '';
+  return [...new Set(raw.split(',').map((g) => g.trim()).filter(Boolean))];
+}
+
+/** The Setup view to show. Listen and Sender keys are guide-only, except that Sender keys with `?groups=` (the
+    Measure keys results) is shown outside the guide too. Anything else falls back to Stream (guided) or Overview. */
+export function resolveSetupView(search: string, guided: boolean): SetupView {
+  const raw = new URLSearchParams(search).get('view');
+  if (!isSetupView(raw)) return guided ? 'stream' : 'overview';
+  if (guided || !GUIDE_ONLY_VIEWS.includes(raw)) return raw;
+  return raw === 'keys' && groupsOfSearch(search).length > 0 ? 'keys' : 'overview';
+}

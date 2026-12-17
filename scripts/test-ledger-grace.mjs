@@ -41,7 +41,9 @@ for (const rollup of ['off', 'auto']) for (const remindH of [0, 4]) for (const G
   const m = `${rollup}/remindH ${remindH}/grace ${GRACE_S}`;
   const s = { dataset: 'pulse_metrics', learning: { ...base, GRACE_S }, rollup, notify: { targets: [], email: '', routes: [], remindH } };
   const q = K.ledgerQuery(s, 'asset');
-  chk(m, q.length < 4000, `asset writer under 4000 chars (${q.length})`);
+  // Spec 079 D3: CRIT_KQL (unclassified is P4) is 6 characters longer than the old expression; spec 079 sets the
+  // asset writer's limit at 4,600 characters (the legacy writer on Every 5 minutes is 4,587 with it).
+  chk(m, q.length < 4600, `asset writer under 4600 chars (${q.length})`);
   chk(m, /iff\(miss and elig, iff\(n_led > 0, "opened", "open"\), "none"\)/.test(q), 'opening test is still `miss and elig`');
   const elig = expr(q, 'elig'), miss = expr(q, 'miss');
   chk(m, !!elig && !!miss, 'elig and miss found in the writer');

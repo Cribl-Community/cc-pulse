@@ -1,5 +1,5 @@
 // Pure reference model of the 5-minute rollup (spec 026). No I/O.
-import { cadenceOf, normalizeLoad, type Cadence, type SearchLoad } from './cadence';
+import { cadenceOf, groupPeriod, normalizeLoad, type Cadence, type SearchLoad } from './cadence';
 import { datasetsOf } from './snapshot';
 /** The Standard values (spec 026 as built). Spec 033: the cadence-aware ones come from rollupWindow(load). */
 export const ROLLUP_SPAN = 300;
@@ -7,14 +7,38 @@ export const TAIL_S = 1800;
 export const ROLLUP_MAX_LAG_S = 1500;
 export const GAP_S = 120;
 
-/** Spec 033: the rollup window for a search load. Daily has no rollup (effectiveRollup is 'off'); it falls back to the
+/** Spec 033: the rollup window for a refresh period. Daily has no rollup (effectiveRollup is 'off'); it falls back to the
  *  Standard window so a caller that still builds the (disabled) rollup search gets the Standard text. */
 export const rollupWindow = (load: SearchLoad = 'standard'): NonNullable<Cadence['rollup']> =>
   cadenceOf(normalizeLoad(load)).rollup ?? (cadenceOf('standard').rollup as NonNullable<Cadence['rollup']>);
-export const rollupMaxLagS = (load: SearchLoad = 'standard') => rollupWindow(load).maxLagS;
+/** Spec 083 D10: on Every 6 hours a bucket is an hour wide, so the newest closed one is an hour older than Every hour's
+ *  15-minute one (it closes at the hour, the hourly rollup writes it 3 min later, pulse_state reads it 1 h later): the
+ *  limit gets that hour on top. Daily has no rollup and keeps Standard's. */
+export const rollupMaxLagS = (load: SearchLoad = 'standard') => {
+  const l = normalizeLoad(load);
+  return rollupWindow(l).maxLagS + (l === 'sixhourly' ? 3600 : 0);
+};
 export const rollupTailS = (load: SearchLoad = 'standard') => rollupWindow(load).tailS;
 
 export const rollupDataset = (ds: string): string => `${ds}_5m`;
+/** Spec 083 D8: bucket width in seconds for a refresh period. */
+export const rollupSpanOf = (load: SearchLoad): number => (load === 'hourly' ? 900 : load === 'sixhourly' || load === 'daily' ? 3600 : 300);
+/** Spec 083 T3 (b): how far back the one-off rollup backfill reads. The query writes whole buckets from the first one
+ *  inside the window up to the last closed one, so the window must hold two buckets to write one: the last hour on
+ *  Every 5 / 15 minutes and Every hour (11 / 3 buckets), two hours on Every 6 hours (the last complete hour). */
+export const rollupPrimeS = (load: SearchLoad): number => Math.max(3600, 2 * rollupSpanOf(load));
+/** The prime window in words, for the backfill step. */
+export const rollupPrimeText = (load: SearchLoad): string => {
+  const s = rollupPrimeS(load);
+  return s === 3600 ? 'the last hour' : `the last ${s / 3600} hours`;
+};
+/** Spec 083 D8: the rollup dataset for a refresh period. */
+export const rollupDatasetOf = (ds: string, load: SearchLoad = 'standard'): string => {
+  const span = rollupSpanOf(load);
+  return `${ds}_${span === 300 ? '5m' : span === 900 ? '15m' : '1h'}`;
+};
+/** Spec 083 D10: a gap is two empty heartbeat periods. */
+export const gapSOf = (load: SearchLoad, override?: number): number => 2 * groupPeriod(load, override);
 
 export interface MinuteRow {
   worker_group: string; input: string; asset: string;
@@ -165,6 +189,8 @@ export function rollupVerdict(p: {
   newestBucket?: number; oldestBucket?: number; nowS: number; lookbackS: number;
   /** How far behind the newest bucket may be: the cadence's rollup.maxLagS (default: Standard, ROLLUP_MAX_LAG_S). */
   maxLagS?: number;
+  /** Refresh period: picks the rollup dataset (default Standard, _5m). */
+  load?: SearchLoad;
 }): RollupVerdict {
   const maxLagS = p.maxLagS ?? ROLLUP_MAX_LAG_S;
   const q = p.saved?.query ?? '';
@@ -172,8 +198,14 @@ export function rollupVerdict(p: {
   if (!p.saved.schedule?.enabled) return { use: false, reason: 'disabled' };
   // What it reads (dataset=…), not a substring: the export target <dataset>_5m always contains <dataset>.
   if (!datasetsOf(q).includes(p.dataset)) return { use: false, reason: 'other-dataset' };
-  if (!new RegExp(`export\\s+to\\s+lake\\s+${rollupDataset(p.dataset).replace(/[^\w]/g, '\\$&')}(?![\\w])`).test(q)) return { use: false, reason: 'wrong-target' };
+  if (!new RegExp(`export\\s+to\\s+lake\\s+${rollupDatasetOf(p.dataset, p.load).replace(/[^\w]/g, '\\$&')}(?![\\w])`).test(q)) return { use: false, reason: 'wrong-target' };
   if (p.newestBucket === undefined) return { use: false, reason: 'empty' };
   if (p.nowS - p.newestBucket > maxLagS) return { use: false, reason: 'behind' };
   return { use: true };
 }
+
+/** Spec 084 D11a: the dataset that remembers every sender, and how far back any read of it goes (74 h). */
+export const seenDataset = (ds: string): string => `${ds}_seen`;
+export const SEEN_READ_S = 266_400;
+/** The bounded read of the seen dataset: the _time filter right after dataset= (083 T0-4). */
+export const seenReadClause = (ds: string): string => `dataset="${seenDataset(ds)}" | where _time >= now() - ${SEEN_READ_S}`;

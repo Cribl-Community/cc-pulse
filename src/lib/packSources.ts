@@ -21,6 +21,21 @@ export function packInputKey(type: string, pack: string, id: string): string {
   return `${type}:${pack}.${id}`;
 }
 
+/**
+ * The source pack in a `packInputKey` (`<type>:<pack>.<id>`), or undefined for a global input
+ * (`<type>:<id>`). Pack ids are letters, digits, `_` and `-`, so the first `.` after the type ends the pack.
+ */
+export function packOfInput(input: string): string | undefined {
+  const m = /^[^:]+:([A-Za-z0-9_-]+)\.(.+)$/.exec(input);
+  return m ? m[1] : undefined;
+}
+
+/** Spec 080 D13: where Pulse sees a source's events. A pack source is captured after its pack. */
+export function capturePointOf(input: string): { pack?: string } {
+  const pack = packOfInput(input);
+  return pack ? { pack } : {};
+}
+
 /* A filter is evaluated for this source with three values: true (the route takes it),
  * false (it does not) and unknown (it depends on something other than `__inputId`).
  * Understood terms: `true`, `false`, `__inputId.startsWith('<s>')`, and `__inputId` compared

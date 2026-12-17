@@ -1,5 +1,8 @@
 // Spec 030 §1: pure reference for the incident ledger lifecycle. No IO, no clock: `nowS` is passed in.
 
+import { CLASS_KEYS, classOf, isLong, normalizeClasses, rulesFor } from './classRules';
+import type { ClassKey, ClassRules } from './classRules';
+
 export type LedgerKind = 'asset' | 'source';
 
 export interface LedgerEntity {
@@ -37,6 +40,8 @@ export interface LedgerOpts {
   delivered?: string[];
   /** Spec 049: quiet period per sender, in seconds. 0 / undefined = off. Asset kind only. */
   quietS?: number;
+  /** Spec 079: per-class rules (alert, wait, quiet period, reminders). Omitted: the legacy globals above. */
+  classes?: Record<ClassKey, Partial<ClassRules>> | Record<string, Partial<ClassRules>>;
   /** Spec 049: the previous run's `lastOpened` (the time of each sender's latest `opened`). */
   lastOpened?: LastOpened[];
 }
@@ -76,12 +81,27 @@ function newRow(kind: LedgerKind, e: LedgerEntity, nowS: number, event: LedgerEv
 const isMissing = (e: LedgerEntity): boolean => e.raw_state !== 'ok' && e.raw_state !== 'late';
 
 export function step(prevLedger: LedgerRow[], entities: LedgerEntity[], nowS: number, opts: LedgerOpts): { ledger: LedgerRow[]; events: LedgerRow[]; lastOpened?: LastOpened[] } {
-  const { kind, remindH } = opts;
-  // Spec 049: the quiet period is on for the asset ledger only, with quietS > 0. Off, no `lastOpened` key is returned.
-  const quietS = kind === 'asset' && (opts.quietS ?? 0) > 0 ? (opts.quietS as number) : 0;
+  const { kind } = opts;
+  // Spec 079: per-class rules. Without `classes`, the legacy globals apply to every sender, unchanged.
+  const cls = opts.classes ? normalizeClasses(opts.classes, { GRACE_S: 0, quietM: 0, remindH: opts.remindH }) : undefined;
+  const critOfRow = (c: string): string => (cls ? classOf(c) : c);
+  const rulesOf = (c: string): { alert: boolean; long: boolean; quietS: number; remindH: number } => {
+    if (!cls) return { alert: true, long: false, quietS: kind === 'asset' ? Math.max(0, opts.quietS ?? 0) : 0, remindH: opts.remindH };
+    const r = rulesFor(cls, c);
+    return { alert: r.alert, long: r.long, quietS: kind === 'asset' ? r.quietM * 60 : 0, remindH: r.remindH };
+  };
+  const mayOpen = (c: string): boolean => { const r = rulesOf(c); return r.alert && !r.long; };
+  const mayRemind = mayOpen;
+  // Spec 049: the quiet period is on for the asset ledger only. Off, no `lastOpened` key is returned.
+  const quietS = kind !== 'asset' ? 0 : cls
+    ? CLASS_KEYS.reduce((m, k) => (cls[k].alert && !isLong(cls[k].waitS) ? Math.max(m, cls[k].quietM * 60) : m), 0)
+    : Math.max(0, opts.quietS ?? 0);
   const last = new Map<string, LastOpened>();
   if (quietS > 0) for (const x of opts.lastOpened ?? []) last.set(keyOf(kind, x), x);
-  const quiet = (k: string): boolean => { const x = last.get(k); return x !== undefined && nowS - x.last_opened_at < quietS; };
+  const quiet = (k: string, c: string): boolean => {
+    const x = last.get(k);
+    return x !== undefined && nowS - x.last_opened_at < rulesOf(c).quietS;
+  };
   const delivered = opts.delivered === undefined ? undefined : new Set(opts.delivered);
   const ents = new Map<string, LedgerEntity>();
   for (const e of entities) ents.set(keyOf(kind, e), e);
@@ -97,7 +117,7 @@ export function step(prevLedger: LedgerRow[], entities: LedgerEntity[], nowS: nu
       const k = keyOf(kind, prev);
       const e = ents.get(k);
       if (!e || !isMissing(e)) continue;
-      const row: LedgerRow = e.eligible && !quiet(k) ? { ...prev, event: 'opened', notified_at: nowS } : prev;
+      const row: LedgerRow = e.eligible && mayOpen(e.criticality) && !quiet(k, e.criticality) ?{ ...prev, event: 'opened', notified_at: nowS } : prev;
       openKeys.add(k);
       ledger.push(row);
       if (row.event === 'opened') events.push(row);
@@ -123,7 +143,7 @@ export function step(prevLedger: LedgerRow[], entities: LedgerEntity[], nowS: nu
       row = { ...prev, event: 'expired' };
     } else if (!isMissing(e)) {
       row = { ...prev, event: 'resolved' };
-    } else if (remindH > 0 && nowS - prev.notified_at >= remindH * 3600 && !QUIET.has(e.state)) {
+    } else if (rulesOf(e.criticality).remindH > 0 && mayRemind(e.criticality) && nowS - prev.notified_at >= rulesOf(e.criticality).remindH * 3600 && !QUIET.has(e.state)) {
       row = { ...prev, event: 'reminder', notified_at: nowS };
     } else {
       row = { ...prev, event: 'open' };
@@ -137,8 +157,8 @@ export function step(prevLedger: LedgerRow[], entities: LedgerEntity[], nowS: nu
     const k = keyOf(kind, e);
     if (openKeys.has(k)) continue;
     openKeys.add(k);
-    if (!(isMissing(e) && e.eligible)) continue;
-    const row = newRow(kind, e, nowS, quietS > 0 && quiet(k) ? 'held' : 'opened');
+    if (!(isMissing(e) && e.eligible && mayOpen(e.criticality))) continue;
+    const row = newRow(kind, { ...e, criticality: critOfRow(e.criticality) }, nowS, quietS > 0 && quiet(k, e.criticality) ? 'held' : 'opened');
     ledger.push(row);
     if (row.event === 'opened') events.push(row);
   }

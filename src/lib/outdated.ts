@@ -71,7 +71,7 @@ export function desiredDerived(s: AppSettings, manifest: Manifest | null, target
   const { routeSearches, defaultSearches } = derivedBuilders(base);
   const out = new Map<string, DriftObject>();
   for (const d of savedSearches(base)) {
-    // Spec 077: Economy's roll call notifies from its reader, written in the roll-call step.
+    // Spec 077: the daily period's roll call notifies from its reader, written in the roll-call step.
     if (d.id === 'pulse_roll_call' && d.enabled !== false) {
       const x = rollCallNotifySearch(base);
       out.set(x.id, { kind: 'saved', id: x.id, body: savedBodyFor(base, x, enabled) });
@@ -96,7 +96,7 @@ function deployedBase(s: AppSettings, manifest: Manifest | null): AppSettings {
 /**
  * The notifications alertsPlan writes for the settings the last deploy was built from, the same way its steps build
  * them: each notifying search's default notifications and its routes' (vt_results: moved onto their route searches),
- * and the roll call's in Economy. `targetTypes`: id → type of the notification targets (listTargets), which picks
+ * and the roll call's on the daily period. `targetTypes`: id → type of the notification targets (listTargets), which picks
  * the message format and the id; `link`: the incident link's origin and base path (Setup's planLink). Pure.
  */
 export function desiredNotifications(s: AppSettings, manifest: Manifest | null, targetTypes: Record<string, string>,

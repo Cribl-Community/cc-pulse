@@ -36,10 +36,10 @@ for (const [m, s] of Object.entries(MODES)) {
   chk(m, /computed_at = now\(\)/.test(q), 'computed_at = now()');
   chk(m, /strcat\("pulse:asset:", worker_group, ":", input, ":", asset, ":", tostring\(opened_at\)\)/.test(q), 'incident_id strcat');
   chk(m, !/\bexport\b|pulse_incidents_|fullouter|newly_missing/.test(q), 'no export / pulse_incidents_ / fullouter / newly_missing');
-  chk(m, q.length < 4000, `under 4000 chars (${q.length})`);
+  chk(m, q.length <= 4200, `within 4200 chars (${q.length})`);
   chk(m, !/now\(\) - pt >=/.test(q), 'remindH defaults to 0: no timed reminder clause');
   const r = K.savedSearches({ ...s, notify: { ...notify, remindH: 4 } }).find((x) => x.id === 'pulse_ledger_asset').query;
-  chk(m, /now\(\) - pt >= 14400/.test(r) && r.length < 4000, 'remindH 4 → 14400 s, still under 4000');
+  chk(m, /now\(\) - pt >= 14400/.test(r) && r.length <= 4200, 'remindH 4 → 14400 s, still within 4200');
   chk(m, K.ledgerQuery(s, 'asset') === q, 'ledgerQuery(s, "asset") is the saved search query');
 
   const sw = all.find((x) => x.id === 'pulse_ledger_source');
@@ -72,7 +72,7 @@ for (const [m, s] of Object.entries(MODES)) {
     chk(m, !/n_led\s*=\s*count\(\s*\)/.test(wq) && !/n_led\s*=\s*count\(\s*\)/.test(wr), `${name}: n_led is not a bare count()`);
     chk(m, /event = case\(isnull\(pe\), "none",/.test(wq) && /opened_at = po, notified_at = pt/.test(wq), `${name}: the placeholder ("none" when isnull(pe)) takes opened_at = po (null)`);
     chk(m, /opened_at = iff\(reuse, po, toint\(now\(\)\)\)/.test(wq), `${name}: every main-branch row sets opened_at`);
-    chk(m, wq.length < 4000 && wr.length < 4000, `${name}: under 4000 chars (${wq.length}, remindH 4: ${wr.length})`);
+    chk(m, wq.length <= 4200 && wr.length <= 4200, `${name}: within 4200 chars (${wq.length}, remindH 4: ${wr.length})`);
     // Model: n_led over a previous run that was only the placeholder is 0 (still seeding); real rows count.
     const nLed = (rows) => rows.filter((x) => x.opened_at !== null && x.opened_at !== undefined).length;
     const placeholder = { worker_group: null, input: null, event: 'none', opened_at: null };

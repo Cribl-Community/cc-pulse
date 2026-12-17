@@ -8,6 +8,7 @@ import { IdTag, Metric, Page, Section, groupPath, srcName } from '../components/
 import { runSearch, type Row } from '../lib/api';
 import { CaptureError, captureEvents } from '../lib/capture';
 import { keyFor, keyPlan, loadKeys, nextKeys } from '../lib/deploy';
+import { markKeyApplied } from '../lib/noveltyKnown';
 import { settleKeyLoad, specsIfReady, type KeyLoad } from '../lib/scanKeys';
 import { refusedDisplayName, saveAssetInfo, saveInventory, type AssetInfo, type ClassRule, type Clusters, type Inventory } from '../lib/inventory';
 import { PRESETS, applyJsonFieldHint, jsonFieldHint, keyRuleHelp, candidates, describeRule, describeSpec, keyVerdict, namesWouldChange, noSamplesText, resolve, rulesFor, samplesFromCapture, scanSamplesFinal, showNoSamplesCopy, sourceIdentity, type Candidate, type KeyVerdict, type Sample } from '../lib/identity';
@@ -22,7 +23,11 @@ import { useTimeScope } from '../scopeContext';
 import { KeyChangeNotice } from '../components/KeyChangeNotice';
 import { beforeChangeText, countedView, gapSources, keyChangeStatus, loadKeyChanges, loadKeyCounts, oldNames, oldNamesLine, pendingChangeText, splitAtChange, packCount, savedCountFor, saveKeyCount, type KeyChange, type KeyRow, type SavedCount } from '../lib/keyChange';
 import { normalizeLoad } from '../lib/cadence';
+import { capturePointOf } from '../lib/packSources';
+import { noAfterPackText, probeSamplesQuery, sampleFromProbeRow, sourceSending } from '../lib/keyProbe';
 import { CensusRowsSection } from '../components/CensusRows';
+import { MeasureKeysModal } from '../components/MeasureKeys';
+import { MEASURE_KEYS } from '../lib/measureKeys';
 
 const CENSUS_DAILY_DESCRIPTION = 'Counted from the last hour of heartbeats, because the daily count did not finish';
 
@@ -88,6 +93,8 @@ export function Identity() {
   // The fleet is empty in a snapshot gap, so the deployments/<group> records name the groups too.
   const groups = useMemo(() => [...new Set([...fleet.map((e) => e.group), ...(deployments ?? []).map((d) => d.group)].filter((g): g is string => !!g))].sort(), [fleet, deployments]);
   const stamp = `${demo ? 'demo' : 'live'}|${groups.join(',')}`;
+  // Spec 080 D7: the Measure keys confirmation, open with these groups preselected ([] = every group).
+  const [measureFor, setMeasureFor] = useState<string[] | null>(null);
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -156,7 +163,8 @@ export function Identity() {
   useEffect(() => () => { scanAbort.current?.abort(); }, []);
 
   const startSourceCheck = () => {
-    const list = specsIfReady(srcs.map((s) => ({ id: s.id, group: s.group, input: s.input })), keyLoad, stamp, keyFor);
+    // Spec 080 D15: each source is checked at its capture point, and keyVerdict knows its pack and whether it is sending.
+    const list = specsIfReady(srcs.map((s) => ({ id: s.id, group: s.group, input: s.input, point: capturePointOf(s.input), sending: sourceSending(s.list) })), keyLoad, stamp, keyFor);
     if (!list) return;
     scanAbort.current?.abort();
     const ac = new AbortController();
@@ -174,7 +182,7 @@ export function Identity() {
             if (ac.signal.aborted) break;
             const rows = demoMod.samples(s.input);
             const samples = rows.map(sampleFromRow);
-            noteScanRow(gen, s.id, { verdict: keyVerdict(s.spec, samples), samples });
+            noteScanRow(gen, s.id, { verdict: keyVerdict(s.spec, samples, { pack: s.point.pack, sending: s.sending }), samples });
             done++;
             setScanProgress({ done, total });
           }
@@ -243,7 +251,7 @@ export function Identity() {
   };
 
   return (
-    <Page crumbs={[{ label: 'Sender names' }]} sub={<>How Pulse finds each sender's name in every Cribl source — and how to fix it when the host field is missing or useless. <Link className="lk" to="/docs/sender-names">Learn more</Link></>}>
+    <Page crumbs={[{ label: 'Sender names' }]} sub={<>How Pulse finds each sender's name in every Cribl source — and how to fix it when the host field is missing or useless. <Link className="lk" to="/docs/sender-names">Learn more</Link>. To choose a key, see <Link className="lk" to="/docs/sender-keys">Choosing sender keys</Link>.</>}>
       <Metric label="Cribl sources watched" value={srcs.length} loading={busy} />
       <Metric label="Identified" value={n('strong')} loading={busy} hint="a name, not an IP" />
       <Metric label="By sender IP only" value={n('fallback')} loading={busy} tag={n('fallback') ? { label: "Relays and NAT", color: "info" } : undefined} hint="relays and NAT can hide senders" />
@@ -262,10 +270,12 @@ export function Identity() {
               : keysReady
                 ? <Button size="sm" variant={highlightScan ? 'primary' : 'secondary'} autoFocus={highlightScan} onClick={startSourceCheck}>Check all sources</Button>
                 : <Button size="sm" variant={highlightScan ? 'primary' : 'secondary'} disabled>Check all sources</Button>}
+          <Button size="sm" variant="secondary" disabled={!groups.length} onClick={() => setMeasureFor([])}>{MEASURE_KEYS}</Button>
         </div> : undefined}>
+        {measureFor && <MeasureKeysModal groups={groups} initial={measureFor} demo={demo} onClose={() => setMeasureFor(null)} />}
         {!tableSrcs.length && gap ? <div className="stack-sm">
             <Alert appearance="warning" title={gap.title}><div className="stack-sm"><Text>{gap.description}</Text>{gap.cta}</div></Alert>
-            <CensusRowsSection labels={{ sample: 'Sample names', choose: 'Choose key', changing: 'Changing' }} onChoose={(c) => {
+            <CensusRowsSection labels={{ sample: 'Sample names', choose: 'Choose key', changing: 'Changing' }} onMeasure={(c) => setMeasureFor([c.worker_group])} onChoose={(c) => {
               const id = `${c.worker_group}|${c.input}`;
               setCensusPick({ id, group: c.worker_group, input: c.input, list: [], health: sourceIdentity([]), how: NOT_COUNTED });
               setAdvisorScanSamples(undefined);
@@ -553,6 +563,7 @@ function CheckVerdictTag({ verdict }: { verdict: KeyVerdict }) {
       case 'better': return <Tag size="sm" color="warning">Better key</Tag>;
       case 'relay': return <Tag size="sm" color="info">Looks like a relay</Tag>;
       case 'none': return <Tag size="sm" color="default">No events</Tag>;
+      case 'measure': return <Tag size="sm" color="info">Measure keys</Tag>;
       default: return <Tag size="sm" color="default">No events</Tag>;
     }
   })();
@@ -583,7 +594,7 @@ function KeyAdvisor({ src, current, keysError = false, scanSamples, change, hasC
   src: Src; current: Record<string, string> | undefined; keysError?: boolean; scanSamples?: Sample[]; change?: KeyChange; hasCountRows?: boolean; onChange: (c: KeyChange) => void; onCounted?: (rows: KeyRow[]) => void;
   onClose: () => void; onSaved: (k: Record<string, string>) => void;
 }) {
-  const { settings, demo, refresh, deployments, stateAsOf, stateSource, updatedAt } = usePulse();
+  const { settings, demo, refresh, deployments, stateAsOf, stateSource, updatedAt, fleet } = usePulse();
   const advisorAsOf = demo ? undefined : countsComputedAt(stateSource, stateAsOf, updatedAt);
   const { scope } = useTimeScope();
   const pendingStatus = change ? keyChangeStatus({ change, stateAsOf: advisorAsOf, load: normalizeLoad(settings.searchLoad), rollCall: settings.rollCall, nowS: Math.floor(Date.now() / 1000), tz: scope.tz }) : undefined;
@@ -593,12 +604,16 @@ function KeyAdvisor({ src, current, keysError = false, scanSamples, change, hasC
     const p = rec?.pack;
     return typeof p === 'string' ? p : undefined;
   }, [deployments, src.group]);
+  // Spec 080 D13: the source's capture point. A pack source is captured after its pack, a global source as today.
+  const point = useMemo(() => capturePointOf(src.input), [src.input]);
+  const srcPack = point.pack;
+  const sending = sourceSending(src.list);
   const [samples, setSamples] = useState<Sample[]>();
   const [err, setErr] = useState<string>();
   // Capture fallback copy (zero events, node-refused, any other failure). Kept off `err` so a
   // dataset result still renders the suggestion list, and a later search failure cannot replace it.
   const [captureMsg, setCaptureMsg] = useState<string>();
-  const [origin, setOrigin] = useState<'live' | 'dataset' | 'check'>();
+  const [origin, setOrigin] = useState<'live' | 'dataset' | 'check' | 'probe'>();
   // True only after live capture returned no events and the dataset query also returned none.
   const [bothEmpty, setBothEmpty] = useState(false);
   const [liveMeta, setLiveMeta] = useState<{ duration: number; n: number }>();
@@ -648,6 +663,32 @@ function KeyAdvisor({ src, current, keysError = false, scanSamples, change, hasC
     }
   };
 
+  /**
+   * Spec 080 D14: the after-pack capture was empty while the source is sending. Never capture before the pack:
+   * read the probe samples (pulse.keysample, taken where Pulse runs), or say why there are none.
+   */
+  const loadProbeSamples = async (ticket: number, pack: string) => {
+    if (ticket !== gen.current) return;
+    setOrigin('probe');
+    setLiveMeta(undefined);
+    setErr(undefined);
+    setSamples(undefined);
+    setBothEmpty(false);
+    setCaptureMsg(undefined);
+    const endS = Math.floor(Date.now() / 1000);
+    try {
+      const rows: Row[] = await runSearch(probeSamplesQuery(settings.dataset, src.input, endS - 86400, endS), '-24h', 'now', 120_000, 25);
+      if (ticket !== gen.current) return;
+      setSamples(rows.map(sampleFromProbeRow));
+      setCaptureMsg(rows.length ? undefined : noAfterPackText(pack));
+    } catch (e) {
+      if (ticket !== gen.current) return;
+      setSamples([]);
+      setCaptureMsg(noAfterPackText(pack));
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const startCapture = (durationS: number) => {
     if (import.meta.env.DEV && demo) return;
     setLastCaptureS(durationS);
@@ -668,7 +709,7 @@ function KeyAdvisor({ src, current, keysError = false, scanSamples, change, hasC
       if (left <= 0 && timer.current === tick) stopTimer();
     }, 1000);
     timer.current = tick;
-    const opts = durationS === 25 ? { durationS: 25, maxEvents: 100 } : { durationS: 10, maxEvents: 100 };
+    const opts = durationS === 25 ? { durationS: 25, maxEvents: 100, point } : { durationS: 10, maxEvents: 100, point };
     const onEvent = (count: number) => {
       if (ticket !== gen.current) return;
       setListening((cur) => (ticket === gen.current && cur ? { ...cur, seen: count } : cur));
@@ -687,6 +728,7 @@ function KeyAdvisor({ src, current, keysError = false, scanSamples, change, hasC
           setErr(undefined);
           return;
         }
+        if (srcPack && sending) { await loadProbeSamples(ticket, srcPack); return; }
         await loadDataset(ticket, `No events from ${src.input} in ${durationS} s.`, { captureEmpty: true });
       } catch (e) {
         if (ticket !== gen.current) return;
@@ -772,6 +814,7 @@ function KeyAdvisor({ src, current, keysError = false, scanSamples, change, hasC
         {origin === 'live' && <Text variant="body-xs-normal" color="subtle">{`Live sample from ${src.group} (not stored)`}</Text>}
         {origin === 'check' && <Text variant="body-xs-normal" color="subtle">{`Check sample from ${src.group} (not stored)`}</Text>}
         {origin === 'dataset' && <Text variant="body-xs-normal" color="subtle">Samples from the dataset, last 24 h</Text>}
+        {origin === 'probe' && srcPack && samples && samples.length > 0 && <Text variant="body-xs-normal" color="subtle">{`No live events after pack ${srcPack}. Samples from Measure keys, after the pack, last 24 h`}</Text>}
         {captureMsg && <Alert appearance="warning">{captureMsg}{err && !(samples && samples.length) ? <div>{err}</div> : null}</Alert>}
         {!(import.meta.env.DEV && demo) && <div className="row">
           <Button size="sm" variant="secondary" onClick={() => startCapture(10)}>Capture again</Button>
@@ -781,6 +824,7 @@ function KeyAdvisor({ src, current, keysError = false, scanSamples, change, hasC
         {!samples ? <Skeleton /> : samples.length ? ruleList(cands, 'suggest')
           : err && !captureMsg ? <Alert appearance="warning" title="Samples not available">{err}</Alert>
           : err ? null
+          : origin === 'probe' ? null
           : showNoSamplesCopy(emptyCopy, bothEmpty) ? <Text color="subtle">{emptyCopy}</Text> : null}
 
         <Text variant="heading-xs">Or a known format</Text>
@@ -838,6 +882,9 @@ function KeyAdvisor({ src, current, keysError = false, scanSamples, change, hasC
             const atS = steps.find((st) => st.id === 'remember')?.atS;
             if (atS !== undefined) onChange({ input: src.input, spec, prev: keyFor(current, src.input), atS });
             onSaved(nextKeys(current, src.input, spec)); void refresh();
+            // Spec 082 D7: the applied key replaces this source's known sender names (and a new source is acknowledged).
+            if (!demo) void markKeyApplied(src.group, src.input, spec, fleet ?? src.list)
+              .catch((e: unknown) => console.error('[Pulse] could not update the known senders', e));
           }} /></>
           : <div className="stack-sm"><Skeleton /><Text>Loading saved sender keys…</Text></div>}
         {change && keyChangeShown(change, advisorAsOf, settings, scope.tz) && <KeyChangeNotice change={change} sourceName={srcName(src.input)}

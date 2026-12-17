@@ -37,7 +37,7 @@ try {
   eq(DS.versionLine({ app: '0.2.13', groups: g('1.3.0', '1.3.0'), manifest: man, installed: 'standard', anyInstalled: true, waiting: 0 }),
     'Running Pulse 0.2.13 · deployed: pack 1.3.0 on 2 of 2 groups · Search: Every 5 minutes (experimental), by Pulse 0.2.13 on 2026-11-24', 'full version line');
   eq(DS.versionLine({ app: '0.2.13', groups: g('1.3.0'), manifest: null, installed: 'daily', anyInstalled: true, waiting: 0 }),
-    'Running Pulse 0.2.13 · deployed: pack 1.3.0 on 1 of 1 group · Search: Economy · once a day, by an earlier Pulse', 'no record but Pulse searches: by an earlier Pulse');
+    'Running Pulse 0.2.13 · deployed: pack 1.3.0 on 1 of 1 group · Search: Once a day, by an earlier Pulse', 'no record but Pulse searches: by an earlier Pulse');
   eq(DS.versionLine({ app: '0.2.13', groups: [], manifest: null, installed: null, anyInstalled: false, waiting: 0 }),
     'Running Pulse 0.2.13 · deployed: pack not deployed · Search: not deployed', 'nothing in Search: Search: not deployed');
   const waiting = DS.versionLine({ app: '0.2.13', groups: g('1.3.0'), manifest: man, installed: 'standard', anyInstalled: true, waiting: 3 });
@@ -63,11 +63,11 @@ try {
   const st = (id, enabled, cron = '') => ({ id, enabled, exists: true, cron });
   const std = C.cadenceOf('standard').crons.pulse_state, hr = C.cadenceOf('hourly').crons.pulse_state;
   eq(C.installedLoad([st('pulse_roll_call', true), st('pulse_state', true, std)]), 'mixed', 'roll call + pulse_state enabled: mixed');
-  eq(DS.mixedLoads([st('pulse_roll_call', true), st('pulse_state', true, std)]), ['Economy · once a day', 'Every 5 minutes (experimental)'], 'mixed loads: once a day and every 5 minutes');
-  eq(DS.mixedLoads([st('pulse_roll_call', true), st('pulse_state', true, hr)]), ['Economy · once a day', 'Every hour'], 'mixed loads: once a day and every hour');
-  eq(DS.mixedLoads([st('pulse_roll_call', true), st('pulse_state', true, C.cadenceOf('fast').crons.pulse_state)]), ['Economy · once a day', 'Every 15 minutes'], 'mixed loads: once a day and every 15 minutes');
+  eq(DS.mixedLoads([st('pulse_roll_call', true), st('pulse_state', true, std)]), ['Once a day', 'Every 5 minutes (experimental)'], 'mixed loads: once a day and every 5 minutes');
+  eq(DS.mixedLoads([st('pulse_roll_call', true), st('pulse_state', true, hr)]), ['Once a day', 'Every hour'], 'mixed loads: once a day and every hour');
+  eq(DS.mixedLoads([st('pulse_roll_call', true), st('pulse_state', true, C.cadenceOf('fast').crons.pulse_state)]), ['Once a day', 'Every 15 minutes'], 'mixed loads: once a day and every 15 minutes');
   ok(/mixed: load === 'mixed' \? mixedLoads\(status\) : null/.test(src('src/components/useDeployStatus.ts')), 'the hook sets mixed only for installedLoad mixed');
-  ok(/\{deployStatus\?\.mixed && <div[^]*?<Alert appearance="danger"[^]*?Two search loads are running \(\$\{deployStatus\.mixed\[0\]\} and \$\{deployStatus\.mixed\[1\]\}\): Search runs both\. Deploy to finish the switch\./.test(setup),
+  ok(/\{deployStatus\?\.mixed && <div[^]*?<Alert appearance="danger"[^]*?Two refresh periods are running \(\$\{deployStatus\.mixed\[0\]\} and \$\{deployStatus\.mixed\[1\]\}\): Search runs both\. Deploy to finish the switch\./.test(setup),
     'Setup: the danger Alert, only when mixed');
 
   /* 4 · outdated = classify's upgrade + edited + missing */

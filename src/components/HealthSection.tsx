@@ -51,17 +51,17 @@ function useHealthChecks(args: HealthSectionArgs, reloadKey = 0, onLoaded?: (at:
   const { rollupMode, rollupReadyAtMs } = args;
   // Spec 078 D1/D4: the census too. It is counted on demand and can land after the GETs (or be counted again on
   // Check again), so the newest one, with its `at`, is used at render, not the one the checks loaded with.
-  const { census, censusAt } = args;
+  const { census, censusAt, censusRows } = args;
   const checks = useMemo(() => {
     if (!input) return null;
     const withRollup = (i: HealthInput): HealthInput => ({ ...i, rollupMode, ...(rollupReadyAtMs !== undefined ? { rollupReadyAtMs } : {}) });
     const withCensus = (i: HealthInput): HealthInput => {
       const rest: HealthInput = { ...i };
-      delete rest.census; delete rest.censusAt;
-      return census ? { ...rest, census, ...(censusAt !== undefined ? { censusAt } : {}) } : rest;
+      delete rest.census; delete rest.censusAt; delete rest.censusRows;
+      return census ? { ...rest, census, ...(censusAt !== undefined ? { censusAt } : {}), ...(censusRows ? { censusRows } : {}) } : rest;
     };
     return healthChecks(demo ? input : withCensus(withRollup({ ...input, snapshot })));
-  }, [input, demo, snapshot, rollupMode, rollupReadyAtMs, census, censusAt]);
+  }, [input, demo, snapshot, rollupMode, rollupReadyAtMs, census, censusAt, censusRows]);
   const mounted = useMountedLoad((alive) => { void run(alive); });
   const firstKey = useRef(reloadKey);
   useEffect(() => { if (reloadKey !== firstKey.current) { firstKey.current = reloadKey; void run(mounted); } }, [reloadKey]); // eslint-disable-line

@@ -1,0 +1,1 @@
+import{ft as e,s as t,t as n}from"./jsx-runtime-DO9FJtO7.js";var r=n();function i(){let n=e();return(0,r.jsx)(t,{variant:`primary`,onClick:()=>n(`/settings/setup`),children:`Set up Pulse`})}export{i as t};

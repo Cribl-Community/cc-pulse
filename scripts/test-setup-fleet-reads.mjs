@@ -33,7 +33,7 @@ globalThis.fetch = async (u) => {
   seen.push(url);
   let body = { items: [] };
   if (url.includes('/master/groups')) body = { items: GROUPS };
-  else if (/\/m\/g\d+\/packs/.test(url)) body = { items: [{ id: 'cribl-pulse', version: '1.4.0' }, { id: 'cc-paloalto' }, { id: 'cc-aws' }] };
+  else if (/\/m\/g\d+\/packs/.test(url)) body = { items: [{ id: 'cribl-pulse', version: '1.5.0' }, { id: 'cc-paloalto' }, { id: 'cc-aws' }] };
   else if (/\/m\/g\d+\/system\/inputs/.test(url)) body = { items: [{ id: 'in_syslog', type: 'syslog' }] };
   else if (url.endsWith(LOOKUPS)) body = { items: [{ id: 'pulse_assets.csv' }, { id: 'pulse_names.csv' }, { id: 'pulse_maintenance.csv' }, { id: 'pulse_overrides.csv' }, { id: 'someone_else.csv' }] };
   // Anything else under /lookups (e.g. the old /search/lookups) is not the lookups API: a policiesOnly 403.

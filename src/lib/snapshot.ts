@@ -17,6 +17,7 @@ export type SnapshotCadence = { snapshotJob: string; snapshotEarliest: string };
 const LOAD_SNAPSHOT: Record<string, SnapshotCadence> = {
   standard: { snapshotJob: 'pulse_state', snapshotEarliest: '-1h' },
   hourly: { snapshotJob: 'pulse_state', snapshotEarliest: '-2h' },
+  sixhourly: { snapshotJob: 'pulse_state', snapshotEarliest: '-7h' },
   daily: { snapshotJob: 'pulse_roll_call', snapshotEarliest: '-26h' },
 };
 function snapCadence(load: string | SnapshotCadence | undefined): SnapshotCadence {
@@ -52,22 +53,31 @@ export function datasetsOf(query: string | undefined | null): string[] {
   return [...query.matchAll(DATASET_RE)].map((m) => m[1] ?? m[2] ?? m[3]);
 }
 
-/** True when a saved query reads the spec 026 rollup of `dataset` (a rollup-mode pulse_state). */
-export function readsRollup(query: string | undefined | null, dataset: string | undefined): boolean {
-  return dataset !== undefined && datasetsOf(query).includes(`${dataset}_5m`);
+/** The rollup datasets of `<ds>`: spec 026's `_5m`, and spec 083's `_15m` (Every hour) and `_1h` (Every 6 hours). */
+export const ROLLUP_SUFFIXES = ['_5m', '_15m', '_1h'] as const;
+
+/** True when `d` is one of `dataset`'s rollups. */
+export function isRollupOf(d: string, dataset: string): boolean {
+  return ROLLUP_SUFFIXES.some((x) => d === `${dataset}${x}`);
 }
 
-/** The app's own saved-search results. Reading it is not reading "another dataset": the Economy roll call
+/** True when a saved query reads a rollup of `dataset` (a rollup-mode pulse_state). */
+export function readsRollup(query: string | undefined | null, dataset: string | undefined): boolean {
+  return dataset !== undefined && datasetsOf(query).some((d) => isRollupOf(d, dataset));
+}
+
+/** The app's own saved-search results. Reading it is not reading "another dataset": the daily roll call
  *  (spec 033 §4) carries the previous roll call forward from `$vt_results`. */
 export const VT_RESULTS = '$vt_results';
 
-/** True when the query reads `dataset`, and otherwise only its spec 026 rollup `<dataset>_5m` or the app's own
+/** True when the query reads `dataset`, and otherwise only one of its rollups (`ROLLUP_SUFFIXES`) or the app's own
  *  results `$vt_results` (the roll call's carry-forward). A query with no user dataset matches an undefined
  *  `dataset` (unchanged from spec 025). Kept inline: this module has no imports. */
 function readsDataset(query: string, dataset: string | undefined): boolean {
   const ds = datasetsOf(query).filter((d) => d !== VT_RESULTS);
   if (dataset === undefined) return ds.length === 0;
-  return ds.includes(dataset) && ds.every((d) => d === dataset || d === `${dataset}_5m`);
+  // Spec 084 D11: the roll call also reads the app's own memory of senders, `<dataset>_seen`.
+  return ds.includes(dataset) && ds.every((d) => d === dataset || isRollupOf(d, dataset) || d === `${dataset}_seen`);
 }
 
 function parseTs(v: unknown): number {
@@ -111,10 +121,10 @@ export function rejectedRows(rows: RowsOrigin | null | undefined, dataset: strin
   return { keep: true, source: 'stale', asOf: rows.asOf };
 }
 
-/** The gap text on the daily (Economy) load before its first roll call has run. */
+/** The gap text on the Once a day refresh period before its first roll call has run. */
 export function dailyGapText(rollCall: { hour: number; minute?: number; tz: string }): string {
   const p = (n: number) => String(n).padStart(2, '0');
-  return `Economy counts senders once a day, at ${p(rollCall.hour)}:${p(rollCall.minute ?? 0)} ${rollCall.tz}. It has not run since you chose it. Until then, Compute now on the Overview loads the senders. A reload clears them.`;
+  return `The Once a day refresh period counts senders once a day, at ${p(rollCall.hour)}:${p(rollCall.minute ?? 0)} ${rollCall.tz}. It has not run since you chose it. Until then, Compute now on the Overview loads the senders. A reload clears them.`;
 }
 
 export type RollCallJob = { id?: string; status: string; createdS: number; error?: string };

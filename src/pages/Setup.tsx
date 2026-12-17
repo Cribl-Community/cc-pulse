@@ -1,6 +1,9 @@
 import { useMemo, useRef, useState } from 'react';
+import { OpenOnReady } from '../components/OpenOnReady';
+import { discoveryFromListen, type Discovery } from '../lib/cadence';
+import { useListenCensus } from '../components/useListenCensus';
 import { BeforeDeployCard } from '../components/BeforeDeployCard';
-import { LoadChoiceBody, LoadChoiceModal, loadBlocked, type LoadChoice } from '../components/LoadChoiceModal';
+import { LoadChoiceBody, LoadChoiceModal, loadBlocked, preselectLoad, type LoadChoice } from '../components/LoadChoiceModal';
 import { firstConfirmPage } from '../lib/beforeDeploy';
 import type { RollCall } from '../lib/settings';
 import type { SearchLoad } from '../lib/cadence';
@@ -23,7 +26,10 @@ import { DiagnosticsModal } from '../components/DiagnosticsModal';
 import { ReplaceEdits } from '../components/ReplaceEdits';
 import { useConfirmReads, useReview } from '../components/useReview';
 import { changeRows, confirmNotes, DEMO_COUNTS, keepStepId, pauses, reviewCount, withKept, withSearchNeeds } from '../lib/review';
-import { alertsPlan } from '../lib/deploy';
+import { alertsPlan, planWithP4RouteWarnings } from '../lib/deploy';
+import { withDeployedSince } from '../lib/periodSwitch';
+import { switchConfirmation } from '../lib/accuracy';
+import { unclassifiedCount } from '../lib/routes';
 import { APP_VERSION } from '../lib/appVersion';
 import { normalizeLoad } from '../lib/cadence';
 import { openReview } from '../lib/deployStatus';
@@ -32,7 +38,7 @@ import { Alert, Button, Drawer, EmptyState, IconButton, Menu, Modal, Step as Ste
 import { ChevronDown, EllipsisVertical, ReloadOutlined, SearchOutlined } from '@capra/icons';
 import { Deploy } from './Deploy';
 import { Alerts } from './Alerts';
-import { GUIDE_STEPS, guideIndex, isSetupView, setupPath, SETUP_VIEWS, type SetupView } from '../lib/nav';
+import { GUIDE_STEPS, groupsOfSearch, guideIndex, resolveSetupView, setupPath, SETUP_VIEWS, type SetupView } from '../lib/nav';
 import { planInputs, SCOPE_BUTTON, scopeBlocked, type DeployScope } from '../lib/deployScope';
 import { filterGroups } from '../lib/setupFilter';
 import { FleetRunner } from '../components/FleetRunner';
@@ -42,14 +48,22 @@ import { SetupSourcesDrawer } from '../components/SetupSourcesDrawer';
 import { Page, Section } from '../components/ui';
 import { hostMode, hostOrigin } from '../lib/host';
 import { api, kvGet, listGroups, listInputs, listPacks, listPackInputs, listPackRoutes, type Input, type PackInput } from '../lib/api';
-import { PACK_ID, PACK_VERSION, type Deployment } from '../lib/deploy';
+import { LISTEN_KEY, PACK_ID, PACK_VERSION, type Deployment, type ListenWindow } from '../lib/deploy';
+import { SetupListen } from '../components/SetupListen';
+import { SetupKeys, type KeysState } from '../components/SetupKeys';
+import { SourceDrawer } from '../components/SourceDrawer';
+import type { SourceKeys } from '../lib/keyProbe';
+import { chosenKeys, finalTarget } from '../lib/keysStep';
+import { sendersAfter } from '../lib/keyProbe';
+import { listenGroups } from '../lib/listenStep';
+import type { SourceCensus } from '../lib/census';
 import { loadFleet, type FleetData } from '../lib/setupFleet';
 import type { FleetGroup, FleetSource } from '../lib/demo';
 import {
   buildRows, buildSummary, CPU_PER_EVS, defaultChoices, demoTargets, formatCpu, formatVolume, summaryLine, warmupPauseRow, watchedSourceCount,
   type Choices,
 } from '../lib/setupRows';
-import { lookbackSeconds } from '../lib/kql';
+import { lookbackSeconds, slotted } from '../lib/kql';
 import { fleetPlan } from '../lib/fleetPlan';
 import { confirmRows } from '../lib/fleetRun';
 import { RunView } from '../components/RunView';
@@ -273,7 +287,7 @@ function liveDrawerGroup(g: GroupRow, extra: Src[], fleet: { group: string; inpu
 }
 
 export function Setup() {
-  const { settings, fleet, refresh, deployments, setup: setupState, newestDeployment, setSettings, stateSource, stateReason, rollupVerdict, rollupOldestS, loading: pulseLoading,
+  const { settings, fleet, inventory, refresh, deployments, setup: setupState, newestDeployment, setSettings, stateSource, stateReason, rollupVerdict, rollupOldestS, loading: pulseLoading,
     rollupReadyAtS, rollupReady, stateReadsRollup, stateRollupOk } = usePulse();
   const { scope: timeScope } = useTimeScope();
   // Spec 063: the deployed mode (what pulse_state reads), its rollup_ok and the warm-up end, from data already loaded.
@@ -330,6 +344,25 @@ export function Setup() {
   const [planSource, setPlanSource] = useState<'live' | 'last'>('live');
   const [planFocus, setPlanFocus] = useState<string | undefined>(undefined);
   const [lastRun, setLastRun] = useState<RunLog | null>(null);
+  // Spec 080 D11: the listen window (app KV setup/listen). The Listen step reads it when it opens, so a reload resumes there.
+  const [listenWin, setListenWin] = useState<ListenWindow | null>(null);
+  const readListenWin = () => kvGet<ListenWindow | null>(LISTEN_KEY, null);
+  // Spec 080 D6 step 3: what the Sender keys step read, and the keys the user picked over the recommendation, by sourceId
+  // (`<group>/<input>`): the same input id on two worker groups is two sources with two choices.
+  const [keysState, setKeysState] = useState<KeysState | null>(null);
+  const [keyPicks, setKeyPicks] = useState<Record<string, string>>({});
+  const [detailSrc, setDetailSrc] = useState<SourceKeys | null>(null);
+  const chosenNow = keysState ? chosenKeys(keysState.sources, keyPicks) : {};
+  // Spec 068 D2/D3: a first run (nothing deployed yet) is guided: Stream, Listen, Sender keys, Search, then Deploy.
+  const guided = !guideOff && !pulseLoading && !newestDeployment;
+  /** The final Deploy plan (D6 step 5) for one group: the guide only, with only the keys chosen for that group. The plan
+      merges them over the saved keys at run time. After Measure keys (D7) on an existing install there is none. */
+  const finalFor = (group: string) => finalTarget(guided, keysState?.sources, chosenNow, group);
+  /** The 078 load picker counts the senders after the choice, per source (not the last hour's heartbeats). */
+  const afterCensus: SourceCensus[] | undefined = keysState?.sources.length
+    ? keysState.sources.map((s) => ({ worker_group: s.worker_group, input: s.input, senders: sendersAfter([s], chosenNow).after,
+      perMinute: 0, churn: 0, srcs: [], suspect: false }))
+    : undefined;
   // A run started from this page (Deploy, Retry, Retry from here, Skip): the run view keeps showing it once it ends,
   // instead of the rebuilt plan with every step waiting, until the window is closed.
   const [followRun, setFollowRun] = useState(false);
@@ -367,7 +400,6 @@ export function Setup() {
   // after every run or Retry (FleetRunner's onDone, before its onSettle), a restore, Replace edits and Refresh, so
   // what was just deployed no longer shows as waiting.
   const [statusReads, setStatusReads] = useState(0);
-  const rereadStatus = () => setStatusReads((n) => n + 1);
   const statusGroups = useMemo(() => (demo ? demoFleet?.groups : rows)?.map((g) => ({ id: g.id, pack: g.pulse ?? null })) ?? null, [demo, demoFleet, rows]);
   const deployStatus = useDeployStatus({ settings, records: deployments, groups: statusGroups, reads: statusReads });
   // Spec 043 §4: the review Drawer (Review changes, the banners, the confirmation). Keep mine is page state only.
@@ -376,11 +408,29 @@ export function Setup() {
   // Spec 044 §3 (D5/D6): both choices open in place; the Modals render below, so `choices` is never re-initialised.
   const [loadOpen, setLoadOpen] = useState(false);
   // D7: the confirmation's first page (the load choice) is a page of the same Modal, never a second one.
-  const [pickLoad, setPickLoad] = useState<SearchLoad>(RECOMMENDED_LOAD);
+  const [pick, setPick] = useState<SearchLoad>(RECOMMENDED_LOAD);
+  const [touched, setTouched] = useState(false);
+  const setPicked = (l: SearchLoad) => { setTouched(true); setPick(l); };
   const [pickRc, setPickRc] = useState<RollCall | null>(null);
+  // Spec 081 D10/D11: the census over the Listen window, and the Discovery built from it with the chosen keys.
+  const listenRows = useListenCensus(ask && guided && !!keysState?.sources.length, settings.dataset, listenWin, slotted(settings));
+  const listenDisc: Discovery | undefined = guided && keysState?.sources.length && listenRows
+    ? discoveryFromListen(keysState.sources, chosenNow, afterCensus ?? [], listenRows) : undefined;
+  const preselect = preselectLoad(settings.searchLoadChosenAt, settings.searchLoad, listenDisc);
+  const pickLoad = touched ? pick : preselect; // local state only: the user's tile, else the preselection
   const [pickAck, setPickAck] = useState(false); // spec 046 D8 step 5: the tick for every 5 minutes, never stored
   const [kept, keepInProduct] = useKeepInProduct(demo);
-  const saveLoad = async (c: LoadChoice) => { setSettings(await saveLoadChoice(settings, c)); setLoadOpen(false); };
+  // Demo has no KV behind it: the choice stays in page state only.
+  // Spec 083 D13: the pick was confirmed (the switch warning sits above the button that calls this). Saving it does not
+  // set periodSince (review R3): the Setup deploy does (hb-period per group, then the Search plan, which settles
+  // periodSince against deployments/search when it runs, and its record), and syncSince carries it into the page.
+  const saveLoad = async (c: LoadChoice) => {
+    setSettings(demo ? { ...settings, ...c } : await saveLoadChoice({ ...settings, ...c }, c)); setLoadOpen(false);
+  };
+  const syncSince = () => { if (!demo) void withDeployedSince(settings).then((s) => { if (s.periodSince !== settings.periodSince) setSettings(s); }); };  // Spec 081 F6: the demo deploy records the saved period (page memory), and the status reads its searches back.
+  // Spec 083 D13 (review R3): a run also takes the periodSince its deploy saved into the page (syncSince, above).
+  const rereadStatus = () => { setStatusReads((n) => n + 1); syncSince(); };
+  const demoDeployNow = () => { void import('../lib/demo').then((d) => { d.demoDeploy(normalizeLoad(settings.searchLoad)); setAsk(false); rereadStatus(); }); };
 
   const sig = rows ? rows.map(recSig).join('|') : '';
   const sigChanged = useChanged(sig);
@@ -396,12 +446,14 @@ export function Setup() {
   const choice = choices ?? {};
   const liveTargets = (rows ?? []).filter((g) => choice[g.id]?.on).map((g) => {
     const c = choice[g.id];
-    return { group: g.id, mode: c.mode, inputs: c.mode === 'all' ? [] : c.picked, prev: g.prev, installed: g.pulse };
+    const final = finalFor(g.id);
+    return { group: g.id, mode: c.mode, inputs: c.mode === 'all' ? [] : c.picked, prev: g.prev, installed: g.pulse, ...(final ? { final } : {}) };
   });
   const targets = demo ? (demoFleet && demoChoices ? demoTargets(demoFleet, demoChoices) : []) : liveTargets;
   const planLink = { origin: hostOrigin(), base: window.CRIBL_BASE_PATH };
   // Keep mine (§4): alertsPlan(…, { keep }) decides which Search steps go; the fleet plan drops exactly those.
   const keepIds = review.model.edited.filter((r) => review.keep.has(r.id)).map(keepStepId);
+  const unclassified = useMemo(() => unclassifiedCount(fleet ?? [], inventory ?? {}), [fleet, inventory]);
   const searchFull = alertsPlan(settings, schedulesOn, undefined, [], planLink);
   const searchKept = keepIds.length ? alertsPlan(settings, schedulesOn, undefined, [], planLink, { keep: keepIds }) : null;
   // One plan per scope (spec 068 D4). No backup, no write (§7): the Search steps get back the needs fleetPlan replaces (search/backup among them).
@@ -410,7 +462,10 @@ export function Setup() {
   const planFor = (sc: DeployScope) => {
     const inp = planInputs(sc, targets);
     const full = withSearchNeeds(fleetPlan(inp.targets, settings, { alerts: inp.alerts, enabled: schedulesOn, link: planLink }), inp.alerts ? searchFull : []);
-    return inp.alerts && searchKept ? withKept(full, searchFull.map((st) => st.id), searchKept) : full;
+    const built = inp.alerts && searchKept ? withKept(full, searchFull.map((st) => st.id), searchKept) : full;
+    // Spec 079 D3: each route step whose route lost the unclassified senders (now P4) names them, with the count from
+    // the snapshot this page already holds.
+    return inp.alerts ? planWithP4RouteWarnings(built, settings.notify?.routes ?? [], unclassified) : built;
   };
   const plans: Record<DeployScope, ReturnType<typeof planFor>> = { all: planFor('all'), stream: planFor('stream'), search: planFor('search') };
   const plan = plans[scope];
@@ -610,6 +665,8 @@ export function Setup() {
   const drawerGroup: FleetGroup | null = !drawer ? null
     : demo ? demoFleet?.groups.find((g) => g.id === drawer.id) ?? null
       : liveDrawerRow ? liveDrawerGroup(liveDrawerRow, packExtra[liveDrawerRow.id] ?? [], fleet, choice[liveDrawerRow.id]) : null;
+  // Spec 082 D9: the Overview's Watch it opens this group's sources Drawer (`?sourcesOf=<group>`), once the groups are read.
+  const sourcesOf = params.get('sourcesOf');
   function drawerPicked(): string[] {
     if (!drawerGroup) return [];
     const every = [...drawerGroup.sources, ...drawerGroup.packSources];
@@ -664,14 +721,17 @@ export function Setup() {
   // What the confirmation reads when it opens (GET / one search, never a write): the commits, the open incidents.
   const confirmRead = useConfirmReads(ask && !demo, groupLanes,
     searchInPlan && pauses(deployStatus?.review.installed ?? null, normalizeLoad(settings.searchLoad)));
-  const confirmLines = confirmNotes({
+  const reviewLines = confirmNotes({
     search: searchInPlan,
     counts: demo ? DEMO_COUNTS : deployStatus?.review.counts ?? null,
     groups: groupLanes.map((group) => ({ group, commit: confirmRead?.commits.find((c) => c.group === group)?.commit ?? null })),
-    installed: demo ? 'standard' : deployStatus?.review.installed ?? null,
+    installed: demo ? deployStatus?.review.installed ?? 'standard' : deployStatus?.review.installed ?? null,
     target: normalizeLoad(settings.searchLoad),
     open: confirmRead?.open ?? 0,
   });
+  // Spec 083 D13: a deploy that switches the refresh period Search runs says, in its confirmation, that the count restarts.
+  const switching = searchInPlan && !!installed && installed !== 'mixed' && installed !== normalizeLoad(settings.searchLoad);
+  const confirmLines = switching ? [...reviewLines, switchConfirmation('refresh period', Date.now())] : reviewLines;
   // Summary bars: demo reads the pure setupRows summary; live counts the ticked groups the same way.
   const liveTotals = (() => {
     const t = { groups: 0, sources: 0, cpu: 0 };
@@ -709,20 +769,23 @@ export function Setup() {
   };
   const planLanes = plan.lanes.filter((l) => l.steps.length > 0);
 
-  // Spec 068 D2/D3: the view is `?view=`. A first run (nothing deployed yet) is guided: Stream, Search, then Deploy.
-  const guided = !guideOff && !pulseLoading && !newestDeployment;
-  const rawView = params.get('view');
-  const view: SetupView = isSetupView(rawView) ? rawView : guided ? 'stream' : 'overview';
+  // Spec 068 D2/D3: the view is `?view=`; `guided` (above) says whether this is the first-run guide.
+  // Spec 080 D6: Listen and Sender keys are steps of the guide only; outside the guide they fall back to Overview,
+  // except the Measure keys results (D7: `?view=keys&groups=…`), which show the Sender keys table for those groups.
+  const view: SetupView = resolveSetupView(params.toString(), guided);
+  const measuredGroups = groupsOfSearch(params.toString());
   const go = (v: SetupView) => setParams((p) => { const n = new URLSearchParams(p); n.set('view', v); return n; });
   const step = guideIndex(view);
-  const SUB: Record<SetupView, string> = { overview: 'One plan for the whole fleet', stream: 'The worker groups Pulse watches', search: 'Scheduled detection and notifications in Cribl Search' };
+  const SUB: Record<SetupView, string> = { overview: 'One plan for the whole fleet', stream: 'The worker groups Pulse watches',
+    listen: 'Pulse measures every sender key for a few minutes', keys: 'Choose the key that names the senders of each source',
+    search: 'Scheduled detection and notifications in Cribl Search' };
   return (
     <Page crumbs={[{ label: 'Setup' }]} sub={SUB[view]}>
-      <FleetRunner demo={demo} lanes={plan.lanes} steps={plan.steps} rows={modalRows} open={ask} onStart={() => { openRun('live'); setFollowRun(true); }}
+      <FleetRunner demo={demo} onDemoDeploy={demo ? demoDeployNow : undefined} lanes={plan.lanes} steps={plan.steps} rows={modalRows} open={ask} onStart={() => { openRun('live'); setFollowRun(true); }}
         intro={firstConfirmPage(loadChosen) === 'load' ? {
           title: 'How often should Pulse check?',
-          body: <LoadChoiceBody value={pickLoad} onChange={setPickLoad} rollCall={pickRc ?? settings.rollCall} onRollCallChange={setPickRc}
-            groups={watched.groups} sources={watched.sources} current={settings.searchLoad} ack={pickAck} onAckChange={setPickAck} />,
+          body: <LoadChoiceBody value={pickLoad} onChange={setPicked} discovery={listenDisc} onKeysLink={() => setAsk(false)} rollCall={pickRc ?? settings.rollCall} onRollCallChange={setPickRc}
+            groups={watched.groups} sources={watched.sources} current={settings.searchLoad} ack={pickAck} onAckChange={setPickAck} census={afterCensus} restartNote={loadChosen} />,
           nextDisabled: loadBlocked(pickLoad, pickAck),
           onNext: async () => {
             await saveLoad({ searchLoad: pickLoad, searchLoadChosenAt: new Date().toISOString(), rollCall: pickRc ?? settings.rollCall });
@@ -763,15 +826,17 @@ export function Setup() {
           </div>}
         </div>);
           };
-          /** The guide's footer (Setup Config template): Previous on the left, Skip the guide and Next on the right; the last step is Deploy. */
-          const guideNav = guided && (
+          /** The guide's footer (Setup Config template): Previous on the left, Skip the guide (Cancel on Listen) and Next on
+              the right; the last step is Deploy. The Listen step disables Next until listenReady (spec 080 D6). */
+          const guideNavFor = (o: { nextDisabled?: boolean } = {}) => guided && (
         <div className="span-12 setup-guide-nav">
           <div>{step > 0 && <Button variant="secondary" onClick={() => go(GUIDE_STEPS[step - 1].view)}>Previous</Button>}</div>
           <div className="row">
-            <Button variant="tertiary" onClick={() => { setGuideOff(true); go('overview'); }}>Skip the guide</Button>
-            {step < GUIDE_STEPS.length - 1 && <Button variant="primary" onClick={() => go(GUIDE_STEPS[step + 1].view)}>Next</Button>}
+            <Button variant="tertiary" onClick={() => { setGuideOff(true); go('overview'); }}>{view === 'listen' ? 'Cancel' : 'Skip the guide'}</Button>
+            {step < GUIDE_STEPS.length - 1 && <Button variant="primary" disabled={!!o.nextDisabled} onClick={() => go(GUIDE_STEPS[step + 1].view)}>Next</Button>}
           </div>
         </div>);
+          const guideNav = guideNavFor();
           return (
       <>
       <div className="span-12 setup-title-row">
@@ -791,12 +856,12 @@ export function Setup() {
         onCreated={async (id) => { setSettings(await addNotifyTarget(settings, id)); }}
         email={settings.notify?.email ?? ''} onEmail={async (recipients) => { setSettings(await setNotifyEmail(settings, recipients)); }} />}
       {loadOpen && <LoadChoiceModal current={settings.searchLoad} chosen={loadChosen} rollCall={settings.rollCall}
-        groups={watched.groups} sources={watched.sources} onSave={saveLoad} onClose={() => setLoadOpen(false)} />}
+        groups={watched.groups} sources={watched.sources} census={afterCensus} onSave={saveLoad} onClose={() => setLoadOpen(false)} />}
       {/* The version line: Running Pulse <APP_VERSION> · deployed: … · Search: … (+ Review changes when anything waits). */}
       <div className="span-12"><VersionLine status={deployStatus} onReview={openReview} /></div>
       {deployStatus?.mixed && <div className="span-12">
-        <Alert appearance="danger" title="Two search loads are running">
-          {`Two search loads are running (${deployStatus.mixed[0]} and ${deployStatus.mixed[1]}): Search runs both. Deploy to finish the switch.`}
+        <Alert appearance="danger" title="Two refresh periods are running">
+          {`Two refresh periods are running (${deployStatus.mixed[0]} and ${deployStatus.mixed[1]}): Search runs both. Deploy to finish the switch.`}
         </Alert>
       </div>}
       <UpgradeBanner status={deployStatus} onReview={openReview} />
@@ -896,6 +961,17 @@ export function Setup() {
         <div className="span-12 stack">{guided ? null : deployBar('stream')}{guideNav}</div>
       </>}
 
+      {view === 'listen' && <SetupListen demo={demo} settings={settings} win={listenWin} onWin={setListenWin} readWin={readListenWin}
+        targets={targets.map((t) => ({ group: t.group, inputs: t.inputs }))}
+        nav={(o) => <div className="span-12 stack">{guideNavFor(o)}</div>} />}
+
+      {view === 'keys' && <SetupKeys demo={demo} settings={settings} win={listenWin} onWin={setListenWin} readWin={readListenWin}
+        groups={measuredGroups.length ? measuredGroups : listenGroups(listenWin, targets.map((t) => t.group))} source={params.get('source') ?? undefined} picks={keyPicks} onPick={(source, rule) => setKeyPicks((p) => ({ ...p, [source]: rule }))}
+        onState={setKeysState} onDetails={setDetailSrc} nav={() => <div className="span-12 stack">{guided ? guideNav : (
+          <Text variant="body-sm-normal" color="subtle">{`Measured on ${measuredGroups.join(', ')}. To change a source's key, open it in `}<Link className="lk" to="/sender-names">Sender names</Link>{' and choose the key there.'}</Text>)}</div>} />}
+
+      {view === 'keys' && detailSrc && <SourceDrawer key={`${detailSrc.worker_group}/${detailSrc.input}`} source={detailSrc} dataset={settings.dataset} win={listenWin} onClose={() => setDetailSrc(null)} />}
+
       {view === 'search' && <>
         {/* Spec 044 §3: the Before you deploy card (no navigation; both Modals are rendered by this page). */}
         <BeforeDeployCard load={settings.searchLoad} chosen={loadChosen} installed={installed} targets={settings.notify?.targets ?? []} email={settings.notify?.email ?? ''}
@@ -916,6 +992,7 @@ export function Setup() {
       {deployDrawer && <Drawer isOpen title={`${deployDrawer} \u00b7 dataset and re-deploy`} onClose={() => setDeployDrawer(null)} width={720}>
         <Deploy key={deployDrawer} group={deployDrawer} embedded />
       </Drawer>}
+      <OpenOnReady id={sourcesOf} ready={demo ? !!demoFleet : !!rows} open={openDrawer} />
       {drawerGroup && drawer && <SetupSourcesDrawer key={`${drawer.id}#${drawer.n}`} group={drawerGroup} picked={drawerPicked()}
         stays={STAYS} owner={OWNER}
         copyTargets={(demo ? demoFleet?.groups ?? [] : rows ?? []).map((g) => g.id).filter((id) => id !== drawerGroup.id)}

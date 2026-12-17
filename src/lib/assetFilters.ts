@@ -1,4 +1,5 @@
 import type { Inventory } from './inventory';
+import { classOf, UNCLASSIFIED_CRIT } from './classRules';
 import type { AssetState, Entity } from './model';
 import { matchesSender } from './senderNames';
 
@@ -36,7 +37,14 @@ export const UNASSIGNED = 'unassigned';
 
 const STATE_RANK: AssetState[] = ['missing', 'late', 'delayed', 'covered', 'acked', 'ok', 'learning', 'maintenance', 'muted'];
 const rank = (s: AssetState) => STATE_RANK.indexOf(s);
-const critNum = (inv: Inventory, a: string) => inv[a]?.criticality ?? 3;
+/** True when the value is a criticality 1–4 (classOf reads it back unchanged). */
+const isClassified = (c: unknown) => c !== undefined && c !== null && String(c).trim() === classOf(c);
+
+/** Spec 079 D3: an unclassified sender (no criticality in 1–4) sorts as P4, UNCLASSIFIED_CRIT, as critOf reads it. */
+const critNum = (inv: Inventory, a: string): number => {
+  const c = inv[a]?.criticality;
+  return isClassified(c) ? Number(c) : UNCLASSIFIED_CRIT;
+};
 /** "syslog:in_syslog:tcp" → "in_syslog". */
 export const sourceOf = (input: string) => input.split(':')[1] ?? input;
 
@@ -85,7 +93,8 @@ export function rowValues(r: AssetRow, inventory: Inventory): Record<ListKey, st
   const cluster = i?.cluster || r.entities.find((e) => e.cluster)?.cluster || '';
   return {
     state: [r.worst.state],
-    crit: [i?.criticality ? String(i.criticality) : NONE],
+    // An unclassified sender is P4 (critOf), so crit=4 finds it, and still NONE, so crit=none ("Not classified") does too.
+    crit: isClassified(i?.criticality) ? [classOf(i?.criticality)] : [classOf(i?.criticality), NONE],
     team: team ? [team] : [NONE, UNASSIGNED],
     owner: contact ? [contact] : team ? [] : [NONE],
     cluster: [cluster || NONE],

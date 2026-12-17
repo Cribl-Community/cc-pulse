@@ -26,7 +26,7 @@ const src = (rel) => readFileSync(join(root, rel), 'utf8');
 
 /* 1 · Setup's Search load line */
 const setupAlerts = src('src/components/SetupAlerts.tsx');
-ok(/Search load: \$\{searchLoadLabel\(settings\.searchLoad\)\}/.test(setupAlerts) && /LOAD_ITEMS/.test(setupAlerts), 'Setup: the Search load line reads LOAD_ITEMS');
+ok(/Refresh period: \$\{searchLoadLabel\(settings\.searchLoad\)\}/.test(setupAlerts) && /LOAD_ITEMS/.test(setupAlerts), 'Setup: the Refresh period line reads LOAD_ITEMS');
 ok(L.LOAD_ITEMS.find((i) => i.id === 'fast')?.label === 'Every 15 minutes', 'Setup: a fast install shows "Every 15 minutes"');
 ok(L.LOAD_ITEMS.every((i) => i.label === C.LOAD_LABEL[i.id]) && L.LOAD_ITEMS.length === C.LOADS.length, 'LOAD_ITEMS is LOAD_LABEL, every load');
 ok(L.loadLabel('standard') === 'Every 5 minutes (experimental)' && L.loadLabel('nonsense') === C.LOAD_LABEL[C.normalizeLoad('nonsense')], 'loadLabel: standard and unknown values');
@@ -34,11 +34,11 @@ ok(L.loadLabel('standard') === 'Every 5 minutes (experimental)' && L.loadLabel('
 /* 2 · the pending standard → fast switch on Setup (pendingChanges → review → What changes) */
 const base = { searchLoad: 'standard', dataset: 'pulse_metrics', notify: { targets: [], email: '', routes: [] } };
 const rows = SD.pendingChanges({ settings: base, objects: [] }, { ...base, searchLoad: 'fast' });
-const loadRow = rows?.find((r) => r.area === 'Search load');
+const loadRow = rows?.find((r) => r.area === 'Refresh period');
 ok(loadRow?.now === 'Every 5 minutes (experimental)' && loadRow?.after === 'Every 15 minutes', `pending: standard → fast labels (${JSON.stringify(loadRow)})`);
 const cells = Rv.changeRows(Rv.reviewModel({ pending: [loadRow], drift: [], from: null, to: '0.2.13' }), new Set(), '0.2.13');
-ok(cells.some((c) => c.where === 'Search load' && c.text === 'Every 5 minutes (experimental) → Every 15 minutes'), 'Setup review: "Every 5 minutes (experimental) → Every 15 minutes"');
-ok(SD.pendingPhrase(loadRow) === 'Search load Every 5 minutes (experimental) → Every 15 minutes', 'pending phrase for standard → fast');
+ok(cells.some((c) => c.where === 'Refresh period' && c.text === 'Every 5 minutes (experimental) → Every 15 minutes'), 'Setup review: "Every 5 minutes (experimental) → Every 15 minutes"');
+ok(SD.pendingPhrase(loadRow) === 'Refresh period Every 5 minutes (experimental) → Every 15 minutes', 'pending phrase for standard → fast');
 const demo = Rv.demoReviewInput('0.2.13', '1.4.0');
 ok(demo.pending[0].now === C.LOAD_LABEL.standard && demo.pending[0].after === C.LOAD_LABEL.fast && demo.loadLabel === C.LOAD_LABEL.fast, 'demo review: the standard → fast switch');
 
@@ -46,7 +46,7 @@ ok(demo.pending[0].now === C.LOAD_LABEL.standard && demo.pending[0].after === C.
 ok(DS.searchPart({ manifest: { app: '0.2.13', load: 'fast' }, installed: 'fast', anyInstalled: true }) === 'Search: Every 15 minutes, by Pulse 0.2.13', 'version line: fast');
 ok(DS.searchPart({ manifest: null, installed: 'standard', anyInstalled: true }) === 'Search: Every 5 minutes (experimental), by an earlier Pulse', 'version line: standard, no record');
 const st = (id, cron) => ({ id, enabled: true, exists: true, cron });
-ok(JSON.stringify(DS.mixedLoads([st('pulse_roll_call', '0 6 * * *'), st('pulse_state', C.cadenceOf('fast').crons.pulse_state)])) === JSON.stringify(['Economy · once a day', 'Every 15 minutes']), 'two loads: once a day and every 15 minutes');
+ok(JSON.stringify(DS.mixedLoads([st('pulse_roll_call', '0 6 * * *'), st('pulse_state', C.cadenceOf('fast').crons.pulse_state)])) === JSON.stringify(['Once a day', 'Every 15 minutes']), 'two loads: once a day and every 15 minutes');
 
 /* 4 · freshness from the cadence */
 const fast = C.cadenceOf('fast');

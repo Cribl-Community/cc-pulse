@@ -33,3 +33,31 @@ PULSE_SOURCE_LABEL:
   value: "'(source)'"
   description: "Asset name used when no rule identifies a sender; the source is then watched as a single entity"
   tags: pulse
+PULSE_HB_PERIOD_S:
+  type: number
+  lib: custom
+  label: "Heartbeat period (seconds)"
+  value: "60"
+  description: "One heartbeat per sender per period: 60 (default), 900 or 3600. Any other value means 60. Set by the Pulse app from the refresh period or the group's accuracy (spec 083)"
+  tags: pulse
+PULSE_PROBE_UNTIL:
+  type: number
+  lib: custom
+  label: "Probe sender keys until (epoch s)"
+  value: "0"
+  description: "While now is before this time, pulse_keyprobe measures every rule of PULSE_PROBE_RULES on each event. 0 = off. Set by the Pulse app (Listen, Measure keys); it turns itself off when the time is up (spec 080)"
+  tags: pulse
+PULSE_PROBE_RULES:
+  type: array
+  lib: custom
+  label: "Sender key rules to probe"
+  value: "[]"
+  description: "Key rules pulse_keyprobe tries on each event while probing (at most 20, no regex:). Set by the Pulse app (spec 080)"
+  tags: pulse
+PULSE_PROBE_INPUTS:
+  type: array
+  lib: custom
+  label: "Sources to probe"
+  value: "[]"
+  description: "Source keys (type:id or type:pack.id) that pulse_keyprobe measures; empty means every source. Set by the Pulse app (spec 082)"
+  tags: pulse

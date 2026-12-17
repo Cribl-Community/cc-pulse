@@ -1,5 +1,5 @@
 /** Spec 044 §3: the wording of the Before you deploy card and the summary bar. Pure. */
-import { LOAD_LABEL, RECOMMENDED_LOAD, alertDelayMaxS, cadenceOf, type InstalledLoad, type SearchLoad } from './cadence';
+import { LOAD_LABEL, RECOMMENDED_LOAD, alertDelayMaxS, alertsText, cadenceOf, type InstalledLoad, type SearchLoad } from './cadence';
 import { parseRecipients } from './email';
 
 /** Spec 044 D7: which page the deploy confirmation opens on. The load page comes first only while no load is chosen. */
@@ -33,7 +33,8 @@ export const loadPhrase = (load: SearchLoad): string => LOAD_LABEL[load].toLower
 /** One line: how often, alert delay, searches a day (all from cadenceOf). */
 export function loadLine(load: SearchLoad, rollCall?: { hour: number; tz: string }): string {
   const c = cadenceOf(load, rollCall);
-  const delay = load === 'daily' ? 'no incident alerts' : `alerts within about ${Math.round(alertDelayMaxS(load) / 600) * 10} min`;
+  // Spec 081 D6: above 2 hours (Every 6 hours) the delay is written in hours, as alertsText does.
+  const delay = load === 'daily' ? 'no incident alerts' : alertDelayMaxS(load) >= 7200 ? `alerts within ${alertsText(load)}` : `alerts within about ${Math.round(alertDelayMaxS(load) / 600) * 10} min`;
   return `${LOAD_LABEL[load]} · ${delay} · ${c.runsPerDay} ${c.runsPerDay === 1 ? 'search' : 'searches'} a day`;
 }
 

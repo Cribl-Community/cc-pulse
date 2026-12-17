@@ -40,7 +40,7 @@ export const DOCS_TREE: DocGroup[] = [
       { slug: 'architecture', title: 'Architecture', file: 'architecture.md' },
       { slug: 'stream-pack', title: 'The Stream pack', file: 'stream-pack.md' },
       { slug: 'sender-names', title: 'Sender names', file: 'sender-names.md' },
-      { slug: 'search-chain', title: 'Search chain', file: 'search-chain.md' },
+      { slug: 'sender-keys', title: 'Choosing sender keys', file: 'sender-keys.md' },      { slug: 'search-chain', title: 'Search chain', file: 'search-chain.md' },
       { slug: 'incidents', title: 'Incident lifecycle', file: 'incidents.md' },
     ],
   },

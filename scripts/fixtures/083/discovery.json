@@ -1,0 +1,253 @@
+{
+ "about": "spec 083 AC5: rowsPerRun(load, discovery, accuracy) per run, refreshVerdict level per period, recommendRefresh period. Rows within 1 %.",
+ "cases": [
+  {
+   "name": "50k-one-group",
+   "discovery": {
+    "from": "census",
+    "senders": 50000,
+    "changing": [],
+    "heartbeatsPerHour": 18000000,
+    "workers": 6,
+    "groups": [
+     {
+      "worker_group": "wg-prod",
+      "senders": 50000,
+      "fanout": 6
+     }
+    ]
+   },
+   "accuracy": {},
+   "rows": {
+    "standard": {
+     "pulse_rollup": 6000000,
+     "pulse_state": 37800000
+    },
+    "fast": {
+     "pulse_rollup": 12000000,
+     "pulse_state": 40800000
+    },
+    "hourly": {
+     "pulse_rollup": 2600000,
+     "pulse_state": 11300000
+    },
+    "sixhourly": {
+     "pulse_rollup": 650000,
+     "pulse_state": 2825000
+    },
+    "daily": {
+     "pulse_roll_call": 7500000
+    }
+   },
+   "verdict": {
+    "standard": "over",
+    "fast": "over",
+    "hourly": "risky",
+    "sixhourly": "ok",
+    "daily": "ok"
+   }
+  },
+  {
+   "name": "47k-two-groups",
+   "discovery": {
+    "from": "census",
+    "senders": 47000,
+    "changing": [],
+    "heartbeatsPerHour": 16920000,
+    "workers": 6,
+    "groups": [
+     {
+      "worker_group": "wg-prod",
+      "senders": 41000,
+      "fanout": 6
+     },
+     {
+      "worker_group": "wg-dmz",
+      "senders": 6000,
+      "fanout": 6
+     }
+    ]
+   },
+   "accuracy": {},
+   "rows": {
+    "standard": {
+     "pulse_rollup": 5640000,
+     "pulse_state": 35532000
+    },
+    "fast": {
+     "pulse_rollup": 11280000,
+     "pulse_state": 38352000
+    },
+    "hourly": {
+     "pulse_rollup": 2444000,
+     "pulse_state": 10622000
+    },
+    "sixhourly": {
+     "pulse_rollup": 611000,
+     "pulse_state": 2655500
+    },
+    "daily": {
+     "pulse_roll_call": 7050000
+    }
+   },
+   "verdict": {
+    "standard": "over",
+    "fast": "over",
+    "hourly": "risky",
+    "sixhourly": "ok",
+    "daily": "ok"
+   }
+  },
+  {
+   "name": "47k-wg-prod-to-the-hour",
+   "discovery": {
+    "from": "census",
+    "senders": 47000,
+    "changing": [],
+    "heartbeatsPerHour": 16920000,
+    "workers": 6,
+    "groups": [
+     {
+      "worker_group": "wg-prod",
+      "senders": 41000,
+      "fanout": 6
+     },
+     {
+      "worker_group": "wg-dmz",
+      "senders": 6000,
+      "fanout": 6
+     }
+    ]
+   },
+   "accuracy": {
+    "wg-prod": 3600
+   },
+   "rows": {
+    "standard": {
+     "pulse_rollup": 802000,
+     "pulse_state": 6627000
+    },
+    "fast": {
+     "pulse_rollup": 1604000,
+     "pulse_state": 7028000
+    },
+    "hourly": {
+     "pulse_rollup": 845000,
+     "pulse_state": 3672500
+    },
+    "sixhourly": {
+     "pulse_rollup": 611000,
+     "pulse_state": 2655500
+    },
+    "daily": {
+     "pulse_roll_call": 7050000
+    }
+   },
+   "verdict": {
+    "standard": "ok",
+    "fast": "ok",
+    "hourly": "ok",
+    "sixhourly": "ok",
+    "daily": "ok"
+   }
+  },
+  {
+   "name": "10k-one-group",
+   "discovery": {
+    "from": "census",
+    "senders": 10000,
+    "changing": [],
+    "heartbeatsPerHour": 3600000,
+    "workers": 6,
+    "groups": [
+     {
+      "worker_group": "wg-prod",
+      "senders": 10000,
+      "fanout": 6
+     }
+    ]
+   },
+   "accuracy": {},
+   "rows": {
+    "standard": {
+     "pulse_rollup": 1200000,
+     "pulse_state": 7560000
+    },
+    "fast": {
+     "pulse_rollup": 2400000,
+     "pulse_state": 8160000
+    },
+    "hourly": {
+     "pulse_rollup": 520000,
+     "pulse_state": 2260000
+    },
+    "sixhourly": {
+     "pulse_rollup": 130000,
+     "pulse_state": 565000
+    },
+    "daily": {
+     "pulse_roll_call": 1500000
+    }
+   },
+   "verdict": {
+    "standard": "ok",
+    "fast": "ok",
+    "hourly": "ok",
+    "sixhourly": "ok",
+    "daily": "ok"
+   }
+  },
+  {
+   "name": "4k-one-group",
+   "discovery": {
+    "from": "census",
+    "senders": 4000,
+    "changing": [],
+    "heartbeatsPerHour": 1440000,
+    "workers": 6,
+    "groups": [
+     {
+      "worker_group": "wg-prod",
+      "senders": 4000,
+      "fanout": 6
+     }
+    ]
+   },
+   "accuracy": {},
+   "rows": {
+    "standard": {
+     "pulse_rollup": 480000,
+     "pulse_state": 3024000
+    },
+    "fast": {
+     "pulse_rollup": 960000,
+     "pulse_state": 3264000
+    },
+    "hourly": {
+     "pulse_rollup": 208000,
+     "pulse_state": 904000
+    },
+    "sixhourly": {
+     "pulse_rollup": 52000,
+     "pulse_state": 226000
+    },
+    "daily": {
+     "pulse_roll_call": 600000
+    }
+   },
+   "verdict": {
+    "standard": "ok",
+    "fast": "ok",
+    "hourly": "ok",
+    "sixhourly": "ok",
+    "daily": "ok"
+   }
+  }
+ ],
+ "recommend": {
+  "50k-one-group": "sixhourly",
+  "47k-two-groups": "sixhourly",
+  "10k-one-group": "hourly",
+  "4k-one-group": "fast"
+ }
+}

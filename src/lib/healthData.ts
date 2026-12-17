@@ -77,6 +77,8 @@ export type HealthLoaderArgs = {
   census?: HealthInput['census'];
   /** When that census was counted (census/latest `at`, epoch ms): past CENSUS_TTL_S, no fleet-size row. */
   censusAt?: number;
+  /** The rows behind that census (the fanout). */
+  censusRows?: HealthInput['censusRows'];
   /** settings.rollCall: the hour the hourly digest and the daily roll call are scheduled at. */
   rollCall?: { hour: number; tz: string };
   rollupMode?: boolean;

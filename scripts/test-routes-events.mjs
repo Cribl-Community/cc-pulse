@@ -43,7 +43,7 @@ for (const rollup of ['off', 'auto']) {
     const who = k === 'missing' ? 'asset_s' : 'input_s';
     t(`[${rollup}] ${id}: lead_s switches on event`, /\| extend lead_s = substring\(case\(event == "resolved", strcat\("Resolved: "/.test(q)
       && q.includes(`event == "reminder", strcat("Reminder: ", ${who}, " still silent after ", dur_t)`)
-      && q.includes(`event == "expired", strcat("Closed: ", ${who}, " left the 24 h window; Pulse stopped tracking it")`));
+      && q.includes(`event == "expired", strcat("Closed: ", ${who}, " forgotten after 30 days; Pulse stopped tracking it")`));
     t(`[${rollup}] ${id}: resolved names what is back`, q.includes(k === 'missing' ? 'strcat("Resolved: ", asset_s, " is sending to ", input_s, " again", " after ", dur_t)' : 'strcat("Resolved: ", input_s, " is sending again", " after ", dur_t)'));
     t(`[${rollup}] ${id}: opened keeps today's sentence (default branch)`, k === 'missing'
       ? q.includes(`strcat(asset_s, " stopped sending to ", input_s, " (", worker_group_s, ")")), 0, ${R.ALERT_CAPS.missing.lead_s})`)
@@ -57,7 +57,7 @@ for (const rollup of ['off', 'auto']) {
   }
   t(`[${rollup}] digest stays stateless (no lifecycle columns)`, !query(s, 'pulse_source_digest').includes('lead_s'));
 }
-t('window hours follow the lookback', query({ ...base, learning: { ...learning, LOOKBACK: '-48h' } }, 'pulse_alert_missing').includes('left the 48 h window'));
+t('expired text no longer follows the lookback', query({ ...base, learning: { ...learning, LOOKBACK: '-48h' } }, 'pulse_alert_missing').includes('forgotten after 30 days'));
 t('remindH 4 + rollup auto: alert searches still under 4200', Object.values(ID).every((id) => query({ ...base, rollup: 'auto', notify: { ...base.notify, remindH: 4 } }, id).length < 4200));
 
 // 3. Renders, with the column values the KQL above computes for each event (spec 030 §3 texts).
@@ -80,7 +80,7 @@ for (const ev of ['resolved', 'reminder', 'expired']) {
   t(`${ev}: no message says "stopped sending"`, all.every((m) => !m.includes('stopped sending')));
 }
 t('reminder Slack', render(R.slackMessage('missing'), rowFor('reminder')).startsWith('*P1 · network* — Reminder: fw01 still silent after 4 h.'));
-t('expired Slack', render(R.slackMessage('missing'), rowFor('expired')).startsWith('*P1 · network* — Closed: fw01 left the 24 h window; Pulse stopped tracking it.'));
+t('expired Slack', render(R.slackMessage('missing'), rowFor('expired')).startsWith('*P1 · network* — Closed: fw01 forgotten after 30 days; Pulse stopped tracking it.'));
 const src = { severity: 'error', state: 'resolved', event: 'resolved', incident_id_s: 'pulse:source:wg:in_syslog::' + open, input_s: 'in_syslog', input_u: 'in_syslog', worker_group_s: 'wg', teams_s: 'network', missing_s: '', more_s: '', crit_min: '2', s_live: '0', s_missing: '0', pct: '0',
   lead_s: 'Resolved: in_syslog is sending again after 3 h', msg_s: 'Resolved: in_syslog is sending again after 3 h (P2 · network). Incident started 2026-11-20T10:00:00Z.' };
 t('source_down resolved summary', JSON.parse(render(R.alertEvent(0, 'source_down'), src)).summary === 'P2 network: Resolved: in_syslog is sending again after 3 h');

@@ -1,5 +1,6 @@
 import { kvGet, kvPut } from './api';
-import { normalizeLoad, type InstalledLoad, type SearchLoad } from './cadence';
+import { HB_PERIODS, LOAD_LABEL, cadenceOf, normalizeLoad, type HbPeriod, type InstalledLoad, type SearchLoad } from './cadence';
+import { normalizeClasses, type ClassKey, type ClassRules } from './classRules';
 import { DEFAULT_REFRESH, type RefreshChoice } from './refresh';
 import { ALERT_EVENTS, type AlertEvent, type Route, type RouteKind } from './routes';
 
@@ -21,12 +22,14 @@ export type AppSettings = {
   learning: Learning;
   // recovery: Send recovery notifications (resolved/expired) by default; remindH: Remind every N hours (0 = off);
   // quietM: quiet period per sender in minutes (spec 049, 0 = off)
-  notify: { targets: string[]; email: string; routes: Route[]; remindH?: number; recovery?: boolean; quietM?: number };
+  notify: { targets: string[]; email: string; routes: Route[]; remindH?: number; recovery?: boolean; quietM?: number; classes?: Record<ClassKey, ClassRules> };
   refresh: RefreshChoice;   // auto-refresh cadence for snapshot reads
   rollup: RollupSetting;    // read the rollup dataset when current ('auto') or never ('off')
   searchLoad: SearchLoad;
   searchLoadChosenAt?: string; // ISO time the user chose the load (spec 044 D6); unset = never chosen
   rollCall: RollCall;
+  accuracy?: Record<string, HbPeriod>; // per-group heartbeat period override (spec 083)
+  periodSince?: number;                // epoch s when the current periods were deployed
 };
 export const normalizeChosenAt = (v: unknown): string | undefined =>
   typeof v === 'string' && v && !Number.isNaN(Date.parse(v)) ? v : undefined;
@@ -50,7 +53,7 @@ export const browserTz = (): string => {
 const validTz = (tz: string): boolean => {
   try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch { return false; }
 };
-/** The time zones the Economy picker offers (spec 046 §2): every IANA zone the runtime knows, with UTC added. */
+/** The time zones the roll-call picker offers (spec 046 §2): every IANA zone the runtime knows, with UTC added. */
 export function timeZoneList(): string[] {
   let zones: string[] = [];
   try { zones = (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.('timeZone') ?? []; } catch { zones = []; }
@@ -115,8 +118,16 @@ export const normalizeQuietM = (v: unknown): number => {
   const n = Number(v);
   return Number.isFinite(n) && n > 0 ? Math.min(1440, Math.round(n)) : 0;
 };
+/** Spec 081 D6: on Every 6 hours the ledger writer runs once every 6 hours, so a quiet period shorter than that never
+ *  holds an incident. The warning for an on quiet period under one cycle there; null otherwise (and for the other loads). */
+export function quietPeriodWarning(load: SearchLoad, quietM: unknown): string | null {
+  if (load !== 'sixhourly') return null;
+  const m = normalizeQuietM(quietM);
+  const cycleM = cadenceOf(load).everyS / 60;
+  return m > 0 && m < cycleM ? `A quiet period under ${cycleM} minutes does nothing on ${LOAD_LABEL[load]}.` : null;
+}
 const ROUTE_IDS = ['r1', 'r2', 'r3', 'r4', 'r5'];
-const ROUTE_KINDS = ['missing', 'source_down', 'digest'];
+const ROUTE_KINDS = ['missing', 'source_down', 'digest', 'long_silence'];
 const ROUTE_SEVERITIES = ['critical', 'error', 'warning', 'info'];
 const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
 
@@ -156,12 +167,34 @@ export function normalizeRoutes(input: unknown): Route[] {
 
 export const normalizeSettings = (s: Partial<AppSettings> | null | undefined): AppSettings => {
   s = s ?? {};
-  const { searchLoadChosenAt: rawChosen, ...rest } = s;
+  const { searchLoadChosenAt: rawChosen, accuracy: rawAcc, periodSince: rawSince, ...rest } = s;
+  const acc: Record<string, HbPeriod> = {};
+  if (rawAcc && typeof rawAcc === 'object' && !Array.isArray(rawAcc)) {
+    for (const [k, v] of Object.entries(rawAcc)) if ((HB_PERIODS as readonly number[]).includes(v as number)) acc[k] = v as HbPeriod;
+  }
+  const since = typeof rawSince === 'number' && Number.isFinite(rawSince) ? rawSince : undefined;
   const chosen = normalizeChosenAt(rawChosen);
-  return { ...DEFAULT_SETTINGS, ...rest, ...(chosen ? { searchLoadChosenAt: chosen } : {}),rollup: normalizeRollup(s.rollup), searchLoad: s.searchLoad === undefined ? DEFAULT_SETTINGS.searchLoad : normalizeLoad(s.searchLoad), rollCall: normalizeRollCall(s.rollCall), learning: { ...DEFAULT_SETTINGS.learning, ...(s.learning ?? {}) }, notify: { ...DEFAULT_SETTINGS.notify, ...(s.notify ?? {}), routes: normalizeRoutes(s.notify?.routes), remindH: normalizeRemindH(s.notify?.remindH), quietM: normalizeQuietM(s.notify?.quietM), recovery: s.notify?.recovery !== false } };
+  const learning = { ...DEFAULT_SETTINGS.learning, ...(s.learning ?? {}) };
+  const remindH = normalizeRemindH(s.notify?.remindH), quietM = normalizeQuietM(s.notify?.quietM);
+  const classes = normalizeClasses(s.notify?.classes, { GRACE_S: Number(learning.GRACE_S) || 0, quietM, remindH });
+  return { ...DEFAULT_SETTINGS, ...rest, ...(chosen ? { searchLoadChosenAt: chosen } : {}), ...(Object.keys(acc).length ? { accuracy: acc } : {}), ...(since !== undefined ? { periodSince: since } : {}), rollup: normalizeRollup(s.rollup), searchLoad: s.searchLoad === undefined ? DEFAULT_SETTINGS.searchLoad : normalizeLoad(s.searchLoad), rollCall: normalizeRollCall(s.rollCall), learning, notify: { ...DEFAULT_SETTINGS.notify, ...(s.notify ?? {}), routes: normalizeRoutes(s.notify?.routes), remindH, quietM, classes, recovery: s.notify?.recovery !== false } };
 };
 export const loadSettings = async (): Promise<AppSettings> => normalizeSettings(await kvGet<Partial<AppSettings>>('settings/app', {}));
-export const saveSettings = (s: AppSettings) => kvPut('settings/app', s);
+/** Spec 079 D1: the legacy globals (learning.GRACE_S, notify.quietM, notify.remindH) stay readable for the migration and
+ *  for a rollback to an older app, and Pulse stops writing them: no screen sets them any more, so a save only carries the
+ *  values read from KV through unchanged (deleting them would hand an older app grace 0, quiet off and reminders off, and
+ *  make the deploy record's GRACE_S differ from the reloaded one). A key at 0 (off, the older app's default for a missing
+ *  key) is left out, so a record that never had it does not gain it. */
+export function serializeSettings(s: AppSettings): Record<string, unknown> {
+  const { GRACE_S: grace, ...learning } = s.learning;
+  const { quietM, remindH, ...notify } = s.notify;
+  return {
+    ...s,
+    learning: { ...learning, ...(Number(grace) ? { GRACE_S: grace } : {}) },
+    notify: { ...notify, ...(Number(quietM) ? { quietM } : {}), ...(Number(remindH) ? { remindH } : {}) },
+  };
+}
+export const saveSettings = (s: AppSettings) => kvPut('settings/app', serializeSettings(s));
 /** Adds a notification target to the default targets and saves; returns the new settings. */
 export async function addNotifyTarget(s: AppSettings, id: string): Promise<AppSettings> {
   const next = { ...s, notify: { ...s.notify, targets: s.notify.targets.includes(id) ? s.notify.targets : [...s.notify.targets, id] } };

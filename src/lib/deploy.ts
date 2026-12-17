@@ -3,15 +3,15 @@ import { savedSearches, rollupQuery, lookbackSeconds, ROLL_CALL_MESSAGE, ROLL_CA
 import { recordApiError } from './clientErrors';
 import { apiBase } from './host';
 import { conflictFiles, editsIn, unpackCrbl, type PackEdit } from './packEdits';
-import { cadenceOf, chainStepS, normalizeLoad, routeKeepLastN, routeWindowS } from './cadence';
-import { rollupDataset, rollupMaxLagS, rollupReadiness, rollupVerdict, utcMinute, type RollupVerdict } from './rollup';
+import { cadenceOf, chainStepS, groupPeriod, longRouteKeepLastN, longRouteWindowS, normalizeLoad, routeKeepLastN, routeWindowS } from './cadence';
+import { seenDataset, rollupDataset, rollupDatasetOf, rollupMaxLagS, rollupPrimeS, rollupPrimeText, rollupReadiness, rollupSpanOf, rollupVerdict, utcMinute, type RollupVerdict } from './rollup';
 import { loadClusters, loadInventory, loadRules, publishInventory, publishNames } from './inventory';
 import { loadWindows, publishWindows } from './maintenance';
-import { defaultEvents, validDestination, type AppSettings } from './settings';
+import { defaultEvents, loadSettings, saveSettings, validDestination, type AppSettings } from './settings';
 import { channelRows, disabledSaved } from './channels';
 import { routeFilterFor } from './routeFilter';
 import { baseIdOf, defaultSearchId, defaultSearchQuery, defaultTargetOrder, effectiveCondition, isRouteNotification, notificationsFor, oneTargetProblem, routeSearchId,
-  routeSearchQuery, rollCallNotifications, routesFor, routingMode, searchKind, shiftCron, staleDefaults, staleNotifications, vtSearches,
+  routeSearchQuery, rollCallNotifications, routesFor, p4RouteWarningTexts, routingMode, searchKind, shiftCron, staleDefaults, staleNotifications, vtSearches,
   type NotificationBody, type Route } from './routes';
 import { listTargets } from './channelsApi';
 import { MAX_SPAN_S } from './timescope';
@@ -21,12 +21,15 @@ import { lookupCsv } from './lookupCsv';
 import { saveKeyChange } from './keyChange';
 import { withBackup } from './backup';
 import { bundledPack, stagePack } from './packFile';
+import { PROBE_DEFAULT_MIN, PROBE_EXTEND_MIN, PROBE_MAX_MIN, probeVars } from './keyProbe';
+import { probeInputsFor } from './novelty';
+import { chosenSources, markDeployedKnown } from './noveltyKnown';
 
 export { routeFilterFor };
 export { listTargets } from './channelsApi';
 
 export const PACK_ID = 'cribl-pulse';
-export const PACK_VERSION = '1.4.0';
+export const PACK_VERSION = '1.5.0';
 export const ROUTE_ID = 'pulse_observer';
 const SEARCH = '/m/default_search';
 
@@ -175,10 +178,65 @@ export async function ensureDataset(name: string, format: string = 'parquet') {
   return `dataset ${name} created (${parquet ? 'Parquet, Search v2' : format})`;
 }
 
+/** Spec 083 D10: the rollup datasets a deploy ensures: `_5m`, and the refresh period's own when it has a rollup.
+ *  Once a day runs no rollup, so it gets no `_1h` (rollupDatasetOf(ds, 'daily') would name one). */
+const rollupDatasetNames = (s: AppSettings): string[] => {
+  const load = normalizeLoad(s.searchLoad);
+  return [...new Set([rollupDataset(s.dataset), ...(load === 'daily' ? [] : [rollupDatasetOf(s.dataset, load)])])];
+};
+
 /** Spec 026: the 5-minute rollup dataset follows the raw dataset's format (Parquet for a new install). */
 async function ensureRollupDataset(s: AppSettings) {
   const ds = await listDatasets().catch(() => [] as LakeDataset[]);
-  return ensureDataset(rollupDataset(s.dataset), formatOf(ds, s.dataset) ?? 'parquet');
+  const format = formatOf(ds, s.dataset) ?? 'parquet';
+  const names = rollupDatasetNames(s);
+  const out: string[] = [];
+  for (const n of names) out.push(await ensureDataset(n, format));
+  return out.join('; ');
+}
+
+/** Spec 084 D11a: the `_seen` dataset (the 30-day memory), created like `_5m`: the raw dataset's format, only if missing. */
+async function ensureSeenDataset(s: AppSettings) {
+  const ds = await listDatasets().catch(() => [] as LakeDataset[]);
+  return ensureDataset(seenDataset(s.dataset), formatOf(ds, s.dataset) ?? 'parquet');
+}
+const seenStep = (s: AppSettings): Step => ({ id: 'dataset-seen', title: `Lake dataset ${seenDataset(s.dataset)}`,
+  detail: 'the 30-day memory of senders written by pulse_seen, same format as the raw dataset — created only if missing',
+  run: () => ensureSeenDataset(s) });
+
+/** Spec 083 D6: the heartbeat period (seconds) a group writes, as the PULSE_HB_PERIOD_S pack variable. */
+const hbPeriodFor = (group: string, s: AppSettings) => groupPeriod(normalizeLoad(s.searchLoad), s.accuracy?.[group]);
+const hbPeriodStep = (group: string, s: AppSettings, id: string, needs?: string[]): Step => {
+  const p = String(hbPeriodFor(group, s));
+  return { id, title: `Heartbeat period on ${group}: ${p} s`, volatile: true, ...(needs ? { needs } : {}),
+    detail: `pack variable PULSE_HB_PERIOD_S = ${p} on ${group}`,
+    run: async () => {
+      await setPackVar(group, PACK_ID, 'PULSE_HB_PERIOD_S', 'number', String(groupPeriod(normalizeLoad(s.searchLoad), s.accuracy?.[group])), 'Heartbeat period in seconds (set by the Pulse app)');
+      return `heartbeat period ${p} s`; } };
+};
+
+/** Spec 083 D6: change the heartbeat period of each group (write the variable, commit, deploy) and make sure the
+ *  rollup dataset of the refresh period exists. Building the plan sends no request. */
+export function periodPlan(groups: string[], s: AppSettings): Step[] {
+  const load = normalizeLoad(s.searchLoad);
+  const rolled = rollupDatasetOf(s.dataset, load);
+  return [
+    ...(load === 'standard' || load === 'fast' || load === 'daily' ? [] : [{ id: 'dataset-rollup', title: `Lake dataset ${rolled}`,
+      detail: `the rollup of this refresh period, same format as the raw dataset — created only if missing`, run: () => ensureRollupDataset(s) } as Step]),
+    seenStep(s),
+    ...groups.flatMap((g) => [
+      hbPeriodStep(g, s, `hb-period-${g}`),
+      ...commitSteps(g, 'Pulse: heartbeat period').map((st) => ({ ...st, id: `${st.id}-${g}`,
+        needs: st.needs ? st.needs.map((n) => `${n}-${g}`) : [`hb-period-${g}`] })),
+      // The record says which period the group runs, so Setup's next deploy does not write it again (periodChanged).
+      { id: `record-period-${g}`, title: 'Record the heartbeat period', detail: `app KV deployments/${g}: hbPeriod ${hbPeriodFor(g, s)} s`,
+        needs: [`hb-period-${g}`, `deploy-${g}`], run: async () => {
+          const rec = await kvGet<Deployment | null>(`deployments/${g}`, null);
+          if (!rec || typeof rec !== 'object') return 'no deployment record (the next deploy records it)';
+          await kvPut(`deployments/${g}`, { ...rec, hbPeriod: hbPeriodFor(g, s) });
+          return `recorded ${hbPeriodFor(g, s)} s`; } } as Step,
+    ]),
+  ];
 }
 
 /** What a Lake destination writes: its own `format` when set, else its dataset's (a destination without `format`
@@ -250,7 +308,22 @@ export function commitSteps(group: string | (() => Promise<string | undefined>),
  *  don't have them). `inputs` is empty when every source is watched. */
 export type Deployment = { group: string; inputs: string[]; filter: string; at: string; pack: string; dataset?: string; destination?: string;
   /** Spec 043: the Pulse version that wrote the record (absent before 043) and the group's commit before the deploy. */
-  app?: string; prevCommit?: string | null };
+  app?: string; prevCommit?: string | null;
+  /** Spec 083 D6: the PULSE_HB_PERIOD_S the group was last given (absent before the fix of R1: the pack default, 60). */
+  hbPeriod?: number };
+
+/** Spec 083 D6: the heartbeat period a deployment record says its group runs. A record without `hbPeriod` runs the
+ *  pack's default, 60 s (the only value written before the refresh period had a heartbeat period of its own). */
+export const recordedHbPeriod = (prev: Pick<Deployment, 'hbPeriod'> | null | undefined): number =>
+  typeof prev?.hbPeriod === 'number' && Number.isFinite(prev.hbPeriod) ? prev.hbPeriod : 60;
+
+/** Spec 083 D6: true when a deployed group's heartbeat period differs from what the settings want now (the refresh
+ *  period or the group's accuracy changed since its last deploy), so a re-deploy must write PULSE_HB_PERIOD_S even
+ *  when only the route (or nothing) would change otherwise. Never deployed: false (the full plan writes it). */
+export function periodChanged(prev: Deployment | null | undefined, s: AppSettings): boolean {
+  if (!prev) return false;
+  return recordedHbPeriod(prev) !== hbPeriodFor(prev.group, s);
+}
 
 /** Spec 043 §1: who deployed a record. A record without `app` was written before 043, by an earlier Pulse. */
 export const EARLIER_PULSE = 'an earlier Pulse';
@@ -276,27 +349,221 @@ const routeSteps = (group: string, inputs: string[], s: AppSettings, message: st
     ...commitSteps(group, message),
     { id: 'record', title: 'Record deployment', detail: 'app KV deployments/' + group, needs: ['route', 'deploy'], run: async () => {
       const rec: Deployment = { group, inputs, filter, at: new Date().toISOString(), pack: PACK_VERSION, dataset: s.dataset, destination: s.destination,
-        app: APP_VERSION, prevCommit: prevCommit ?? null };
+        app: APP_VERSION, prevCommit: prevCommit ?? null, hbPeriod: hbPeriodFor(group, s) };
       await kvPut(`deployments/${group}`, rec); return 'saved'; } },
   ];
 };
 
 const sourcesLabel = (inputs: string[]) => inputs.join(', ') || 'all sources';
 
-export function deployPlan(group: string, inputs: string[], s: AppSettings): Step[] {
+/** Spec 080 D11: the listen window, app KV setup/listen. */
+export type ListenWindow = { startS: number; endS: number; groups?: string[]; inputs?: string[] }; // groups: the Setup guide's listened groups (a reload resumes on them)
+export const LISTEN_KEY = 'setup/listen';
+export const loadListenWindow = () => kvGet<ListenWindow | null>(LISTEN_KEY, null);
+export const saveListenWindow = (w: ListenWindow) => kvPut(LISTEN_KEY, w);
+
+/** The new end of the listen window: +10 min, never past 60 min from the start. */
+export const extendedEndS = (w: ListenWindow): number => Math.min(w.endS + PROBE_EXTEND_MIN * 60, w.startS + PROBE_MAX_MIN * 60);
+
+const readPackVar = async (group: string, id: string): Promise<string | undefined> => {
+  try {
+    const r = await api<{ items?: { value?: unknown }[]; value?: unknown }>(`/m/${group}/p/${PACK_ID}/lib/vars/${id}`);
+    const v = r && Array.isArray(r.items) ? r.items[0]?.value : r?.value;
+    return v == null ? undefined : String(v);
+  } catch { return undefined; }
+};
+/** The probe window now open on a group: the pack variables read back, else the setup/listen record. */
+async function currentProbe(group: string): Promise<{ untilS: number; inputs: string[] }> {
+  const u = await readPackVar(group, 'PULSE_PROBE_UNTIL');
+  const i = await readPackVar(group, 'PULSE_PROBE_INPUTS');
+  if (u !== undefined && Number.isFinite(Number(u))) {
+    let inputs: string[] = [];
+    try { const a: unknown = JSON.parse(i ?? '[]'); if (Array.isArray(a)) inputs = a.map(String); } catch { /* none */ }
+    return { untilS: Number(u), inputs };
+  }
+  const w = await loadListenWindow().catch(() => null);
+  return w ? { untilS: w.endS, inputs: w.inputs ?? [] } : { untilS: 0, inputs: [] };
+}
+
+const probeVarsSteps = (group: string, until: () => number, rules?: () => Promise<string[]>): Step => ({
+  id: `probe-vars-${group}`, title: `Probe variables on ${group}`, volatile: true,
+  detail: `pack variable PULSE_PROBE_UNTIL${rules ? ' and PULSE_PROBE_RULES' : ''} on ${group}`,
+  run: async () => {
+    const u = until();
+    await setPackVar(group, PACK_ID, 'PULSE_PROBE_UNTIL', 'number', String(u), 'Probe every sender key until this time (set by the Pulse app)');
+    if (rules) await setPackVar(group, PACK_ID, 'PULSE_PROBE_RULES', 'array', JSON.stringify(await rules()), 'Sender key rules to probe (set by the Pulse app)');
+    return u ? `probing until ${u}` : 'probe off';
+  } });
+
+/** Spec 080: the Stream-only Listen plan. Pack, Lake dataset, destination, route, probe variables, commit/deploy: no
+ *  saved search, alert or roll call. The Listen step runs before anything is deployed, so the route's output (the Lake
+ *  destination) and the dataset that listenQuery reads are created here when missing, as the Deploy plan does; without
+ *  them the pulse.keyprobe and heartbeat rows have nowhere to land. The `dataset` step is shared by every group. */
+export function listenPlan(groups: string[], inputs: string[], s: AppSettings, o: { nowS?: number; keys?: Record<string, Record<string, string>> } = {}): Step[] {
+  const startS = o.nowS ?? Math.floor(Date.now() / 1000);
+  const win: ListenWindow = { startS, endS: startS + PROBE_DEFAULT_MIN * 60 };
+  const filter = routeFilterFor(inputs, s.routeFilter);
+  const steps: Step[] = [{ id: 'dataset', title: `Lake dataset ${s.dataset}`,
+    detail: 'Parquet + Search v2, 30 days — created only if missing (an existing dataset keeps its format)', run: () => ensureDataset(s.dataset) }];
+  for (const g of groups) {
+    const keysOf = async () => o.keys?.[g] ?? await loadKeys(g);
+    steps.push(
+      { id: `pack-${g}`, title: `Install / upgrade pack ${PACK_ID} ${PACK_VERSION}`, detail: `group ${g}`, run: () => uploadPack(g) },
+      { id: `dest-${g}`, title: `Destination ${s.destination}`, detail: `group ${g}: cribl_lake → ${s.dataset}, 60 s file roll`, needs: ['dataset'], run: () => ensureDestination(g, s) },
+      { id: `route-${g}`, title: `Route ${ROUTE_ID}`, detail: `group ${g}: top of routing table, final=false, filter: ${filter}`, volatile: true, needs: [`pack-${g}`, `dest-${g}`], run: () => upsertRoute(g, filter, s) },
+      probeVarsSteps(g, () => win.endS, async () => probeVars(startS, PROBE_DEFAULT_MIN, Object.values(await keysOf())).PULSE_PROBE_RULES),
+      ...commitSteps(g, `Pulse: listen on ${sourcesLabel(inputs)}`).map((st) => ({ ...st, id: `${st.id}-${g}`, ...(st.needs ? { needs: st.needs.map((n) => `${n}-${g}`) } : {}) })),
+    );
+  }
+  steps.push({ id: 'listen-window', title: 'Remember the listen window', detail: `app KV ${LISTEN_KEY}`, run: async () => { await saveListenWindow(win); return `${win.startS} to ${win.endS}`; } });
+  return steps;
+}
+
+/** Input ids look like "syslog:in_syslog:tcp"; the pack matches the full id, then "type:id", then "id". */
+export const keyIdOf = (input: string) => input.split(':').slice(0, 2).join(':');
+
+export const keyFor = (keys: Record<string, string>, input: string) => keys[input] ?? keys[keyIdOf(input)] ?? keys[input.split(':')[1] ?? ''] ?? 'auto';
+
+/** Spec 080 D7: Measure keys (5 min) on an existing install. The Listen plan's var PATCH (PULSE_PROBE_UNTIL = now + 5 min,
+    PULSE_PROBE_RULES) and commit/deploy on each group, and nothing else: no pack, route, saved search or alert. The last
+    step records the window (with the groups) in app KV setup/listen, so the Sender keys table reads it. */
+export function measurePlan(groups: string[], o: { nowS?: number; keys?: Record<string, Record<string, string>>; inputs?: string[] } = {}): Step[] {
+  const startS = o.nowS ?? Math.floor(Date.now() / 1000);
+  const win: ListenWindow = { startS, endS: startS + PROBE_DEFAULT_MIN * 60, groups: [...groups], ...(o.inputs ? { inputs: [...o.inputs] } : {}) };
+  const steps: Step[] = [];
+  for (const g of groups) {
+    const keysOf = async () => o.keys?.[g] ?? await loadKeys(g);
+    const probeStep: Step = {
+      id: `probe-vars-${g}`, title: `Probe variables on ${g}`, volatile: true,
+      detail: `pack variables PULSE_PROBE_UNTIL, PULSE_PROBE_INPUTS and PULSE_PROBE_RULES on ${g}`,
+      run: async () => {
+        const keys = await keysOf();
+        let inputs: string[] = [];
+        let until = win.endS;
+        if (o.inputs) {
+          const cur = await currentProbe(g);
+          inputs = probeInputsFor(cur, o.inputs, startS);
+          if (cur.untilS > startS) until = Math.max(cur.untilS, win.endS);
+        }
+        const specs = inputs.length ? inputs.map((i) => keyFor(keys, i)) : Object.values(keys);
+        const v = probeVars(startS, PROBE_DEFAULT_MIN, specs, inputs);
+        await setPackVar(g, PACK_ID, 'PULSE_PROBE_UNTIL', 'number', String(until), 'Probe every sender key until this time (set by the Pulse app)');
+        await setPackVar(g, PACK_ID, 'PULSE_PROBE_INPUTS', 'array', JSON.stringify(v.PULSE_PROBE_INPUTS), 'Sources to probe; empty means every source (set by the Pulse app)');
+        await setPackVar(g, PACK_ID, 'PULSE_PROBE_RULES', 'array', JSON.stringify(v.PULSE_PROBE_RULES), 'Sender key rules to probe (set by the Pulse app)');
+        win.endS = Math.max(win.endS, until);
+        if (o.inputs) win.inputs = inputs;
+        return `probing until ${until}`;
+      } };
+    steps.push(
+      probeStep,
+      ...commitSteps(g, 'Pulse: measure sender keys for 5 min').map((st) => ({ ...st, id: `${st.id}-${g}`, ...(st.needs ? { needs: st.needs.map((n) => `${n}-${g}`) } : {}) })),
+    );
+  }
+  steps.push({ id: 'listen-window', title: 'Remember the measuring window', detail: `app KV ${LISTEN_KEY}`, run: async () => { await saveListenWindow(win); return `${win.startS} to ${win.endS}`; } });
+  return steps;
+}
+
+/** Spec 080: listen 10 min more. A pack-var PATCH of PULSE_PROBE_UNTIL, then commit/deploy. Only while the window is
+ *  open: once it has ended, its end + 10 min may already be past and the probe would stay off, so the step fails
+ *  before writing anything and the user starts a new window instead. `nowS` is for tests (default: the clock). */
+export function extendPlan(groups: string[], o: { window?: ListenWindow; nowS?: number } = {}): Step[] {
+  let win: ListenWindow | null = o.window ?? null;
+  // Worked out once, on the first write, so every group and the KV record get the same end (a slow deploy that runs
+  // past the old end does not fail the last step after the variable was already set).
+  let until: number | undefined;
+  const next = () => {
+    if (until !== undefined) return until;
+    if (!win) throw new Error('No listen window is recorded');
+    const now = o.nowS ?? Math.floor(Date.now() / 1000);
+    if (now >= win.endS) throw new Error(`The listen window ended at ${new Date(win.endS * 1000).toISOString().slice(11, 16)} UTC; start listening again`);
+    return (until = extendedEndS(win));
+  };
+  const steps: Step[] = [];
+  for (const g of groups) {
+    steps.push({ ...probeVarsSteps(g, next), run: async () => {
+      win = win ?? await loadListenWindow();
+      const u = next();
+      await setPackVar(g, PACK_ID, 'PULSE_PROBE_UNTIL', 'number', String(u), 'Probe every sender key until this time (set by the Pulse app)');
+      return `probing until ${u}`;
+    } });
+    steps.push(...commitSteps(g, 'Pulse: listen 10 min more').map((st) => ({ ...st, id: `${st.id}-${g}`, ...(st.needs ? { needs: st.needs.map((n) => `${n}-${g}`) } : {}) })));
+  }
+  steps.push({ id: 'listen-window', title: 'Remember the listen window', detail: `app KV ${LISTEN_KEY}`, run: async () => {
+    win = win ?? await loadListenWindow();
+    const w = { ...win!, endS: next() };
+    await saveListenWindow(w); return `until ${w.endS}`; } });
+  return steps;
+}
+
+/** The saved keys with the chosen ones applied over them (by source input), and the inputs whose rule changed.
+ *  Pure. `chosen` holds only what the Sender keys step chose; every other saved rule is kept as it is. */
+export function mergeChosenKeys(stored: Record<string, string>, chosen: Record<string, string>): { keys: Record<string, string>; changed: { input: string; spec: string; prev: string }[] } {
+  let keys = { ...stored };
+  const changed: { input: string; spec: string; prev: string }[] = [];
+  for (const [input, spec] of Object.entries(chosen)) {
+    const prev = keyFor(keys, input);
+    if (prev === (spec || 'auto')) continue;
+    keys = nextKeys(keys, input, spec);
+    changed.push({ input, spec: spec || 'auto', prev });
+  }
+  return { keys, changed };
+}
+
+/** `final` (spec 080, D6 step 5 of the first-run guide only): the Deploy plan also writes PULSE_KEYS and sets
+ *  PULSE_PROBE_UNTIL = 0. `final.keys` are the keys chosen in the Sender keys step; at run time they are merged over
+ *  keys/<group> read with loadKeys, so a failed read stops the step instead of writing {} over the saved keys. Each
+ *  changed rule is then remembered (spec 076, saveKeyChange), so the counts split at the change. */
+export function deployPlan(group: string, inputs: string[], s: AppSettings, final?: { keys: Record<string, string> }): Step[] {
+  const changes: { input: string; spec: string; prev: string }[] = [];
+  const n = final ? Object.keys(final.keys).length : 0;
+  const finalSteps: Step[] = final ? [{ id: 'keys-final', title: 'Sender keys, probe off', volatile: true, needs: ['pack'],
+    detail: `pack variables PULSE_KEYS (${n} chosen source rule${n === 1 ? '' : 's'}, over the saved keys) and PULSE_PROBE_UNTIL = 0 on ${group}`,
+    run: async () => {
+      const stored = await loadKeys(group); // a failed read throws: it is not "no keys"
+      const m = mergeChosenKeys(stored, final.keys);
+      changes.splice(0, changes.length, ...m.changed);
+      await setPackVar(group, PACK_ID, 'PULSE_KEYS', 'object', JSON.stringify(m.keys), 'Sender key per source (set by the Pulse app)');
+      await kvPut(`keys/${group}`, m.keys);
+      await setPackVar(group, PACK_ID, 'PULSE_PROBE_UNTIL', 'number', '0', 'Probe every sender key until this time (set by the Pulse app)');
+      await setPackVar(group, PACK_ID, 'PULSE_PROBE_INPUTS', 'array', '[]', 'Sources to probe; empty means every source (set by the Pulse app)');
+      return `keys written (${m.changed.length} changed), probe off`; } }] : [];
+  const rememberSteps: Step[] = final ? [{ id: 'keys-remember', title: 'Remember when the keys changed', needs: ['keys-final', 'deploy'],
+    detail: `keychanges/${group}: when each chosen key changed, so the page can say when the count updates`,
+    run: async () => {
+      const atS = Math.floor(Date.now() / 1000);
+      try { for (const c of changes) await saveKeyChange(group, { ...c, atS }, atS); } catch { throw new Error('The keys are applied; Pulse could not record when.'); }
+      return changes.length ? `recorded ${changes.length} at ${atS}` : 'no key changed'; } },
+    // Spec 082 D7 (first install): the chosen sources become known; their senders are seeded at the first state load.
+    { id: 'sources-known', title: 'Remember the chosen sources', needs: ['keys-final', 'deploy'],
+      detail: `app KV known sources of ${group}: the sources this Deploy watches, so only later ones show as new`,
+      run: async () => {
+        // Every source (no inputs): the group's watched configured sources too, best effort (a failed listing
+        // leaves them to show as new, which the user can acknowledge).
+        const all = inputs.length ? [] : await import('./configSources')
+          .then((c) => c.loadConfigured([group])).then((l) => l.filter((x) => x.watched).map((x) => x.input), () => [] as string[]);
+        const n = await markDeployedKnown(group, chosenSources([...inputs, ...all], final.keys));
+        return n ? `${n} source${n === 1 ? '' : 's'} known` : 'no chosen source'; } }] : [];
   return [
     { id: 'pack', title: `Install / upgrade pack ${PACK_ID} ${PACK_VERSION}`, detail: `group ${group}, sets PULSE_WORKER_GROUP='${group}', keeps the sender keys you chose`, run: () => uploadPack(group) },
+    hbPeriodStep(group, s, 'hb-period', ['pack']),
+    ...finalSteps,
     { id: 'dataset', title: `Lake dataset ${s.dataset}`, detail: 'Parquet + Search v2, 30 days — created only if missing (an existing dataset keeps its format)', run: () => ensureDataset(s.dataset) },
-    { id: 'dataset5m', title: `Lake dataset ${rollupDataset(s.dataset)}`, detail: 'the 5-minute rollup, same format as the raw dataset — created only if missing', run: () => ensureRollupDataset(s) },
+    { id: 'dataset5m', title: `Lake dataset ${rollupDatasetNames(s).join(' and ')}`, detail: `${normalizeLoad(s.searchLoad) === 'daily' ? 'the 5-minute rollup dataset (Once a day runs no rollup of its own)' : 'the rollup datasets (5-minute, and this refresh period\'s)'}, same format as the raw dataset — created only if missing`, run: () => ensureRollupDataset(s) },
+    seenStep(s),
     { id: 'dest', title: `Destination ${s.destination}`, detail: `cribl_lake → ${s.dataset}, 60 s file roll`, run: () => ensureDestination(group, s) },
     ...routeSteps(group, inputs, s, `Pulse: deploy to ${sourcesLabel(inputs)}`),
+    ...rememberSteps,
   ];
 }
 
 /** Spec 016: the sources changed and nothing else did — only the route filter is rewritten (then commit, deploy, record).
- *  The pack, dataset and destination are already there and are not touched. */
-export function routePlan(group: string, inputs: string[], s: AppSettings): Step[] {
-  return routeSteps(group, inputs, s, `Pulse: watch ${sourcesLabel(inputs)}`);
+ *  The pack, dataset and destination are already there and are not touched. Spec 083 D6: `hbPeriod` (periodChanged)
+ *  first writes PULSE_HB_PERIOD_S (step `hb-period`), so a deployed group follows a new refresh period or accuracy. */
+export function routePlan(group: string, inputs: string[], s: AppSettings, o: { hbPeriod?: boolean } = {}): Step[] {
+  const steps = routeSteps(group, inputs, s, o.hbPeriod ? `Pulse: heartbeat period, watch ${sourcesLabel(inputs)}` : `Pulse: watch ${sourcesLabel(inputs)}`);
+  if (!o.hbPeriod) return steps;
+  // The commit carries the variable: it waits for it (a failed write is not committed and recorded as done).
+  return [hbPeriodStep(group, s, 'hb-period'), ...steps.map((st) => (st.id === 'commit' ? { ...st, needs: ['hb-period', 'route'] } : st))];
 }
 
 /** Spec 016: a re-deploy only needs the route when the group already runs this pack version and the previous
@@ -350,9 +617,6 @@ export async function loadKeys(group: string): Promise<Record<string, string>> {
   }
   return parsed as Record<string, string>;
 }
-/** Input ids look like "syslog:in_syslog:tcp"; the pack matches the full id, then "type:id", then "id". */
-export const keyIdOf = (input: string) => input.split(':').slice(0, 2).join(':');
-export const keyFor = (keys: Record<string, string>, input: string) => keys[input] ?? keys[keyIdOf(input)] ?? keys[input.split(':')[1] ?? ''] ?? 'auto';
 
 export function nextKeys(current: Record<string, string>, input: string, spec: string) {
   const next = { ...current };
@@ -531,8 +795,44 @@ export type SearchDeployment = { app: string; at: string; load: string; rollCall
   enabled?: boolean;
   /** Spec 062 D4: the run that wrote this record had a failed step. `failedAt` is the first failed step's id,
    *  `failedMsg` its error; `prevApp` is the version of the last complete deploy (the upgrade banner starts there). */
-  partial?: true; failedAt?: string; failedMsg?: string; prevApp?: string };
+  partial?: true; failedAt?: string; failedMsg?: string; prevApp?: string;
+  /** Spec 083 D13: epoch s when the current load/accuracy periods were deployed. */
+  periodSince?: number };
 export const SEARCH_MANIFEST_KEY = 'deployments/search';
+/** Spec 083 D13: when the current periods took effect; kept for 26 h (93,600 s) after a change, then unset. */
+export function periodSinceFor(prev: Pick<SearchDeployment, 'load' | 'periodSince'> & { settings?: { accuracy?: Record<string, number> } } | null,
+  s: { searchLoad: string; accuracy?: Record<string, number> }, nowS: number): number | undefined {
+  if (!prev) return undefined;
+  const same = (a?: Record<string, number>, b?: Record<string, number>) => {
+    const x = Object.entries(a ?? {}).sort(), y = Object.entries(b ?? {}).sort();
+    return x.length === y.length && x.every(([k, v], i) => k === y[i][0] && v === y[i][1]);
+  };
+  if (prev.load !== s.searchLoad || !same(prev.settings?.accuracy, s.accuracy)) return nowS;
+  return typeof prev.periodSince === 'number' && nowS - prev.periodSince < 93600 ? prev.periodSince : undefined;
+}
+/** Spec 083 D13 (review R3): `s` with the periodSince a deploy that replaces record `prev` saves (periodSinceFor at
+ *  `nowS`): set on a switch, kept 26 h, else removed. A `prev` that is not a record (none, pre-043) is a first install. */
+export function deploySince<S extends { searchLoad?: string; accuracy?: Record<string, number>; periodSince?: number }>(prev: unknown, s: S, nowS: number): S {
+  const rec = prev && typeof prev === 'object' && Array.isArray((prev as { objects?: unknown }).objects) && typeof (prev as { load?: unknown }).load === 'string'
+    ? prev as SearchDeployment : null;
+  const ps = periodSinceFor(rec, { searchLoad: normalizeLoad(s.searchLoad), accuracy: s.accuracy }, Math.floor(nowS));
+  const { periodSince: _drop, ...rest } = s;
+  return (ps === undefined ? rest : { ...rest, periodSince: ps }) as S;
+}
+/** Spec 083 D13 (review R3): the deploy that recorded `ps` copies it into the app settings (settings/app), which the
+ *  restart banner reads; only when it differs, so a deploy without a switch writes nothing more. Never throws: the
+ *  record is already written, and the next deploy settles it again. Returns a note for the step's result. */
+export async function syncSettingsSince(ps: number | undefined): Promise<string> {
+  try {
+    const cur = await loadSettings();
+    if (cur.periodSince === ps) return '';
+    const { periodSince: _drop, ...rest } = cur;
+    await saveSettings(ps === undefined ? rest as AppSettings : { ...rest, periodSince: ps });
+    return ps === undefined ? '; the restart is over: periodSince cleared' : '; the count restarts now (periodSince saved)';
+  } catch (e) {
+    return `; periodSince not copied to the settings (${e instanceof Error ? e.message : String(e)})`;
+  }
+}
 /** The `deployments/search` record, or null when there is none (installed before 043, or never deployed). */
 export async function loadSearchManifest(): Promise<SearchDeployment | null> {
   const r = await kvGet<SearchDeployment | null>(SEARCH_MANIFEST_KEY, null);
@@ -565,10 +865,16 @@ export function rollupDecision(s: AppSettings, ctx?: RollupContext): { rollup: b
   const kept = keptMode(ctx);
   if (kept) return { rollup: kept === 'rollup', backfill: false };
   const lookbackS = lookbackSeconds(s.learning.LOOKBACK);
-  // Spec 033: the lag limit follows the search load (Hourly 4800 s), not Standard's 1500 s.
+  // Spec 033: the lag limit follows the refresh period (Every hour 4800 s), not Standard's 1500 s.
   const verdict = rollupVerdict({ saved: ctx.saved, dataset: s.dataset, newestBucket: ctx.newestBucket, oldestBucket: ctx.oldestBucket, nowS: ctx.nowS, lookbackS,
-    maxLagS: rollupMaxLagS(normalizeLoad(s.searchLoad)) });
-  const { ready, readyAtS } = rollupReadiness({ verdict, lookbackOldest: ctx.lookbackOldest, historyOldest: ctx.oldestBucket, nowS: ctx.nowS, lookbackS });
+    maxLagS: rollupMaxLagS(normalizeLoad(s.searchLoad)), load: normalizeLoad(s.searchLoad) });
+  const r = rollupReadiness({ verdict, lookbackOldest: ctx.lookbackOldest, historyOldest: ctx.oldestBucket, nowS: ctx.nowS, lookbackS });
+  // Spec 083 T8: after a switch at P (settings.periodSince) the count restarts at P, so a current rollup whose oldest
+  // bucket is at or before P + one bucket span is ready (as rollup_ok in kql.ts). Without periodSince nothing changes.
+  const p = typeof s.periodSince === 'number' && Number.isFinite(s.periodSince) ? s.periodSince : undefined;
+  const oldest = ctx.lookbackOldest ?? ctx.oldestBucket;
+  const sinceReady = p !== undefined && verdict.use && oldest !== undefined && oldest <= p + rollupSpanOf(normalizeLoad(s.searchLoad));
+  const { ready, readyAtS } = sinceReady ? { ready: true, readyAtS: Math.min(r.readyAtS ?? ctx.nowS, ctx.nowS) } : r;
   // Spec 063 D1: never trade working raw alerts for a warming rollup. A raw record and a rollup that is current but
   // not yet a lookback old (or still empty) keep raw; the switch waits for a deploy once it is ready (the nudge).
   // Spec 066: a first install too (no record): Auto starts on raw and is offered the switch once the rollup is ready,
@@ -598,7 +904,7 @@ export async function loadRollupContext(s: AppSettings): Promise<RollupContext> 
   const lookbackS = lookbackSeconds(s.learning.LOOKBACK);
   try {
     // Spec 063: also min(bucket) inside LOOKBACK (extend-then-min, as fetchRollupCheck), the bucket rollup_ok measures.
-    const [r] = await runSearch(`dataset="${rollupDataset(s.dataset)}"
+    const [r] = await runSearch(`dataset="${rollupDatasetOf(s.dataset, normalizeLoad(s.searchLoad))}"
 | extend lookback_bucket = iff(_time >= now() - ${lookbackS}, _time, null)
 | summarize oldest=min(_time), newest=max(_time), lookback_oldest=min(lookback_bucket)`,
       // Spec 050: as far back as the app's rollup check, not just the lookback. A rollup that stalled more than a
@@ -626,7 +932,7 @@ export const rollupCheckEarliest = (s: AppSettings) => `-${2 * MAX_SPAN_S + s.le
 export async function fetchRollupCheck(s: AppSettings): Promise<{ rows: Row[]; saved?: Saved & { query?: string }; failed?: string }> {
   const lookbackS = lookbackSeconds(s.learning.LOOKBACK);
   // extend-then-min, same as the pack's lag columns: min() ignores nulls, so an empty lookback yields null rather than the older history bucket.
-  const q = `dataset="${rollupDataset(s.dataset)}"
+  const q = `dataset="${rollupDatasetOf(s.dataset, normalizeLoad(s.searchLoad))}"
 | extend lookback_bucket = iff(bucket >= now() - ${lookbackS}, bucket, null)
 | summarize newest=max(bucket), oldest=min(bucket), lookback_oldest=min(lookback_bucket)`;
   // Spec 062 D5: 180 s, and a failed or timed-out search says so (`failed`) instead of reading as an empty rollup.
@@ -679,20 +985,25 @@ export function derivedBuilders(s: AppSettings) {
   // Spec 051: routing searches run one chain step after their alert search and read back routeWindowS (freshS on
   // standard, one period + freshS on fast / hourly, so a route run that came before its alert run catches it up next
   // time). keepLastN only moves off 2 where the catch-up reads the search's own past runs.
-  const routeEarliest = `-${routeWindowS(load) / 60}m`;
+  // Spec 079 D5: pulse_alert_long_silence runs hourly on every load, so its routing searches take the hourly parent's
+  // window (longRouteWindowS) and keepLastN, with the catch-up leftanti: the load's window (23,400 s on sixhourly)
+  // re-read up to six earlier parent runs and sent each opened / reminder / back again.
+  const isLong = (parentId: string) => searchKind(parentId) === 'long_silence';
+  const keepOf = (n: number) => (n === 2 ? {} : { keepLastN: n });
+  const routeEarliestOf = (parentId: string) => `-${(isLong(parentId) ? longRouteWindowS(load) : routeWindowS(load)) / 60}m`;
+  const routeKeepOf = (parentId: string) => keepOf(isLong(parentId) ? longRouteKeepLastN(load) : routeKeepLastN(load));
   const routeStepM = chainStepS(load) / 60;
-  const routeKeep = routeKeepLastN(load) === 2 ? {} : { keepLastN: routeKeepLastN(load) };
   const routeSearch = (parent: { id: string; cron: string }, r: Route) => {
     const kind = searchKind(parent.id);
     return { id: routeSearchId(r.id, kind), desc: `Pulse route ${r.id} (${r.name || r.id}): ${parent.id} rows that match`,
-      query: routeSearchQuery(parent.id, r, routes, evs, load), cron: shiftCron(parent.cron, routeStepM), earliest: routeEarliest, latest: 'now', ...routeKeep };
+      query: routeSearchQuery(parent.id, r, routes, evs, load), cron: shiftCron(parent.cron, routeStepM), earliest: routeEarliestOf(parent.id), latest: 'now', ...routeKeepOf(parent.id) };
   };
   // vt_results mode with a final route: the default notifications move to pulse_route_default_<kind> (F1, t0.md),
   // which keeps the parent's rows no final route matches. Without one they stay on the parent (resultsCount > 0).
   const defaultSearch = (parent: { id: string; cron: string }) => {
     const query = vt ? defaultSearchQuery(parent.id, routes, evs, load) : undefined;
     return query ? { id: defaultSearchId(searchKind(parent.id)), desc: `Pulse default route: ${parent.id} rows no final route took`,
-      query, cron: shiftCron(parent.cron, routeStepM), earliest: routeEarliest, latest: 'now', ...routeKeep } : undefined;
+      query, cron: shiftCron(parent.cron, routeStepM), earliest: routeEarliestOf(parent.id), latest: 'now', ...routeKeepOf(parent.id) } : undefined;
   };
   // vt_results: the searches a route's / the default's notifications read (vtSearches). A native PagerDuty group takes
   // firing rows only (spec 030 §3: the plain pager_duty preset has no auto-resolve), so next to other targets it reads
@@ -707,15 +1018,40 @@ export function derivedBuilders(s: AppSettings) {
   const defaultSearches = (parent: { id: string; cron: string }, ns: NotificationBody[]) => {
     const v = vtSearches(parent.id, defaultSearchId(searchKind(parent.id)), ns, load);
     const desc = `Pulse default route: ${parent.id} rows no final route took`;
-    return { notes: v.notes, searches: v.searches.map((x) => ({ id: x.id, desc: firingDesc(x.id, desc), query: x.query, cron: shiftCron(parent.cron, routeStepM), earliest: routeEarliest, ...routeKeep })) };
+    return { notes: v.notes, searches: v.searches.map((x) => ({ id: x.id, desc: firingDesc(x.id, desc), query: x.query, cron: shiftCron(parent.cron, routeStepM), earliest: routeEarliestOf(parent.id), ...routeKeepOf(parent.id) })) };
   };
   return { routeSearch, defaultSearch, routeSearches, defaultSearches };
 }
 
+/** Spec 079 D3: the route steps of a plan (`<search>_route_<routeId>`, or `search/<search>_route_<routeId>` in a fleet
+ *  lane) whose route lost the unclassified senders get the warning as the first line under their detail. Pure. */
+export function withP4RouteWarnings<T extends { id: string; detail?: string; lines?: string[] }>(steps: T[], routes: readonly Route[], unclassified: number): T[] {
+  const texts = new Map<string, string>();
+  const all = p4RouteWarningTexts(routes, unclassified);
+  for (const [i, r] of routes.filter((x) => x.when?.maxCriticality != null && x.when.maxCriticality < 4).entries()) if (all[i]) texts.set(r.id, all[i]);
+  if (!texts.size) return steps;
+  return steps.map((st) => {
+    const m = /_route_([^/]+)$/.exec(st.id);
+    const w = m ? texts.get(m[1]) : undefined;
+    if (!w || (st.detail ?? '').includes(w)) return st;
+    // A built plan step already carries its lines in the detail (withLines): the warning goes under them.
+    return { ...st, detail: `${st.detail ?? ''}\n${w}`, ...(st.lines !== undefined ? { lines: [...st.lines, w] } : {}) };
+  });
+}
+
+/** Spec 079 D3: a plan (lanes and their steps) with withP4RouteWarnings applied to every lane. */
+export function planWithP4RouteWarnings<L extends { steps: Step[] }, P extends { lanes: L[]; steps: Step[] }>(plan: P, routes: readonly Route[], unclassified: number): P {
+  if (!p4RouteWarningTexts(routes, unclassified).length) return plan;
+  const lanes = plan.lanes.map((l) => ({ ...l, steps: withP4RouteWarnings(l.steps, routes, unclassified) }));
+  return { ...plan, lanes, steps: lanes.flatMap((l) => l.steps) };
+}
+
 /** `link`: the host origin and base path for the incident link in messages, read by the caller at plan time
- *  (`hostOrigin()`, `window.CRIBL_BASE_PATH`). Without an origin the messages leave that link out. */
+ *  (`hostOrigin()`, `window.CRIBL_BASE_PATH`). Without an origin the messages leave that link out.
+ *  `opts.unclassified`: the unclassified senders in the snapshot the caller holds (routes.ts unclassifiedCount); each
+ *  route step whose route has maxCriticality below 4 names them (spec 079 D3). */
 export function alertsPlan(s: AppSettings, enabled: boolean, ctx?: RollupContext, known: { id: string; type: string }[] = [],
-  link: { origin?: string; base?: string } = {}, opts: { keep?: string[] } = {}): Step[] {
+  link: { origin?: string; base?: string } = {}, opts: { keep?: string[]; unclassified?: number; nowS?: number } = {}): Step[] {
   const kinds = new Map(channelRows(known).map((r) => [r.id, r.kind]));
   const named = (id: string) => id === 'system_email' ? 'system_email (Email)' : kinds.has(id) ? `${id} (${kinds.get(id)})`
     : id === 'system_notifications' ? 'system_notifications (In-product)' : id;
@@ -736,25 +1072,29 @@ export function alertsPlan(s: AppSettings, enabled: boolean, ctx?: RollupContext
   const load = normalizeLoad(s.searchLoad);
   const daily = load === 'daily';
   const cad = cadenceOf(load, s.rollCall);
-  // Economy (daily) runs no rollup: no backfill, no check, the searches read raw.
+  // The daily period runs no rollup: no backfill, no check, the searches read raw.
   let dec = daily ? { rollup: false, backfill: false } as ReturnType<typeof rollupDecision> : rollupDecision(s, ctx);
   const auto = s.rollup === 'auto' && !daily;
   const all = () => savedSearches({ ...s, rollup: dec.rollup ? 'auto' : 'off' });
   // Spec 062 D5: without a context (Setup, AskBar) the searches start in the mode the last deploy recorded for this
   // dataset, read once before the first step, so a rollup check that fails later rewrites nothing. A context decides
   // itself (rollupDecision keeps the recorded mode when its check failed).
+  // Spec 083 D13 (review R3): periodSince is the deploy's, not the save's. The same read (when the first step runs,
+  // never at plan time) settles it: periodSinceFor against the record this deploy replaces, so it is now on a switch,
+  // the recorded value for 26 h after one, and unset after that. Every search built after it, and the record, carry it.
+  // A failed read keeps the settings' own value (the record step then reads again before it writes).
   let modeP: Promise<void> | undefined;
-  const startMode = () => (modeP ??= !ctx && auto
-    ? kvGet<Partial<SearchDeployment> | null>(SEARCH_MANIFEST_KEY, null).then((r) => {
-      if (r && r.rollupMode === 'rollup' && r.dataset === s.dataset) dec = { ...dec, rollup: true };
-    }, () => undefined)
-    : Promise.resolve());
-  const PRIME_S = 3600;
+  const startMode = () => (modeP ??= kvGet<Partial<SearchDeployment> | null>(SEARCH_MANIFEST_KEY, null).then((r) => {
+    s = deploySince(r, s, opts.nowS ?? Date.now() / 1000);
+    if (!ctx && auto && r && r.rollupMode === 'rollup' && r.dataset === s.dataset) dec = { ...dec, rollup: true };
+  }, () => undefined));
+  // Spec 083 T3 (b): two buckets at least (2 h on Every 6 hours), or the 1-hour bucket query writes nothing.
+  const PRIME_S = rollupPrimeS(normalizeLoad(s.searchLoad));
   // Spec 050: prime the rollup with the last hour when it has no bucket. Skippable; a failure or a skip does not fail
   // the switch. Without a context (AskBar) the step is listed and decides at run time; with one, only when empty.
   const backfill: Step[] = auto && (!ctx || dec.backfill) ? [{
     id: 'rollup_backfill', title: BACKFILL_TITLE, skippable: BACKFILL_SKIP,
-    detail: `one-off: runs the rollup query over the last hour, writes ${rollupDataset(s.dataset)} (re-running is safe: readers keep the newest copy)`,
+    detail: `one-off: runs the rollup query over ${rollupPrimeText(normalizeLoad(s.searchLoad))}, writes ${rollupDatasetOf(s.dataset, normalizeLoad(s.searchLoad))} (re-running is safe: readers keep the newest copy)`,
     run: async () => {
       try {
         const c = await loadRollupContext(s);
@@ -971,6 +1311,33 @@ export function alertsPlan(s: AppSettings, enabled: boolean, ctx?: RollupContext
       return done.length ? `disabled ${done.join(', ')}` : cur ? 'already disabled: skipped' : 'not present: skipped';
     } }] : [];
   steps.push(...rollCallOff);
+  // Spec 079 D5: savedSearches lists pulse_alert_long_silence only while some class has a long wait (and never on
+  // Once a day). Once none does, an installed copy is turned off here: its schedule, its route and default searches
+  // (pulse_route_*_long_silence*) and its notifications (disabled: true). Never deleted. Like rollCallOff, always
+  // emitted then, whatever ctx.existing says; the run skips what is absent or already off.
+  const longId = 'pulse_alert_long_silence';
+  const longOff: Step[] = all().some((d) => d.id === longId) ? [] : [{
+    id: longId, title: `Disable ${longId} if installed (schedule off, never deleted)`, volatile: true,
+    detail: `${daily ? 'the daily load does not run' : 'no class has a long wait, so this plan does not run'} ${longId}: sets schedule.enabled false on it and on its route searches (pulse_route_*_long_silence*), and disabled: true on its ${longId}_notification* and ${longId}_route_* notifications (never deleted)`,
+    run: async () => {
+      const done: string[] = [];
+      const saved = items<Saved & { id: string }>(await api(`${SEARCH}/search/saved`));
+      const cur = saved.find((x) => x.id === longId);
+      const childRe = /^pulse_route_(r\d+|default)_long_silence(_firing\d*)?(_s[1-4])?$/;
+      for (const x of saved.filter((x) => (x.id === longId || childRe.test(x.id)) && x.schedule?.enabled !== false)) {
+        await disableSaved(x);
+        done.push(x.id);
+      }
+      const have = items<{ id: string; disabled?: boolean; status?: unknown; [k: string]: unknown }>(await api(NOTES));
+      const known = new Set(have.map((x) => x.id));
+      const noteRe = new RegExp(`^${longId}_(notification|route_)`);
+      for (const n of have.filter((x) => noteRe.test(x.id) && x.disabled !== true)) {
+        await writeNote(disabledNotification(n) as unknown as NotificationBody, known);
+        done.push(n.id);
+      }
+      return done.length ? `disabled ${done.join(', ')}` : cur ? 'already disabled: skipped' : 'not present: skipped';
+    } }];
+  steps.push(...longOff);
   // Spec 043 D4, make before break: every write of the target load's searches and notifications comes before the
   // first Disable step of the old load, in both directions; a failure in between leaves both loads on, never none.
   // Then the backfill (after the schedules are on) and the rollup check, which rewrites what the backfill moved.
@@ -1038,6 +1405,7 @@ export function alertsPlan(s: AppSettings, enabled: boolean, ctx?: RollupContext
     id: 'manifest', title: 'Record the Search deployment', always: true,
     detail: `app KV ${SEARCH_MANIFEST_KEY}: Pulse ${APP_VERSION}, the ${load} load, a hash of each object written (objects not written this run keep their recorded hash); runs after a failed step too and records it`,
     run: async () => {
+      await startMode(); // periodSince settled against the record this run replaces (D13), even when every step failed
       // searchLoad first and normalized, so a missing searchLoad records the same settings as 'standard'.
       const settings = Object.assign({ searchLoad: load }, s, { searchLoad: load }) as AppSettings;
       const failedAt = order.find((id) => failures.has(id));
@@ -1049,10 +1417,12 @@ export function alertsPlan(s: AppSettings, enabled: boolean, ctx?: RollupContext
       const prevApp = prev?.partial ? prev.prevApp : prev?.app;
       // Minute precision: the record is the same for two runs of the same plan a moment apart.
       const rec: SearchDeployment = { app: APP_VERSION, at: new Date().toISOString().slice(0, 16) + ':00Z', load, rollCall: s.rollCall ?? null,
-        dataset: s.dataset, rollupMode: dec.rollup ? 'rollup' : 'raw', enabled, settings, objects: [...written.values(), ...carried],
+        dataset: s.dataset, rollupMode: dec.rollup ? 'rollup' : 'raw', enabled, settings,
+        ...(typeof s.periodSince === 'number' && Number.isFinite(s.periodSince) ? { periodSince: s.periodSince } : {}), objects: [...written.values(), ...carried],
         ...(failedAt ? { partial: true as const, failedAt, failedMsg: (failures.get(failedAt) ?? '').slice(0, 300), ...(typeof prevApp === 'string' && prevApp ? { prevApp } : {}) } : {}) };
       await kvPut(SEARCH_MANIFEST_KEY, rec);
-      return `recorded ${written.size} object(s)${carried.length ? `, kept the recorded hash of ${carried.length} more` : ''}${failedAt ? `; partial: failed at ${failedAt}` : ''}`;
+      const since = await syncSettingsSince(rec.periodSince);
+      return `recorded ${written.size} object(s)${carried.length ? `, kept the recorded hash of ${carried.length} more` : ''}${failedAt ? `; partial: failed at ${failedAt}` : ''}${since}`;
     } };
   // Spec 043 §4, Keep mine: the objects the user keeps are left out of the plan (and out of the other steps' needs).
   const kept = [...lookupSteps(record), ...ordered, stopTestStep, manifestStep]
@@ -1065,7 +1435,7 @@ export function alertsPlan(s: AppSettings, enabled: boolean, ctx?: RollupContext
     try { const m = await st.run(); failures.delete(st.id); return m; }
     catch (e) { failures.set(st.id, e instanceof Error ? e.message : String(e)); throw e; }
   } });
-  const planned = withBackup(kept.map(withLines), load, 'before a Search deploy').map(tracked);
+  const planned = withBackup(withP4RouteWarnings(kept.map(withLines), routes, opts.unclassified ?? 0), load, 'before a Search deploy').map(tracked);
   order = planned.map((st) => st.id);
   return planned;
 }

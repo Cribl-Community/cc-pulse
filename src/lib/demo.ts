@@ -1,16 +1,18 @@
 /* Demo data for `npm run dev` outside Cribl only (state.tsx imports it behind import.meta.env.DEV).
    Shapes match the rows of entityQuery / sourceQuery / activityQuery / fleetQuery / gapsQuery / samplesQuery. */
 import type { Row } from './api';
+import type { SeenRow } from './seen';
 import type { ClassRule, Clusters, Inventory } from './inventory';
 import type { Window } from './maintenance';
 import type { Win } from './timescope';
 import { DEFAULT_SETTINGS, type AppSettings } from './settings';
-import { cadenceOf } from './cadence';
+import { cadenceOf, type SearchLoad } from './cadence';
 import type { GuidanceInput, NudgeId } from './guidance';
 import type { HealthInput } from './health';
+import { knownSendersKey, seed as seedKnown, type KnownSenders, type KnownSources } from './novelty';
 
 /** The demo install's settings: stored on the experimental `standard` load (every 5 minutes), so its Alert and Switch show in demo mode. */
-export const demoSettings = (): AppSettings => ({ ...DEFAULT_SETTINGS, searchLoad: 'standard' });
+export const demoSettings = (): AppSettings => ({ ...DEFAULT_SETTINGS, searchLoad: 'standard', accuracy: { 'prod-eu': 3600 } });
 
 type R = [group: string, input: string, asset: string, state: string, gap: number, silent: number, lag: number, key: string, signal?: string];
 const A: R[] = [
@@ -65,6 +67,16 @@ export const entities = (): Row[] => A.map(([g, i, a, st, gap, silent, lag, key,
   last_seen: now() - silent - 60, last_seen_utc: new Date((now() - silent - 60) * 1000).toISOString().slice(0, 19) + 'Z',
 }));
 
+/** Spec 084: the demo's 30-day memory (_seen). Two known senders the snapshot no longer has, so the Overview and
+ *  Senders show them as not_seen ("not seen since …"), and one past ROLL_CALL_FORGET_D, which never shows. */
+export const seenRows = (): SeenRow[] => {
+  const t = now(), d = 86400;
+  return [
+    { worker_group: 'prod-eu', input: 'syslog:in_syslog:tcp', asset: 'fw-par-old-01', first_seen: t - 25 * d, last_seen: t - 3 * d - 4 * 3600 },
+    { worker_group: 'prod-eu', input: 'http:in_splunk_hec:cribl', asset: 'app-legacy-09', first_seen: t - 28 * d, last_seen: t - 9 * d },
+    { worker_group: 'prod-eu', input: 'syslog:in_syslog:tcp', asset: 'sw-retired-07', first_seen: t - 60 * d, last_seen: t - 31 * d },
+  ];
+};
 export const sources = (): Row[] => [...new Set(A.map((x) => `${x[0]}|${x[1]}`))].map((k) => {
   const [g, i] = k.split('|'); const l = A.filter((x) => x[0] === g && x[1] === i);
   const c = (s: string) => l.filter((x) => x[3] === s).length;
@@ -311,7 +323,7 @@ export function setupFleet(): FleetData {
         sources: [fsrc('in_syslog_us', 'syslog', 3100, true), fsrc('in_hec_us', 'splunk_hec', 2200, true), fsrc('in_kafka_us', 'kafka', 5400, true), fsrc('in_s3_us', 's3', 450, true)], packSources: [] },
       { id: 'edge-paris', workers: 2, mode: 'selected', selected: true,
         sources: [fsrc('in_iot', 'http', 600, true), fsrc('in_syslog_edge', 'syslog', 900, false), fsrc('in_windows_events', 'wef', 350, false)], packSources: [] },
-      { id: '04-2025', workers: 2, pulse: '1.4.0', mode: 'all', selected: false,
+      { id: '04-2025', workers: 2, pulse: '1.5.0', mode: 'all', selected: false,
         sources: [fsrc('in_syslog_0425', 'syslog', 700, true)], packSources: [] },
       { id: 'lab', workers: 0, mode: 'all', selected: false, sources: [], packSources: [] },
     ],
@@ -321,7 +333,7 @@ export function setupFleet(): FleetData {
 
 /* ---------- Health check and Next steps (spec 044 T6) ---------- */
 /** The pack version bundled in the demo app: prod-eu still runs 1.2.0, so its pack row warns. */
-export const DEMO_BUNDLED_PACK = '1.4.0';
+export const DEMO_BUNDLED_PACK = '1.5.0';
 
 /**
  * The health check's input for the five demo groups, built locally (no request). It yields every status:
@@ -387,4 +399,104 @@ export function demoNudgeScenarios(nowMs: number): Record<DemoNudgeId, Omit<Guid
       { group: 'edge-paris', input: 'http:in_iot:cribl', health: 'source' },
       { group: '04-2025', input: 'collection:cribl-mist-rest-io_1-0-0.in_mist', health: 'weak' }] },
   };
+}
+
+/* ── Spec 080 F10: the canned probe result (same numbers as the spec's probe-pack-sources fixture) ── */
+const P = (name: string) => `syslog:pck-src-${name}`;
+const SCALANCE = P('siemens-scalance.src-siemens-scalance-syslog');
+/** The demo Setup guide's listen window, in the past so the step is ready. */
+export const DEMO_PROBE_WIN = (): { startS: number; endS: number } => { const endS = Math.floor(Date.now() / 1000) - 60; return { startS: endS - 300, endS }; };
+
+/** [input, rule, senders, events, sender_slots, port_values, ip_values] */
+const PROBE: [string, string, number, number, number, number, number][] = [
+  [SCALANCE, 'json:host', 212, 206000, 1060, 0, 0], [SCALANCE, 'ip', 3610, 206000, 3800, 3610, 3610], [SCALANCE, 'json:hostname', 212, 125660, 1060, 0, 0],
+  [P('aruba-central.src-aruba-central-syslog'), 'json:host', 1, 91500, 5, 0, 0], [P('aruba-central.src-aruba-central-syslog'), 'ip', 1430, 91500, 1550, 1430, 1430],
+  [P('forescout-nac.src-forescout-nac-syslog'), 'json:host', 6, 48000, 30, 0, 0], [P('forescout-nac.src-forescout-nac-syslog'), 'ip', 1365, 48000, 1450, 1365, 1365],
+  [P('forescout-nac.src-forescout-nac-syslog'), 'kv:dvchost', 6, 42240, 30, 0, 0],
+  [P('checkpoint-firewall.src-checkpoint-firewall-syslog-on-prem'), 'ip', 448, 110500, 2215, 0, 448], [P('checkpoint-firewall.src-checkpoint-firewall-syslog-on-prem'), 'json:host', 448, 110500, 2215, 0, 448],
+  [P('thales-ciphertrust-kms.src-thales-ciphertrust-kms-syslog'), 'ip', 147, 1550, 700, 0, 147], [P('thales-ciphertrust-kms.src-thales-ciphertrust-kms-syslog'), 'json:host', 4, 1504, 20, 0, 0],
+  [P('skyhigh-proxy.src-skyhigh-proxy-syslog'), 'ip', 133, 64000, 660, 0, 133], [P('skyhigh-proxy.src-skyhigh-proxy-syslog'), 'json:host', 133, 64000, 660, 0, 133],
+];
+const PROBE_TOTALS: [string, number][] = [
+  [SCALANCE, 206000], [P('aruba-central.src-aruba-central-syslog'), 91500], [P('forescout-nac.src-forescout-nac-syslog'), 48000],
+  [P('checkpoint-firewall.src-checkpoint-firewall-syslog-on-prem'), 110500], [P('thales-ciphertrust-kms.src-thales-ciphertrust-kms-syslog'), 1550], [P('skyhigh-proxy.src-skyhigh-proxy-syslog'), 64000],
+];
+
+/** The probe rows and heartbeat totals of the six customer sources on wg-prod (what listenQuery returns, once split). */
+export function probeResult(): { rows: Record<string, unknown>[]; totals: Record<string, unknown>[] } {
+  return {
+    rows: PROBE.map(([input, rule, senders, events, sender_slots, port_values, ip_values]) => ({ worker_group: 'wg-prod', input, rule, senders, events, sender_slots, port_values, ip_values })),
+    totals: PROBE_TOTALS.map(([input, events]) => ({ worker_group: 'wg-prod', input, events, slots: 5, asset_src: 'ip' })),
+  };
+}
+
+/* ── Spec 081 F6: the demo census (Listen window) and the demo deploy of a refresh period ── */
+/** Worker processes on wg-prod: each sender's heartbeat is counted by every one of them, so the fanout is 6 (the spec's discovery-listen fixture). */
+export const DEMO_WORKERS = 6;
+/** The Listen window's census minutes (5-minute window). */
+const CENSUS_MINUTES = 5;
+
+/** census rows (senderCensusQuery's shape) for the six demo sources on wg-prod: one `ip` row per source, its senders
+ *  the senders and sender slots of the probe's `ip` rule, heartbeats = sender_minutes × DEMO_WORKERS. */
+export function censusRows(): { worker_group: string; input: string; asset_src: string; senders: number; heartbeats: number; minutes: number; sender_minutes: number }[] {
+  return PROBE_TOTALS.map(([input]) => {
+    const ip = PROBE.find((p) => p[0] === input && p[1] === 'ip');
+    const senders = ip?.[2] ?? 0;
+    const sender_minutes = ip?.[4] ?? 0; // the ip rule's sender slots: one per sender per minute heard
+    return { worker_group: 'wg-prod', input, asset_src: 'ip', senders, heartbeats: sender_minutes * DEMO_WORKERS, minutes: CENSUS_MINUTES, sender_minutes };
+  });
+}
+
+/** The installed Pulse searches (listSaved's shape) a deploy of `load` leaves in Cribl: every scheduled search of the load, enabled on its cron. */
+export function installedSearches(load: SearchLoad): { id: string; schedule: { enabled: boolean; cronSchedule: string } }[] {
+  return Object.entries(cadenceOf(load).crons)
+    .filter((e): e is [string, string] => typeof e[1] === 'string')
+    .map(([id, cronSchedule]) => ({ id, schedule: { enabled: true, cronSchedule } }));
+}
+
+/** The refresh period the demo last deployed (page memory only; null = nothing deployed yet, as on first run). */
+let demoDeployed: SearchLoad | null = null;
+/** The demo Deploy: records the period, so the deploy status reads its searches back. Nothing is written anywhere. */
+export function demoDeploy(load: SearchLoad): void { demoDeployed = load; }
+export const demoDeployedLoad = (): SearchLoad | null => demoDeployed;
+/** What the deploy status reads in demo mode: the searches of the last demo deploy, and nothing else. */
+export function demoStatusRead(): { manifest: null; all: { id: string; [k: string]: unknown }[]; groupIds: string[]; extra: null } {
+  return { manifest: null, all: demoDeployed ? installedSearches(demoDeployed) : [], groupIds: [], extra: null };
+}
+
+/** Probe samples (pulse.keysample rows) for Scalance; other sources have none. */
+export function probeSamples(input: string): Row[] {
+  if (input !== SCALANCE) return [];
+  const t = now();
+  return Array.from({ length: 8 }, (_, i) => ({ _time: t - i * 20, input, worker_group: 'wg-prod', src_ip: `10.20.${i % 4}.${10 + i}`,
+    raw_sample: JSON.stringify({ hostname: `sw-scalance-${i % 4 + 1}`, msg: 'link up' }), fields_json: JSON.stringify({ hostname: `sw-scalance-${i % 4 + 1}` }) }));
+}
+
+/** Captured events for the Drawer. Scalance's pack renames host to hostname: the after capture has no host, the before one does. */
+export function demoCapture(input: string, opts?: { before?: boolean; point?: { pack?: string } }): Record<string, unknown>[] {
+  if (input !== SCALANCE) return [];
+  return Array.from({ length: 8 }, (_, i) => {
+    const name = `sw-scalance-${i % 4 + 1}`;
+    const ev = opts?.before ? { host: name, msg: 'link up' } : { hostname: name, msg: 'link up' };
+    return { _raw: JSON.stringify(ev), __srcIpPort: `10.20.${i % 4}.${10 + i}:514`, ...ev };
+  });
+}
+
+/** Spec 082: the demo's known sets. Everything is known except one source, 3 senders of a known source and a burst
+ *  (so findNew over entities() yields 1 source, 3 sender and 1 burst row). Held in memory only; demo mode never touches the KV store. */
+export function noveltyKnown(): { sources: KnownSources; senders: Record<string, KnownSenders> } {
+  const t = now();
+  const ents = A.map(([group, input, asset]) => ({ group, input, asset }));
+  const s = seedKnown(ents, [], t - 86400);
+  const NEW_SRC = ['prod-eu', 'tcp:in_fortigate_nat'];
+  const drop = (g: string, i: string, n: (a: string) => boolean) => {
+    const k = knownSendersKey(g, i);
+    s.senders[k] = { ...s.senders[k], names: s.senders[k].names.filter((a) => !n(a)) };
+  };
+  s.sources.items = s.sources.items.filter((x) => !(x.group === NEW_SRC[0] && x.input === NEW_SRC[1]));
+  delete s.senders[knownSendersKey(NEW_SRC[0], NEW_SRC[1])];
+  const three = ['10.0.0.2', '10.0.0.3', '10.0.0.4'];
+  drop('prod-eu', 'tcp:in_cef_syslog', (a) => three.includes(a));
+  drop('prod-eu', 'syslog:in_syslog', (a) => a.startsWith('sw-par-acc-'));
+  return s;
 }

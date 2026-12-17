@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Button, Text, ToggleButtonGroup } from '@capra/core';
 import { getChartTheme } from '@capra/theme/visualizations';
+import { RestartBanner } from '../components/RestartBanner';
 import { SetupPulseButton } from '../components/SetupPulseButton';
 import { useSnapshotGap } from '../components/useSnapshotGap';
 import { useHistoryOnOpen } from '../components/useHistoryOnOpen';
@@ -39,7 +40,7 @@ function SenderMark({ asset, inv }: { asset: string; inv: Inventory }) {
  *  URL's ?tab= via Page's `tabs` prop (PageTabs renders the Capra TabNav and useTab reads the active 'tab' here). */
 export function Incidents() {
   useScopeUrlOnMount();
-  useHistoryOnOpen(); // Economy: opening Incidents is the ask for the gap ledger (spec 033 §5)
+  useHistoryOnOpen(); // Once a day: opening Incidents is the ask for the gap ledger (spec 033 §5)
   const { fleet, ledger, settings, inventory, loading, error, updatedAt, refresh, win } = usePulse();
   const [tab] = useTab(TAB_KEYS, 'timeline');
   const busy = !ledger && loading && !updatedAt;
@@ -55,6 +56,7 @@ export function Incidents() {
   return (
     <Page timed crumbs={[{ label: 'Incidents' }]} description={`Every silence that went past its tolerance ${phrase}. Silences that started together on one source are merged.`}
       tabs={TABS} defaultTab="timeline">
+      <RestartBanner />
       <Metric span={3} label={withRange('Incidents', scope)} value={ledger ? list.length : '—'} loading={busy} hint={`${list.filter((i) => i.ongoing).length} still open`}
         delta={incDelta} deltaHint={vs}
         tag={list.some((i) => i.ongoing) ? { label: `${list.filter((i) => i.ongoing).length} open`, color: 'danger' } : undefined} />

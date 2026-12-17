@@ -1,4 +1,5 @@
 // Measured cost of Pulse's own searches, from the Search jobs list. Pure: no fetch, no React.
+import { ROLLUP_SUFFIXES } from './snapshot';
 export type SearchJob = Record<string, unknown>;
 
 const DAY_MS = 24 * 3600 * 1000;
@@ -16,11 +17,11 @@ function startedMs(j: SearchJob): number | undefined {
   return num(j.timeStarted) ?? num(j.timeCreated) ?? num(j.startTime);
 }
 
-/** A Pulse job: named pulse_*, or started by the app (its query reads the Pulse dataset or its _5m rollup). */
+/** A Pulse job: named pulse_*, or started by the app (its query reads the Pulse dataset or one of its rollups). */
 export function isPulseJob(j: SearchJob, dataset = ''): boolean {
   if ([j.savedQueryId, j.name, j.jobName].some((n) => str(n).startsWith('pulse_'))) return true;
   const q = str(j.query);
-  return !!dataset && (q.includes(`dataset="${dataset}"`) || q.includes(`dataset="${dataset}_5m"`) || q.includes(`dataset='${dataset}'`) || q.includes(`dataset='${dataset}_5m'`));
+  return !!dataset && ['', ...ROLLUP_SUFFIXES].some((x) => q.includes(`dataset="${dataset}${x}"`) || q.includes(`dataset='${dataset}${x}'`));
 }
 
 /** CPU-hours used by Pulse jobs started in the last 24 h. null when no such job has a CPU figure. */

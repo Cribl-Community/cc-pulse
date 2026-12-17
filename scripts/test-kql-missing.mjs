@@ -67,7 +67,9 @@ for (const [kind, id] of Object.entries(ID)) {
 // Review 3 fix (major): an empty criticality / team from the inventory lookup is defaulted like a null one.
 for (const id of ['pulse_alert_missing', 'pulse_alert_source_down', 'pulse_source_digest']) {
   const qq = K.savedSearches(s).find((x) => x.id === (id === 'pulse_alert_source_down' ? 'pulse_ledger_source' : id)).query;
-  t(`${id}: empty criticality → "3" (isempty, not coalesce)`, qq.includes('iff(isempty(tostring(criticality)), "3", tostring(criticality))') && !/coalesce\((tostring\()?criticality\)?, "3"\)/.test(qq));
+  // Spec 079 D3: empty or out-of-range criticality reads as "4" through kql.ts CRIT_KQL.
+  t(`${id}: empty criticality → "4" (CRIT_KQL, not coalesce)`, typeof K.CRIT_KQL === 'string' && K.CRIT_KQL.includes('"4"') && qq.includes(K.CRIT_KQL)
+    && !qq.includes('isempty(tostring(criticality))') && !/coalesce\((tostring\()?criticality\)?, "[34]"\)/.test(qq));
   t(`${id}: empty team → "unassigned"`, qq.includes('iff(isempty(tostring(team)), "unassigned", tostring(team))') && !qq.includes('coalesce(tostring(team)'));
 }
 

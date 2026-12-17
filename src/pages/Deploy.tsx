@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Checkbox, Radio, RadioGroup, SelectField, Tag, Text, TextField } from '@capra/core';
 import { PlanRunner } from '../components/PlanRunner';
 import { kvGet, listDatasets, listGroups, listInputs, listPacks, type Group, type Input, type LakeDataset } from '../lib/api';
-import { PACK_ID, PACK_VERSION, deployPlan, destinationFor, formatOf as datasetFormat, routeOnly, routePlan, sourceDelta, type Deployment, type Step } from '../lib/deploy';
+import { PACK_ID, PACK_VERSION, deployPlan, destinationFor, formatOf as datasetFormat, periodChanged, routeOnly, routePlan, sourceDelta, type Deployment, type Step } from '../lib/deploy';
 import { defaultSourceMode, OBSERVER_US_PER_EVENT } from '../lib/routeFilter';
 import { saveSettings } from '../lib/settings';
 import { useChanged } from '../lib/changed';
@@ -78,7 +78,10 @@ export function Deploy({ group: fixedGroup, embedded }: DeployProps = {}) {
 
   const steps = useMemo<Step[]>(() => {
     if (blocked) return [];
-    if (onlyRoute) return sourceDelta(prevDeploy?.inputs, sources).same ? [] : routePlan(activeGroup!, sources, settings);
+    if (onlyRoute) {
+      const hbPeriod = periodChanged(prevDeploy, settings); // spec 083 D6: a new heartbeat period is written too
+      return !hbPeriod && sourceDelta(prevDeploy?.inputs, sources).same ? [] : routePlan(activeGroup!, sources, settings, { hbPeriod });
+    }
     const moving = dataset !== settings.dataset;
     // A move is a cut-over (spec 015): Search can't dcount across two datasets, and a union keeps only 50,000 events,
     // so Pulse can't read the old dataset alongside the new one. History restarts; the old data stays in Lake.

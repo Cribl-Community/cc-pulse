@@ -162,7 +162,7 @@ export function PulseProvider({ children }: { children: ReactNode }) {
   /** The rollup check in flight (or the last one). History jobs and the live fallback wait for it; the snapshot doesn't. */
   const rollupCheck = useRef<Promise<void> | undefined>(undefined);
   const rollupCheckKey = useRef<string | undefined>(undefined);
-  /** The search load the periodic check last ran under: its rollup.maxLagS is the verdict's lag limit. */
+  /** The refresh period the periodic check last ran under: its rollup.maxLagS is the verdict's lag limit. */
   const rollupCheckLoad = useRef<string | undefined>(undefined);
   /** Only the newest check may write the verdict: an older one finishing last (e.g. across a dataset change) is dropped. */
   const rollupSeq = useRef(0);
@@ -181,9 +181,9 @@ export function PulseProvider({ children }: { children: ReactNode }) {
     const num = (v: unknown) => { const x = Number(v); return v === null || v === undefined || !Number.isFinite(x) ? undefined : x > 1e11 ? x / 1000 : x; };
     const oldestS = num(rows[0]?.oldest);
     const now = nowS();
-    // Spec 033: the lag limit follows the search load (Hourly 4800 s), not Standard's 1500 s.
+    // Spec 033: the lag limit follows the refresh period (Every hour 4800 s), not Standard's 1500 s.
     const v = computeRollupVerdict({ saved, dataset: s.dataset, newestBucket: num(rows[0]?.newest), oldestBucket: oldestS, nowS: now, lookbackS,
-      maxLagS: rollupMaxLagS(s.searchLoad) });
+      maxLagS: rollupMaxLagS(s.searchLoad), load: s.searchLoad });
     // History coverage keeps the 101 h min. The Learning notice uses the LOOKBACK min rollup_ok measures.
     const warmupOldest = warmupOldestS({ historyOldest: oldestS, lookbackOldest: num(rows[0]?.lookback_oldest), nowS: now, lookbackS });
     // Learning only on a fresh rollup (use) or an empty one (just primed, no closed bucket yet: the whole lookback is
@@ -448,7 +448,7 @@ export function PulseProvider({ children }: { children: ReactNode }) {
   // settings.rollup is a dependency: off -> auto starts a check and the timer at once, auto -> off clears the timer.
   useEffect(() => {
     if (DEMO || !loaded) return;
-    if (effectiveRollup(settings) !== 'auto') { // Economy: no _5m check at all
+    if (effectiveRollup(settings) !== 'auto') { // Once a day: no _5m check at all
       rollupCheckKey.current = undefined; rollupCheckLoad.current = settings.searchLoad; rollupSeq.current++; verdictRef.current = undefined; // the exposed rollupVerdict is cleared in render below
       return;
     }

@@ -17,14 +17,14 @@ const ok = (c, msg) => { if (!c) fails.push(msg); };
 
 ok(m.DOCS_TREE.length === 7, '7 groups');
 const pages = m.allDocPages();
-ok(pages.length === 26, `26 pages (${pages.length})`);
-ok(new Set(pages.map((p) => p.slug)).size === 26, 'unique slugs');
+ok(pages.length === 27, `27 pages (${pages.length})`);
+ok(new Set(pages.map((p) => p.slug)).size === 27, 'unique slugs');
 ok(m.docPage('index')?.file === 'README.md', 'index -> docs/README.md (file is relative to docs/)');
 ok(pages.every((p) => p.slug === 'index' || p.file === `${p.slug}.md`), 'file = <slug>.md (relative to docs/)');
 ok(m.docPage('nope') === undefined, 'unknown slug');
-ok(pages[0].slug === 'index' && pages[25].slug === 'pack-variables', 'tree order');
+ok(pages[0].slug === 'index' && pages[26].slug === 'pack-variables', 'tree order');
 const src = readFileSync(join(root, 'src/lib/docsTree.ts'), 'utf8');
-ok((src.match(/file: '[^']+\.md'/g) ?? []).length === 26, 'literal file entries');
+ok((src.match(/file: '[^']+\.md'/g) ?? []).length === 27, 'literal file entries');
 
 const r = m.renderDoc('# Hello *World*\n\n[a](install.md#x) [b](./README.md) [c](/setup) [d](https://x.io/?a=1)\n\n## Sub head\n\n```bash\necho "<a>" && x\n```\n\n![i](docs/images/p.png)\n\n- one\n  - nested\n- two\n\n1. a\n2. b\n\n| h | k |\n|---|---|\n| `1` | 2 |\n\n> quote\n\n---\n', { images: { 'p.png': '/u/p.png' } });
 ok(r.title === 'Hello World', `title (${r.title})`);

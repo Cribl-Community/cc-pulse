@@ -51,7 +51,7 @@ for (const load of ['fast', 'hourly']) {
   }
   const heavy = { dataset: 'pulse_metrics', learning: { ...L, GRACE_S: 600 }, rollup: 'auto', searchLoad: load, notify: { targets: [], email: '', routes: [], remindH: 4 } };
   const asset = K.ledgerQuery(heavy, 'asset');
-  chk(load, asset.length > 0 && asset.length <= 4000, `pulse_ledger_asset with grace + reminders ≤ 4,000 chars (${asset.length})`);
+  chk(load, asset.length > 0 && asset.length <= 4200, `pulse_ledger_asset with grace + reminders ≤ 4,200 chars (${asset.length})`);
   chk(load, readsOf(asset) === asset.split(marker(fresh)).length - 1, 'the grace + reminders query still keeps only the latest pulse_state run');
 }
 

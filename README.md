@@ -61,7 +61,29 @@ The first step is to deploy Pulse from **Settings → Setup** with **Deploy ever
 * Open **Settings → Setup**, tick one worker group, click **Deploy everything**, and wait about 15 minutes.
 * Open **Sender names**. Check that every Cribl source shows the number of senders you expect, with real names, run **Check all sources**, and fix each source that does not match.
 
-**Search load** (Settings → Setup → Search) sets how often Cribl Search runs Pulse's saved searches. Picking a load writes nothing to Cribl until you deploy from Setup. Searches that a load does not use are disabled, never deleted.
+### Incident lifecycle and alert rules by criticality
+
+Pulse opens an incident when a sender goes missing, and resolves it when the data returns. Each sender has one of four criticality classes, and each class has its own rules in **Settings → Alerts → Alert rules by criticality**:
+
+| Class | Alert | Wait before alerting | Quiet period | Remind every |
+|---|---|---|---|---|
+| P1 | on or off | 0 to 6 days | minutes, 0 = off | hours, 0 = off |
+| P2 | on or off | 0 to 6 days | minutes, 0 = off | hours, 0 = off |
+| P3 | on or off | 0 to 6 days | minutes, 0 = off | hours, 0 = off |
+| P4 (and unclassified) | on or off | 0 to 6 days | minutes, 0 = off | hours, 0 = off |
+
+* A wait of 24 hours or more is a long wait. Long silence is checked hourly over a 7-day horizon, so the longest wait is 6 days. Waits between 23 and 24 hours are refused.
+* **Unclassified senders are P4.** Their messages say P4, and the PagerDuty severity is `info`.
+* `source_down` (a whole Cribl source going silent) is unchanged, whatever the class of its senders.
+* Where alerts go is set in Routing. Details: [Incident lifecycle](docs/incidents.md).
+
+**30-day memory.** Pulse remembers every sender for 30 days. A daily `pulse_seen` search writes one row per sender to the `<dataset>_seen` dataset (`pulse_metrics_seen`, and `pulse_metrics_pq_seen` for the parquet copy), on every refresh period. The dataset needs Search grants for `pulse_metrics_seen` and `pulse_metrics_pq_seen`, which the app already declares in `config/policies.yml`.
+
+* A sender that is missing but was seen within 30 days is in the **not_seen** state: it is listed as **not seen since** its last heartbeat, on the Overview and Senders pages.
+* An incident stays open while its sender is known. It is not closed just because the data stopped. Once the sender has been forgotten (not seen for 30 days), its incident closes with the **expired** event, which now reads "forgotten after 30 days".
+* On **Once a day**, the roll call's status reads **Seen today or not** (the "seen today" roll call), instead of a live missing count.
+
+**Refresh period** (Settings → Setup → Search) sets how often Cribl Search runs Pulse's saved searches. Pulse recommends a period from the senders it found while listening; volume doesn't change cost, and Once a day is never recommended. Once a day sends no incident alerts: it sends one daily brief listing the senders not seen in the last 24 hours, with no reminders and no resolved message ([details](docs/incidents.md#once-a-day-a-daily-brief-not-alerts)). Picking a period writes nothing to Cribl until you deploy from Setup. Searches that a load does not use are disabled, never deleted.
 
 ## Permissions
 
@@ -99,7 +121,7 @@ Apache License 2.0. See [LICENSE](./LICENSE).
 |---|---|
 | App Name | Pulse |
 | App ID | cc-pulse |
-| Version | 0.2.39 |
+| Version | 0.2.42 |
 | Author | Simon Duchene - sduchene@cribl.io |
 | Support Model | community |
 | Support Label | Community, best effort |

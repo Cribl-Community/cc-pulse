@@ -17,8 +17,8 @@ ok(/saved searches, notifications and lookups/.test(src), 'title-line subtle pla
 ok(/Reads \$\{settings\.dataset\} \\u00b7 Notify/.test(src), 'Reads … · Notify … line');
 ok(!/RouterLink|change in Alerts/.test(src) && !/<a[ >]/.test(src), 'Capra Link only, no bare <a, no link to the old Alerts tab');
 ok(/saved searches \\u00b7 \$\{info\.lookups\} lookups/.test(src), 'counts on line 2');
-ok(/Search load:/.test(src) && /LOAD_ITEMS/.test(src), 'Search load shown as text');
-ok(!/SelectField/.test(src) && !/label="Search load"/.test(src), 'no Search load select on Setup');
+ok(/Refresh period:/.test(src) && /LOAD_ITEMS/.test(src), 'Refresh period shown as text');
+ok(!/SelectField/.test(src) && !/label="Refresh period"/.test(src), 'no Refresh period select on Setup');
 ok(/info\.outdated > 0/.test(src) && /searches outdated/.test(src), 'outdated Tag only when outdated');
 ok(!/roll-call time on the Alerts tab/.test(src), 'no Economy roll-call link on Setup');
 ok(!/#[0-9a-fA-F]{3,8}\b/.test(src), 'no hex colors');

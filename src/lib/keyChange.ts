@@ -59,6 +59,25 @@ function offsetS(t: number, tz: string): number {
 
 /** Epoch s of the first snapshot run at or after afterS. */
 export function nextSnapshotRunS(load: SearchLoad, afterS: number, rollCall?: RollCallAt): number {
+  if (load === 'sixhourly') {
+    // Spec 081 D4: pulse_state runs at minute M of the hours in its cron (5 0,6,12,18), in the cadence's time zone,
+    // which is the roll-call zone (as deployed by savedBodyFor in deploy.ts).
+    const cad = cadenceOf(load, rollCall);
+    const [mField, hField] = (cad.crons.pulse_state ?? '5 0,6,12,18 * * *').split(' ');
+    const mi = Number(mField) || 0;
+    const hours = hField.split(',').map(Number).filter((h) => Number.isInteger(h));
+    const local = new Date((afterS + offsetS(afterS * 1000, cad.tz)) * 1000);
+    let best = Infinity;
+    for (let d = -1; d <= 2; d++) {
+      for (const h of hours) {
+        const wall = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate() + d, h, mi);
+        let t = wall / 1000 - offsetS(wall, cad.tz);
+        t = wall / 1000 - offsetS(t * 1000, cad.tz);
+        if (t >= afterS && t < best) best = t;
+      }
+    }
+    return Number.isFinite(best) ? best : afterS;
+  }
   if (load === 'daily') {
     const tz = rollCall?.tz ?? 'UTC';
     const h = rollCall?.hour ?? 6;

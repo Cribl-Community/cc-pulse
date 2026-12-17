@@ -3,12 +3,39 @@
 All notable Pulse changes are documented here. The public repository and the
 GitHub Release for each version carry the matching section.
 
+## [Unreleased]
+
+## [0.2.42] - 2026-12-17
+
+### Added
+
+- **Alert rules by criticality.** Settings → Alerts has a table with four classes, P1 to P4. Each class has its own Alert switch, wait before alerting, quiet period and reminder. A wait of 24 hours or more is a long wait, checked hourly over 7 days (the longest wait is 6 days). The Senders board shows *Not alerted* or *Alerts after N d*. The global *Grace before alerting*, *Quiet period per sender* and *Remind every* fields are removed; their values move into the table on upgrade.
+- **Long silence alerts.** A new saved search, `pulse_alert_long_silence`, sends `opened`, `reminder` and `back` events for classes with a long wait.
+- **Refresh period replaces Search load. New: Every 6 hours. Pulse recommends a period from the senders it found while listening.**
+
+- **New sources and senders on the Overview.** The Overview section *New since last acknowledged* lists new sources and new senders, bursts and over-cap rows. The Sender names nav item and the Overview title count them. Acknowledge (shared by all users, with Undo) clears them. Measure keys for one source sends extra rows for that source only, for 5 minutes. See *New sources and senders* in the docs.
+
+- **Accuracy per refresh period (pack 1.5.0).** Each refresh period has one accuracy: To the minute (Every 5 or 15 minutes), To the quarter hour (Every hour), To the hour (Every 6 hours), and To the hour, checked once a day (Once a day). Settings → Data has an *Accuracy* setting per worker group that can only be coarser than the refresh period. The sender volume chart says *counted every 15 minutes* or *counted every hour*, and counts lag one period. A switch restarts the count: the confirmation says so, and a banner shows the restart for 24 hours. See *Refresh period and accuracy* in the docs.
+
+- **Pulse remembers every sender for 30 days.** A sender that stops sending stays listed on the Overview and Senders as *not seen since …* for 30 days, on every refresh period, then Pulse forgets it. A new daily search, `pulse_seen`, keeps the list in the `<dataset>_seen` dataset. Once a day is now *Seen today or not*: the roll call says *47 of 50 seen today, 3 not seen*, with no late, delayed, clock or volume signals. An incident stays open while its sender is remembered, and closes with *forgotten after 30 days* instead of when the sender leaves the 24 h window.
+
+### Changed
+
+- **Once a day sends a daily brief of missing senders, not alerts.** The Setup and Alerts tiles say so, and the email subject is now *Pulse daily brief: missing senders* (deploy Search to apply it). The brief lists the known senders with no heartbeat in the last 24 hours, once a day. It has no reminders and no resolved message. [Incident lifecycle](docs/incidents.md#once-a-day-a-daily-brief-not-alerts) compares it with an incident alert.
+- **Unclassified senders are P4, not P3.** Messages say P4. The PagerDuty severity for unclassified senders moves from `warning` to `info`. Incidents opened before the upgrade keep P3 until they close.
+- **Routes with Max criticality 3 lose unclassified senders.** A route with *P1–P3* no longer receives them. The Alerts plan and the Routing preview name each affected route. Change the route to *P1–P4* to keep them.
+- **One-time *outdated* Alerts plan after upgrade.** Every alert search's text changes from `"3"` to `"4"` for unclassified senders, so the Alerts plan shows *outdated* until you deploy from Setup once.
+- **Removed settings.** *Grace before alerting* (Setup → Search), and *Quiet period per sender* and *Remind every* (Alerts → Notify) are removed. Their values migrate into all four classes, so an install that never opens the table behaves as before, apart from the P4 change above.
+
 ## [0.2.39] - 2026-12-14
 
 ### Added
 
 - **The load picker recommends a load.** It shows your senders count and suggests the load that fits.
 - **Sender names during a gap.** A census table and a Sample names Drawer with ip, host and custom rule hints.
+- **Listen and Sender keys steps in Setup.** Pack 1.5.0 is required for listening. The table shows per-key sender
+  counts measured after the pack, and a Drawer shows the after-pack capture of a sender.
+- **Measure keys (5 min) on Sender names.** Counts senders per key on an existing install.
 - **Health tab and run doctor.** Settings → Health lists Search runs. A run Drawer shows findings, Ask AI and Download for support.
   No change to searches, notifications or settings.
 

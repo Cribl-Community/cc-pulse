@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { findPlaywright } from './lib/find-playwright.mjs';
-import { toDeploy } from './lib/setup-views.mjs';
+import { LISTEN_KV, toDeploy } from './guide-walk.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 let fail = 0;
@@ -141,9 +141,9 @@ const DS = 'pulse_metrics_pq';
 const DEST = 'pulse_lake_pq';
 const fixture = {
   groups: [{ id: 'prod-us', workerCount: 2 }],
-  packs: { 'prod-us': [{ id: 'cribl-pulse', version: '1.4.0' }] },
+  packs: { 'prod-us': [{ id: 'cribl-pulse', version: '1.5.0' }] },
   inputs: { 'prod-us': [{ id: 'a', type: 'syslog' }, { id: 'b', type: 'syslog' }] },
-  kv: { 'deployments/prod-us': { group: 'prod-us', inputs: ['syslog:a'], filter: '', at: '2026-11-01T00:00:00Z', pack: '1.4.0', dataset: DS, destination: DEST } },
+  kv: { 'deployments/prod-us': { group: 'prod-us', inputs: ['syslog:a'], filter: '', at: '2026-11-01T00:00:00Z', pack: '1.5.0', dataset: DS, destination: DEST }, ...LISTEN_KV },
 };
 const pulse = {
   settings: { dataset: DS, destination: DEST, routeFilter: 'true', rollup: 'off', refresh: '5m', notify: { targets: ['slack_noc'], email: '', routes: [] }, learning: LEARN, searchLoad: 'hourly', searchLoadChosenAt: '2026-01-01T00:00:00.000Z' },
@@ -221,7 +221,7 @@ try {
   const include = setup.getByRole('row').filter({ has: setup.getByText('prod-us', { exact: true }) }).getByRole('checkbox');
   await include.waitFor({ timeout: 15000 });
   await include.click({ force: true });
-  await toDeploy(setup); // spec 068 D3: nothing is deployed, so Deploy everything is step 3 of the guide
+  await toDeploy(setup); // spec 068 D3: nothing is deployed, so Deploy everything is step 5 of the guide
   const deploy = setup.getByRole('button', { name: 'Deploy everything', exact: true });
   ok(await deploy.isEnabled(), 'Setup: Deploy everything is enabled before a run');
   await deploy.click();

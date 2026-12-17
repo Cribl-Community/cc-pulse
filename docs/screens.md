@@ -8,7 +8,7 @@ This page describes the main screens in Pulse: Setup, Overview, Incidents, Worke
 
 * **Overview.** A summary of the Stream and Search parts, the Health check once Pulse is deployed, and **Deploy everything**, which deploys both.
 * **Stream.** The worker groups. Tick a worker group to include it. A group with no workers cannot be ticked. In **Sources to watch**, *All* watches every Cribl source in the group, and *Pick* opens a drawer where you tick individual sources. **What the deploy does** shows, for each ticked group, that Pulse installs or upgrades the pack, the destination and the route, then commits and deploys. An unticked group shows *not in this deploy*. **Deploy Stream** deploys only the worker groups.
-* **Search.** The *Before you deploy* card (how often Pulse checks, the Search load, and where alerts go), the **Cribl Search alerts** card, the channels, the routes and the notify settings. Nothing here is written until you deploy. **Deploy Search** deploys only the saved searches, notifications and lookups.
+* **Search.** The *Before you deploy* card (how often Pulse checks, the Refresh period, and where alerts go), the **Cribl Search alerts** card, the channels, the routes and the notify settings. Nothing here is written until you deploy. **Deploy Search** deploys only the saved searches, notifications and lookups.
 * **Show the plan** opens the run view, with one row per step. Each Deploy button asks for one confirmation, then runs the plan in that view. Do not close the tab while it runs.
 
 ## Overview
@@ -20,6 +20,14 @@ Overview answers one question: who stopped sending, and why.
 * **Fleet heartbeat.** Events across every watched Cribl source. The dashed line is the number of senders reporting. A red band marks when fewer senders reported than usual.
 * **Needs attention.** Missing senders first, then by criticality, then by how far past their tolerance. *Ack* acknowledges a sender until it sends again. See [Policies](policies.md).
 * **Time range.** One range for every chart on the page.
+* **New since last acknowledged.** New sources and senders, shown until acknowledged. The Sender names nav item and the Overview title count them.
+
+### New sources and senders
+
+A **new source** is a Cribl source in a watched worker group, from its config listing or heartbeats, that Pulse has not seen before. A **new sender** is a sender that sends to a source Pulse already knows. Only watched groups are checked. The first load records what it sees as known, so an existing install does not list its whole fleet as new. A key change renames senders on a source: the new names replace the old and are not reported as new. Many new senders on one source in one refresh show as a single **burst** row, and items beyond the list's limit show as one **over-cap** row.
+
+* **Acknowledge** clears one item, and a Toast with **Undo** lasts 10 seconds. **Acknowledge all** asks for confirmation and shows the count. Acknowledgements are shared by all users. Applying a sender key on a source acknowledges that source.
+* **Measure keys** on one source's row sends extra rows for that source only, for 5 minutes. Nothing else changes.
 
 ## Incidents
 

@@ -27,9 +27,9 @@ Stream keeps its own commit history, so each Stream group's previous commit is s
 
 ## Safe load switches
 
-Changing the search load (for example, Every 15 minutes to Economy) is make-before-break:
+Changing the refresh period (for example, Every 15 minutes to Once a day) is make-before-break:
 
 * Pulse writes the new load's searches first, then turns off the old load's searches. If a step fails in between, both loads stay on, and Setup says so with a **Retry** button. Pulse never leaves you with no schedule running.
 * **Prime the rollup** is a separate, announced step when the rollup has no buckets yet. It runs after the new schedules are on and reads the last hour of raw heartbeats (one-off). **Skip** is allowed: the rollup then fills itself over the lookback, and alerts start once its history is 24 h old; until then, history reads that need an older window may use raw data. A failed or skipped prime does not fail the switch.
-* **Resuming alerting** (Economy to Every 15 minutes, Every hour, or Every 5 minutes): senders missing now and seen in the last 24 hours are alerted once. Incidents that were still open before Economy resolve or expire.
-* **Pausing alerting** (switching to Economy): open incidents are paused. No resolved notification is sent while in Economy, and PagerDuty incidents stay open until you switch back or resolve them there. The confirmation shows how many incidents are open.
+* **Resuming alerting** (Once a day to Every 15 minutes, Every hour, or Every 5 minutes): senders missing now and seen in the last 24 hours are alerted once. Incidents that were still open before Once a day resolve or expire.
+* **Pausing alerting** (switching to Once a day): open incidents are paused. No resolved notification is sent while on Once a day, and PagerDuty incidents stay open until you switch back or resolve them there. The confirmation shows how many incidents are open.

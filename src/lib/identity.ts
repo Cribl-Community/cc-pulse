@@ -14,6 +14,17 @@ export const SOURCE_LABEL = '(source)';
 const dig = (o: unknown, p: string) => p.split('.').reduce<unknown>((a, k) => (a === undefined || a === null ? undefined : (a as Record<string, unknown>)[k]), o);
 const reEsc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/** Spec 080 D5: the sender IP of `__srcIpPort`, trimmed first. `[v6]` or `[v6]:port` → inside the brackets; a value
+ *  ending in a dotted quad (`10.0.0.1`, `::ffff:10.0.0.1`) loses an optional `:port`; anything else (a bare IPv6) stays
+ *  whole. The pack's Code functions carry the same lines (pulse_heartbeat, pulse_keyprobe). */
+export function ipOf(v: unknown): string {
+  const t = v === undefined || v === null ? '' : String(v).trim();
+  const b = t.match(/^\[([^\]]*)\](?::\d+)?$/);
+  if (b) return b[1];
+  const q = t.match(/^(.*\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})(?::\d+)?$/);
+  return q ? q[1] : t;
+}
+
 export function chainOf(spec: string): string[] {
   const chain: string[] = [];
   for (const p of (spec || 'auto').split(' | ')) {
@@ -33,7 +44,7 @@ export function applyRule(s: string, e: Ev, weak = DEFAULT_WEAK): string {
     return t && t.length <= 253 && !weak.includes(t.toLowerCase()) ? t : '';
   };
   if (s === 'host') return good(e.host);
-  if (s === 'ip') return good(e.__srcIpPort ? String(e.__srcIpPort).replace(/^\[/, '').replace(/\]?:\d+$/, '') : e.src_ip);
+  if (s === 'ip') return good(e.__srcIpPort ? ipOf(e.__srcIpPort) : e.src_ip);
   if (s === 'source') return good(e.source);
   if (s === 'syslog') {
     if (raw.charAt(0) !== '<' && !/^[A-Z][a-z]{2} /.test(raw)) return '';
@@ -203,7 +214,7 @@ export function samplesFromCapture(events: Record<string, unknown>[]): Sample[] 
     const src_ip =
       event.__srcIpPort === undefined || event.__srcIpPort === null
         ? ''
-        : String(event.__srcIpPort).replace(/^\[/, '').replace(/\]?:\d+$/, '');
+        : ipOf(event.__srcIpPort);
     const fields: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(event)) {
       if (k.startsWith('__') || CAPTURE_FIELD_DROP.has(k)) continue;
@@ -356,7 +367,7 @@ export function namesWouldChange(n: number): string {
 }
 
 export type KeyVerdict = {
-  status: 'ok' | 'better' | 'relay' | 'none';
+  status: 'ok' | 'better' | 'relay' | 'none' | 'measure';
   current: { distinct: number; ipShare: number };
   best?: Candidate;
   renamed: number;
@@ -366,7 +377,10 @@ export type KeyVerdict = {
 const sampleEv = (s: Sample): Ev => ({ ...s.fields, _raw: s.raw, src_ip: s.src_ip });
 
 /** Rank the current key against candidates(). `renamed` is how many current names pack 1.4.1 would change. */
-export function keyVerdict(spec: string, samples: Sample[]): KeyVerdict {
+export function keyVerdict(spec: string, samples: Sample[], ctx?: { pack?: string; sending?: boolean }): KeyVerdict {
+  if (!samples?.length && ctx?.pack && ctx.sending) {
+    return { status: 'measure', current: { distinct: 0, ipShare: 0 }, renamed: 0, why: 'No samples yet. Measure the senders this key gives.' };
+  }
   if (!samples?.length) {
     return { status: 'none', current: { distinct: 0, ipShare: 0 }, renamed: 0, why: 'No samples to rank.' };
   }

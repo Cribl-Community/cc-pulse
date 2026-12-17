@@ -20,8 +20,8 @@ eq('resolved source-down', lifecycleText('resolved', { input: 'in_syslog', criti
   'Resolved: in_syslog is sending again after 3 h (P2 · network). Incident started 2026-11-20T10:00:00Z.');
 eq('reminder asset', lifecycleText('reminder', { asset: 'fw01', input: 'in_syslog', silentS: 4 * 3600 }), 'Reminder: fw01 still silent after 4 h.');
 eq('reminder source-down', lifecycleText('reminder', { input: 'in_syslog', silentS: 30 * 60 }), 'Reminder: in_syslog still silent after 30 min.');
-eq('closed asset', lifecycleText('expired', { asset: 'fw01', input: 'in_syslog', windowH: 24 }), 'Closed: fw01 left the 24 h window; Pulse stopped tracking it.');
-eq('closed source-down', lifecycleText('expired', { input: 'in_syslog', windowH: 24 }), 'Closed: in_syslog left the 24 h window; Pulse stopped tracking it.');
+eq('closed asset', lifecycleText('expired', { asset: 'fw01', input: 'in_syslog', windowH: 24 }), 'Closed: fw01 forgotten after 30 days; Pulse stopped tracking it.');
+eq('closed source-down', lifecycleText('expired', { input: 'in_syslog', windowH: 24 }), 'Closed: in_syslog forgotten after 30 days; Pulse stopped tracking it.');
 eq('duration 90 min', formatDuration(5400), '1.5 h');
 
 if (fails) process.exit(1);

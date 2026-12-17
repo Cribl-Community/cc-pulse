@@ -13,7 +13,7 @@ const entry = join(root, 'node_modules/.tmp-picker-entry.mjs');
 const out = join(root, 'node_modules/.tmp-picker-bundle.mjs');
 writeFileSync(entry, [
   "export { LoadChoiceBody, loadBlocked } from '../src/components/LoadChoiceModal.tsx';",
-  "export { EconomyFields } from '../src/components/EconomyFields.tsx';",
+  "export { RollCallFields as EconomyFields } from '../src/components/RollCallFields.tsx';",
   "export { renderToStaticMarkup } from 'react-dom/server';",
   "export { createElement as h } from 'react';",
 ].join('\n'));

@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { findPlaywright } from './lib/find-playwright.mjs';
-import { nextStep, previousStep, waitView } from './lib/setup-views.mjs';
+import { LISTEN_KV, nextStep, previousStep, waitView } from './guide-walk.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 let fail = 0;
@@ -67,7 +67,7 @@ const fixture = {
   groups: [{ id: 'prod-us', workerCount: 2 }, { id: 'dmz', workerCount: 1 }],
   packs: { 'prod-us': [], dmz: [] },
   inputs: { 'prod-us': [{ id: 'a', type: 'syslog' }], dmz: [{ id: 'a', type: 'syslog' }] },
-  kv: {},
+  kv: { ...LISTEN_KV },
 };
 const html = (view, pulse) => `<!doctype html><html><body><div id="root"></div>
 <script>window.CRIBL_BASE_PATH = '/app-ui/pulse'; globalThis.__VIEW = ${JSON.stringify(view)}; globalThis.__API = ${JSON.stringify(fixture)}; globalThis.__PULSE = ${JSON.stringify(pulse)}; globalThis.__PULSE.refresh = () => Promise.resolve();</script>
@@ -96,16 +96,24 @@ try {
   await waitView(g, 'stream');
   ok(await g.getByRole('navigation', { name: 'Setup steps' }).count() + await g.getByLabel('Setup steps').count() > 0, 'the guide shows the Stepper');
   ok(await g.getByLabel('Setup views').count() === 0, 'the guide shows no view tabs');
-  ok(await g.getByText('Choose worker groups', { exact: false }).count() > 0 && await g.getByText('Set up alerts', { exact: false }).count() > 0, 'the three steps are named');
+  ok(await g.getByText('Choose worker groups', { exact: false }).count() > 0 && await g.getByText('Sender keys', { exact: false }).count() > 0
+    && await g.getByText('Set up alerts', { exact: false }).count() > 0, 'the five steps are named');
   ok(await btn(g, 'Previous').count() === 0 && await btn(g, 'Next').count() === 1 && await btn(g, 'Skip the guide').count() === 1, 'step 1: Next and Skip the guide, no Previous');
   ok(await btn(g, 'Deploy Stream').count() === 0 && await btn(g, 'Deploy everything').count() === 0, 'step 1: no Deploy button');
   await row(g, 'prod-us').waitFor({ timeout: 15000 });
+  await nextStep(g, 'listen');
+  ok(await btn(g, 'Previous').count() === 1 && await btn(g, 'Next').count() === 1 && await btn(g, 'Cancel').count() === 1, 'step 2 (Listen): Previous, Cancel and Next');
+  ok(await btn(g, 'Refresh').count() >= 1, 'step 2 (Listen) has a Refresh action');
+  await nextStep(g, 'keys');
+  ok(await btn(g, 'Previous').count() === 1 && await btn(g, 'Next').count() === 1, 'step 3 (Sender keys): Previous and Next');
   await nextStep(g, 'search');
-  ok(await btn(g, 'Previous').count() === 1 && await btn(g, 'Next').count() === 1, 'step 2: Previous and Next');
-  ok(await g.getByText('Cribl Search alerts', { exact: true }).count() === 1 && await btn(g, 'Deploy Search').count() === 0, 'step 2 is the Search view, with no Deploy Search in the guide');
+  ok(await btn(g, 'Previous').count() === 1 && await btn(g, 'Next').count() === 1, 'step 4: Previous and Next');
+  ok(await g.getByText('Cribl Search alerts', { exact: true }).count() === 1 && await btn(g, 'Deploy Search').count() === 0, 'step 4 is the Search view, with no Deploy Search in the guide');
   await nextStep(g, 'overview');
-  ok(await btn(g, 'Next').count() === 0 && await btn(g, 'Deploy everything').count() === 1, 'step 3: Deploy everything, no Next');
+  ok(await btn(g, 'Next').count() === 0 && await btn(g, 'Deploy everything').count() === 1, 'step 5: Deploy everything, no Next');
   await previousStep(g, 'search');
+  await previousStep(g, 'keys');
+  await previousStep(g, 'listen');
   await previousStep(g, 'stream');
   await btn(g, 'Skip the guide').click();
   await waitView(g, 'overview');

@@ -107,7 +107,7 @@ window.fetch = (u, o) => { globalThis.__FETCHES.push([String(u), (o && o.method)
     page.on('console', (m) => { if (m.type() === 'error') { errors.push(m.text()); console.log('CONSOLE', m.text()); } });
     await page.goto(`file://${join(dir, 'index.html')}`);
     await page.getByText('Cribl Search alerts', { exact: true }).waitFor({ timeout: 15000 });
-    await page.getByText('Search load:', { exact: false }).waitFor({ timeout: 5000 });
+    await page.getByText('Refresh period:', { exact: false }).waitFor({ timeout: 5000 });
     const fetches = await page.evaluate(() => globalThis.__FETCHES);
     const writes = fetches.filter(([u, m]) => m !== 'GET' || /kvstore/.test(u));
     ok(writes.length === 0, `demo: opening Setup sends no write (${JSON.stringify(writes)})`);

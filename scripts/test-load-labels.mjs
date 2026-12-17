@@ -20,9 +20,9 @@ t('daily', L.refreshHelper('daily', rc).includes('once a day at 07:00 (Europe/Pa
 t('daily at :30', L.refreshHelper('daily', { hour: 7, minute: 30, tz: 'America/New_York' }).includes('once a day at 07:30 (America/New_York)'));
 t('rollup daily', L.rollupLine('daily') === 'Rollup: off when Pulse runs once a day');
 t('rollup standard', L.rollupLine('standard') === null && L.rollupLine('hourly') === null && L.rollupLine('fast') === null);
-t('items', L.LOAD_ITEMS.map((i) => i.label).join('|') === 'Every 5 minutes (experimental)|Every 15 minutes|Every hour|Economy · once a day');
+t('items', L.LOAD_ITEMS.map((i) => i.label).join('|') === 'Every 5 minutes (experimental)|Every 15 minutes|Every hour|Every 6 hours|Once a day');
 const setup = readFileSync(join(root, 'src/components/SetupAlerts.tsx'), 'utf8');
-t('setup load text', /Search load:/.test(setup) && /LOAD_ITEMS/.test(setup) && !/SelectField/.test(setup));
+t('setup load text', /Refresh period:/.test(setup) && /LOAD_ITEMS/.test(setup) && !/SelectField/.test(setup));
 const page = readFileSync(join(root, 'src/pages/Setup.tsx'), 'utf8');
 t('setup does not save searchLoad', !/saveSettings\(/.test(page));
 process.exit(fail ? 1 : 0);

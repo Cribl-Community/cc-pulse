@@ -196,7 +196,7 @@ export function commitLine(prev: { group: string; commit?: string | null }[]): s
     : known.map((p) => `${p.group} ${p.commit}`).join(', ');
   return `Stream keeps each group's commit history (commit before this deploy: ${what}).`;
 }
-const DAILY = 'once a day'; // running text keeps this wording; the label is "Economy · once a day" (spec 046 D9)
+const DAILY = 'once a day'; // running text keeps this wording; the label is "Once a day" (spec 081 D1)
 export const RESUME_LINE = `When incident alerting resumes, assets missing now (seen in the last 24 h) are alerted once, and incidents still open from before Pulse ran ${DAILY} resolve or expire.`;
 export const incidentsLine = (n: number): string | null => (n > 0
   ? `${plural(n, 'open incident is', 'open incidents are')} paused: no resolved notification is sent while Pulse runs ${DAILY}, and PagerDuty incidents stay open until you switch back or resolve them there.`
@@ -208,7 +208,7 @@ export const OPEN_INCIDENTS_QUERY = `dataset="$vt_results" | where jobName in ("
 | summarize n = count()`;
 export const openCount = (rows: { n?: unknown }[]): number => { const n = Number(rows[0]?.n); return Number.isFinite(n) && n > 0 ? n : 0; };
 
-/** Economy → Standard/Hourly resumes 5-minute alerting; anything else → Economy pauses it. */
+/** Once a day → any other period resumes 5-minute alerting; any other period → Once a day pauses it. */
 export const resumes = (installed: string | null | undefined, target: string) => (installed === 'daily' || installed === 'mixed') && target !== 'daily';
 export const pauses = (installed: string | null | undefined, target: string) => !!installed && installed !== 'daily' && target === 'daily';
 
@@ -248,7 +248,7 @@ export function demoReviewInput(to: string, packTo: string): ReviewInput {
   const q = (s: string) => s.trim().split('\n').map((l) => l.trim()).join('\n');
   return {
     from: '0.2.11', to, loadLabel: LOAD_LABEL.fast, packTo,
-    pending: [{ area: 'Search load', label: 'Search load', now: LOAD_LABEL.standard, after: LOAD_LABEL.fast },
+    pending: [{ area: 'Refresh period', label: 'Refresh period', now: LOAD_LABEL.standard, after: LOAD_LABEL.fast },
       { area: 'Route', label: 'Route r2', now: '—', after: 'added · criticality = high → pulse_pd (PagerDuty)' }],
     drift: [
       { kind: 'saved', id: 'pulse_state', status: 'upgrade', fields: [{ name: 'query', now: q(`

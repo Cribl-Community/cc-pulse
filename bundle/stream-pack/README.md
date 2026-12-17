@@ -1,6 +1,7 @@
 # cribl-pulse (Stream pack)
-Installed by the **Pulse** Cribl App. It emits one heartbeat metric, `pulse.heartbeat`, per (worker_group, input, asset) every 60 s.
-- Fields: `_metric`, `_value` (events in the minute), `bytes`, `event_lag_s`.
+Installed by the **Pulse** Cribl App. It emits one heartbeat metric, `pulse.heartbeat`, per (worker_group, input, asset) every
+`PULSE_HB_PERIOD_S` seconds: 60 (default), 900 or 3600. The Pulse app sets it from the refresh period.
+- Fields: `_metric`, `_value` (events in the period), `bytes`, `event_lag_s`, `hb_period_s`.
 - Dimensions: `worker_group`, `input`, `asset`, `asset_src`, `worker`.
 
 Wire it with a Worker Group route at the top: final **off**, filter `!__inputId.startsWith('cribl:')`, pipeline `pack:cribl-pulse`.
@@ -16,7 +17,7 @@ Wire it with a Worker Group route at the top: final **off**, filter `!__inputId.
 | `syslog` | the hostname in an RFC 3164 / 5424 header |
 | `csv:<n>` | column n (0-based) of `_raw`; `csv:2` is the PAN-OS serial |
 | `kv:<key>` | `key=value` or `key="value"` in `_raw`, e.g. `kv:devname` (Fortinet), `kv:dvchost` (CEF) |
-| `ip` | the source IP, port stripped, IPv6-safe |
+| `ip` | the source IP: trimmed, port stripped after an IPv4 address, inside `[…]` for IPv6, a bare IPv6 kept whole |
 | `source` | the `source` field |
 | `regex:<pattern>` | the first capture group (must be the last segment of a chain) |
 | `none` | no sender identity: the source is one entity labelled `PULSE_SOURCE_LABEL` |
@@ -35,11 +36,31 @@ Chain fallbacks with ` | `, e.g. `kv:devname | ip`.
 The rule that matched is written to `asset_src`.
 `PULSE_ASSET_CASE` is `keep` (as received), `lower`, or `short` (lowercase with the domain removed).
 
+## Heartbeat period
+`PULSE_HB_PERIOD_S` is 60, 900 or 3600 (any other value means 60). Suppress takes a number, not an expression, for
+its period, so `pulse_heartbeat` has one Suppress per period with exclusive filters. Every heartbeat carries
+`hb_period_s`, so a dataset that mixes periods reads correctly. Events and bytes are counted per period and arrive
+with the next heartbeat.
+
+## Measuring sender keys (Listen mode)
+While `Date.now()/1000 < PULSE_PROBE_UNTIL`, the `pulse_keyprobe` route (above `pulse_heartbeat`, final off) sends a
+copy of each event of the sources in `PULSE_PROBE_INPUTS` (empty = every source) to pipeline `pulse_keyprobe`. It tries
+every rule of `PULSE_PROBE_RULES` and emits `pulse.keyprobe` (dims `worker_group`, `input`, `rule`, `key_value`,
+`worker`; `_value` = events), one per (input, rule, key value) per 60 s. The window turns itself off when the time is
+up: `PULSE_PROBE_UNTIL` 0 (the default) costs one comparison per event.
+
 ## Samples for the Key Advisor
 The Key Advisor in the Pulse app uses a **live capture** from the Cribl group (a short, on-demand sample of raw events).
-This pack does not attach a raw sample to the heartbeat metric.
+For a source behind a source pack, a capture sees the events before that pack, so during a probe window
+`pulse_keyprobe` also sends up to 5 events per 60 s of each such source as `pulse.keysample` (`_raw` cut at 2 KB).
 
 ## Changelog
+### 1.5.0 — 2026-12-16
+- Heartbeat period: `PULSE_HB_PERIOD_S` (60, 900 or 3600, default 60), three Suppress functions, `hb_period_s` on every
+  heartbeat (spec 083).
+- Listen mode: route and pipeline `pulse_keyprobe`, `PULSE_PROBE_UNTIL`, `PULSE_PROBE_RULES` (spec 080) and
+  `PULSE_PROBE_INPUTS` (spec 082); `pulse.keyprobe` rows and `pulse.keysample` samples of pack sources.
+- The `ip` rule trims first, keeps a bare IPv6 whole (it lost its last group) and strips a port after a padded IPv4.
 ### 1.4.0 — 2026-12-01
 - The Key Advisor in the Pulse app uses **live capture** from the Cribl group instead of samples on the heartbeat.
 - The heartbeat pipeline no longer attaches `raw_sample`, `fields_json`, or `src_ip` to `pulse.heartbeat` events.

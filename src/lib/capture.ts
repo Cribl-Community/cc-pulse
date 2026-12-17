@@ -1,13 +1,30 @@
 /** Live capture: POST a level-1 filter to `/m/<group>/system/capture` and read NDJSON from the response body. */
 
-export type CaptureOpts = { durationS?: number; maxEvents?: number; signal?: AbortSignal };
+export type CapturePoint = { pack?: string; level?: 0 | 1 | 2 | 3 };
+
+export type CaptureOpts = {
+  durationS?: number;
+  maxEvents?: number;
+  signal?: AbortSignal;
+  point?: CapturePoint;
+  before?: boolean;
+};
 
 export function captureBody(input: string, opts?: CaptureOpts) {
   const duration = opts?.durationS ?? 10;
   const maxEvents = opts?.maxEvents ?? 100;
+  const pack = opts?.point?.pack;
+  if (pack && !opts?.before) {
+    return {
+      filter: `__inputId === ${JSON.stringify(input)} && __srcPack === ${JSON.stringify(pack)}`,
+      level: (opts?.point?.level ?? 1) as 0 | 1 | 2 | 3,
+      duration,
+      maxEvents,
+    };
+  }
   return {
     filter: `__inputId === ${JSON.stringify(input)}`,
-    level: 1 as const,
+    level: 1 as 0 | 1 | 2 | 3,
     duration,
     maxEvents,
   };

@@ -126,10 +126,10 @@ for (const [m, s] of Object.entries(MODES)) {
     const heavy = HEAVY.includes(x.id);
     const touches = x.query.includes(`dataset="${s.dataset}"`) || x.query.includes(`${s.dataset}_5m`) || /\bs\.dataset\b/.test(x.query);
     chk(heavy || !touches, `${x.id} does not read the heartbeat dataset or rollup`);
-    if (!heavy) {
+    if (!heavy && x.id !== 'pulse_seen') { // pulse_seen is a daily writer, not a thin reader (spec 084 D11b)
       chk(/^dataset="\$vt_results" \| where jobName == "pulse_/.test(x.query), `${x.id} starts with $vt_results reader`);
-      const cap = x.id.startsWith('pulse_alert') ? 4200 : 4000;
-      chk(x.query.length < cap, `${x.id} under ${cap} chars`);
+      const cap = x.id.startsWith('pulse_alert') || x.id.startsWith('pulse_ledger') ? 4200 : 4000;
+      chk(x.query.length <= cap, `${x.id} under ${cap} chars`);
       const o = offsetOf(x.cron);
       chk(x.id === 'pulse_source_digest' || (o >= 2 && o <= 4), `${x.id} reader offset 2-4 (${x.cron})`);
     }

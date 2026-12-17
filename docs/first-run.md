@@ -10,7 +10,7 @@ Before you start, check the [install requirements](install.md#before-you-install
 
 ## Settings → Setup
 
-Setup is one page with three views: **Overview** (the summary, the Health check and **Deploy everything**), **Stream** (the worker groups and **Deploy Stream**) and **Search** (the Search load, the Cribl Search alerts, channels, routes and **Deploy Search**). Until the first deploy, Setup shows these as three guided steps (Choose worker groups, Set up alerts, Deploy), with *Skip the guide* to see the views directly.
+Setup is one page with three views: **Overview** (the summary, the Health check and **Deploy everything**), **Stream** (the worker groups and **Deploy Stream**) and **Search** (the Refresh period, the Cribl Search alerts, channels, routes and **Deploy Search**). Until the first deploy, Setup shows these as three guided steps (Choose worker groups, Set up alerts, Deploy), with *Skip the guide* to see the views directly.
 
 * **Worker groups table** (Stream view). Each row is a worker group. Ticking a row selects the group. The **All / Pick** cell opens the Cribl source drawer: **All** covers every Cribl source in the group, and **Pick** lets you tick individual sources. Apply saves the choice, and Cancel leaves the row as it was. A filter box narrows the table, **New groups: All / Pick** sets how newly created groups are handled, and **Refresh** reloads the fleet.
 * **Cribl Search alerts** (Search view). **Deploy Search** installs the saved searches, notifications and lookups. **Deploy everything** in Setup's Overview view installs them with the worker groups. The card's title row holds the **Schedules enabled** switch. A warning appears when some searches are outdated. The ⋯ menu holds **Backups…** and **Download diagnostics…**.
@@ -42,7 +42,9 @@ On the first visit in the *Not deployed* state, Pulse opens a short setup guide.
 
 **Is Pulse working?** Open **Settings → Setup → Health check**. It groups its checks into lanes (stream, lake, search, alerts and Sender names) and shows each one as passing, a warning or a problem. **Check again** re-runs the checks on demand. The health check only reads Cribl's state. It starts no search job.
 
-**Nothing to maintain.** There is no host list. Pulse learns which senders send to each Cribl source and how often. New senders are added automatically, and silent ones age out.
+**Nothing to maintain.** There is no host list. Pulse learns which senders send to each Cribl source and how often. New senders are added automatically.
+
+**Pulse remembers every sender for 30 days.** The deploy creates a `<dataset>_seen` Lake dataset, and a daily `pulse_seen` search writes one row per sender to it. A sender that stops sending stays on the Overview and Senders pages as *not seen since* its last heartbeat, and its incident stays open. After 30 days without a heartbeat, Pulse forgets the sender and closes its incident as *forgotten after 30 days*. See [Incident lifecycle](incidents.md).
 
 ## Check the sender names
 
@@ -80,7 +82,7 @@ During a first-install warm-up, accept three limits:
 * A sender that dies **during** the warm-up gets **no alert of its own**. It shows as missing in the UI and in the first digest after the warm-up.
 * **No incident alerts** fire during the first day. A reinstall or load switch keeps an existing rollup, so the warm-up does not restart unless the rollup is lost.
 
-Economy · once a day has no rollup gate and no first-day wait.
+Once a day has no rollup gate and no first-day wait. It also sends no incident alerts: from its first roll call after the deploy, it sends one **daily brief of missing senders**, listing the known senders with no heartbeat in the last 24 hours. A brief is not an alert. It has no reminders and no resolved message, and it never reports a sender that was down for a few hours and came back before the brief. See [Once a day: a daily brief, not alerts](incidents.md#once-a-day-a-daily-brief-not-alerts). Until the first roll call has run, the pages are empty after a reload, and *Compute now* on the Overview loads the senders.
 
 ### First-run checklist
 

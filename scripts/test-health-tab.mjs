@@ -107,8 +107,8 @@ t('no POST/PATCH/DELETE/PUT in the page code', !/method:\s*['"](POST|PATCH|DELET
 // census/latest reused while younger than CENSUS_TTL_S, the D1 ad-hoc job otherwise), never a bare KV read that
 // skips the TTL; Check again re-runs it; the census and its `at` reach the checks and the Drawer.
 t('Health runs the census through useCensus, re-run on Check again', /useCensus\(\{\s*reloadKey/.test(hsrc) && !/CENSUS_KEY|kvGet/.test(hsrc));
-t('Health hands the census and its at to the checks and the Drawer', /census, \.\.\.\(censusAt !== undefined \? \{ censusAt \}/.test(hsrc) && /<RunDrawer .*\(census \? \{ census \} : \{\}\)/.test(hsrc));
-t('HealthSection applies the newest census at render, not the one loaded with', /const \{ census, censusAt \} = args;/.test(sec) && /\[input, demo, snapshot, rollupMode, rollupReadyAtMs, census, censusAt\]/.test(sec));
+t('Health hands the census and its at to the checks and the Drawer', /census, censusRows: counted\.rows, \.\.\.\(censusAt !== undefined \? \{ censusAt \}/.test(hsrc) && /<RunDrawer .*\(census \? \{ census \} : \{\}\)/.test(hsrc));
+t('HealthSection applies the newest census at render, not the one loaded with', /const \{ census, censusAt, censusRows \} = args;/.test(sec) && /\[input, demo, snapshot, rollupMode, rollupReadyAtMs, census, censusAt, censusRows\]/.test(sec));
 const hook = src('src/components/useCensus.tsx');
 t('useCensus re-runs on reloadKey without force, and can be skipped', /\[dataset, tick, force, reloadKey, skip\]/.test(hook) && /if \(skip\)/.test(hook));
 t('no hard-coded colours', !/#[0-9a-fA-F]{3,8}\b|rgba?\(|hsl\(/.test(page));

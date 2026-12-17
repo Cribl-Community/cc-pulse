@@ -19,7 +19,8 @@ const mainSrc = (s: SourceCensus) => [...s.srcs].sort((a, b) => b.senders - a.se
 export type CensusLabels = { sample: string; choose: string; changing: string };
 export const CENSUS_LABELS: CensusLabels = { sample: 'Sample names', choose: 'Choose key', changing: 'Changing' };
 
-export function CensusTable({ sources, onSample, onChoose, labels = CENSUS_LABELS }: { sources: SourceCensus[]; onSample: (s: SourceCensus) => void; onChoose: (s: SourceCensus) => void; labels?: CensusLabels }) {
+/** Spec 080 D7: a Changing row links to Measure keys (5 min) for its group, when the page offers it (`onMeasure`). */
+export function CensusTable({ sources, onSample, onChoose, onMeasure, labels = CENSUS_LABELS }: { sources: SourceCensus[]; onSample: (s: SourceCensus) => void; onChoose: (s: SourceCensus) => void; onMeasure?: (s: SourceCensus) => void; labels?: CensusLabels }) {
   const sorted = [...sources].sort((a, b) => b.senders - a.senders).map((s) => ({ ...s, id: `${s.worker_group}|${s.input}` }));
   const ids = ['input', 'group', 'senders', 'how', 'names', 'act'];
   return (
@@ -29,7 +30,10 @@ export function CensusTable({ sources, onSample, onChoose, labels = CENSUS_LABEL
         { id: 'group', label: 'Worker group', render: (_, s: SourceCensus) => s.worker_group },
         { id: 'senders', label: 'Senders (about)', render: (_, s: SourceCensus) => <span className="num">{s.senders.toLocaleString('en-US')}</span> },
         { id: 'how', label: 'Found by', render: (_, s: SourceCensus) => <span className="why-cell">{foundBy(s)}</span> },
-        { id: 'names', label: 'Names', render: (_, s: SourceCensus) => (s.suspect ? <Tag size="sm" color="warning">{labels.changing}</Tag> : <Text color="subtle">Steady</Text>) },
+        { id: 'names', label: 'Names', render: (_, s: SourceCensus) => (s.suspect
+          ? <div className="row wrap"><Tag size="sm" color="warning">{labels.changing}</Tag>
+            {onMeasure && <Button size="sm" variant="tertiary" onClick={() => onMeasure(s)}>Measure keys</Button>}</div>
+          : <Text color="subtle">Steady</Text>) },
         { id: 'act', label: '', render: (_, s: SourceCensus) => (
           <div className="row wrap">
             <Button size="sm" variant="tertiary" onClick={() => onSample(s)}>{labels.sample}</Button>
@@ -79,13 +83,13 @@ export function SampleNamesDrawer({ source, onClose, onChoose }: { source: Sourc
 }
 
 /** The census rows shown in a snapshot gap. Mounted only in a gap, so the census search runs only then. */
-export function CensusRowsSection({ onChoose, labels = CENSUS_LABELS }: { onChoose: (s: SourceCensus) => void; labels?: CensusLabels }) {
+export function CensusRowsSection({ onChoose, onMeasure, labels = CENSUS_LABELS }: { onChoose: (s: SourceCensus) => void; onMeasure?: (s: SourceCensus) => void; labels?: CensusLabels }) {
   const { sources, loading, error } = useCensus();
   const [sample, setSample] = useState<SourceCensus | undefined>();
   if (loading) return <Skeleton />;
   if (!sources.length) return <EmptyState title="No senders counted" description={error ?? 'No heartbeats in the last hour.'} size="md" />;
   return <>
-    <CensusTable sources={sources} onSample={setSample} onChoose={onChoose} labels={labels} />
+    <CensusTable sources={sources} onSample={setSample} onChoose={onChoose} onMeasure={onMeasure} labels={labels} />
     {sample && <SampleNamesDrawer source={sample} onClose={() => setSample(undefined)} onChoose={(s) => { setSample(undefined); onChoose(s); }} />}
   </>;
 }

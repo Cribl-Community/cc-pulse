@@ -48,22 +48,30 @@ export async function readResults(req: NonNullable<CensusDeps['req']>, id: strin
   return rows.slice(0, max);
 }
 
-export async function runCensus(dataset: string, opts: { force?: boolean } & CensusDeps = {}): Promise<CensusResult> {
+/** `slot`: slotted(settings) from kql.ts, so the count bins on each heartbeat's slot (spec 083 T6). */
+export async function runCensus(dataset: string, opts: { force?: boolean; window?: { startS: number; endS: number }; slot?: boolean } & CensusDeps = {}): Promise<CensusResult> {
   const demo = opts.demo ?? hostMode() === 'demo';
-  if (demo) return { rows: [], error: 'No census in demo mode' };
+  // Demo (spec 081 F6): the canned census of the six demo sources on wg-prod, no request and no KV.
+  if (demo) {
+    const rows = (await import('./demo')).censusRows() as CensusRow[];
+    return { rows, at: (opts.now ?? Date.now)() };
+  }
   const req = opts.req ?? ((path, init) => api(path, init as RequestInit & { json?: unknown }));
   const get = opts.kvGet ?? kvGet;
   const put = opts.kvPut ?? kvPut;
   const now = opts.now ?? Date.now;
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   try {
-    if (!opts.force) {
-      const c = await get<{ at?: number; rows?: CensusRow[] } | null>(CENSUS_KEY, null);
-      if (c && typeof c.at === 'number' && Array.isArray(c.rows) && now() - c.at < CENSUS_TTL_S * 1000) {
+    // A Listen-window census is its own count: it never reads or replaces census/latest (the last-hour census).
+    if (!opts.force && !opts.window) {
+      const c = await get<{ at?: number; rows?: CensusRow[]; slot?: boolean } | null>(CENSUS_KEY, null);
+      // A count binned on the other grid (60 s vs the slot) is not reused: its fanout and churn would be off.
+      if (c && typeof c.at === 'number' && Array.isArray(c.rows) && now() - c.at < CENSUS_TTL_S * 1000
+        && (c.slot === true) === (opts.slot === true)) {
         return { rows: c.rows.slice(0, CENSUS_ROWS_MAX), at: c.at, cached: true };
       }
     }
-    const created = (await req(`${S}/jobs`, { method: 'POST', json: { query: senderCensusQuery(dataset), earliest: '-1h', latest: 'now' } })) as { items?: { id: string }[] };
+    const created = (await req(`${S}/jobs`, { method: 'POST', json: { query: senderCensusQuery(dataset, opts.window, opts.slot === true), earliest: opts.window ? String(opts.window.startS) : '-1h', latest: opts.window ? String(opts.window.endS) : 'now' } })) as { items?: { id: string }[] };
     const id = created?.items?.[0]?.id;
     if (!id) return { rows: [], error: 'The census search did not start' };
     const t0 = now();
@@ -76,7 +84,7 @@ export async function runCensus(dataset: string, opts: { force?: boolean } & Cen
     }
     const rows = (await readResults(req, id)) as unknown as CensusRow[];
     const at = now();
-    await put(CENSUS_KEY, { at, rows }).catch(() => undefined);
+    if (!opts.window) await put(CENSUS_KEY, opts.slot === true ? { at, rows, slot: true } : { at, rows }).catch(() => undefined);
     return { rows, at };
   } catch (e) {
     return { rows: [], error: e instanceof Error ? e.message : String(e) };

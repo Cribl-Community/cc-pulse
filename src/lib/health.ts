@@ -1,8 +1,8 @@
 // Spec 044 §4: the health check. Pure — no network, no React; the clock is an input (nowMs).
-import { cadenceOf, recommendLoad, loadVerdict, type SearchLoad, type SavedId } from './cadence';
+import { cadenceOf, recommendLoad, discoveryFromCensus, recommendRefresh, refreshVerdict, type SearchLoad, type SavedId } from './cadence';
 import { sourceIdentity } from './identity';
 import { utcMinute } from './rollup';
-import { CENSUS_TTL_S } from './census';
+import { CENSUS_TTL_S, type CensusRow } from './census';
 
 export type HealthStatus = 'ok' | 'warn' | 'fail' | 'unknown';
 export type HealthLane = 'stream' | 'lake' | 'search' | 'alerts' | 'identity';
@@ -53,6 +53,8 @@ export type HealthInput = {
   /** When the census was counted (census/latest `at`, epoch ms). A census CENSUS_TTL_S old or older is not used (D1:
    *  reused for 1 h), so no fleet-size row; the row names the time it was counted. Absent = not known. */
   censusAt?: number;
+  /** The rows the census was counted from: they give the fanout (heartbeats per sender per minute). Absent = fanout 0. */
+  censusRows?: CensusRow[];
 };
 
 /** D1: a census counted at `at` is still usable at `nowMs` (younger than CENSUS_TTL_S). Unknown `at` = usable. */
@@ -209,7 +211,8 @@ export function healthChecks(input: HealthInput): HealthCheck[] {
     else {
       const bad: string[] = [], late: string[] = [];
       for (const [sid, cron] of Object.entries(cad.crons) as [SavedId, string | null][]) {
-        if (!cron) continue;
+        // pulse_seen is not published yet (spec 084 D11b, a later feature); expect it once it is.
+        if (!cron || sid === 'pulse_seen') continue;
         const f = s.data.find((x) => x.id === sid);
         if (!f || !f.enabled) bad.push(sid);
         else if (f.cron.trim() !== cron) late.push(sid);
@@ -256,11 +259,14 @@ export function healthChecks(input: HealthInput): HealthCheck[] {
   // judge, so no row.
   if (input.census && input.census.length > 0 && censusFresh(input.censusAt, input.nowMs)) {
     const id = 'search:fleet-size', t = 'Fleet size', rec = recommendLoad(input.census);
-    const v = loadVerdict(load, rec.total);
+    const disc = discoveryFromCensus(input.census, input.censusRows ?? []);
+    const v = refreshVerdict(load, disc);
+    const wrongPeriod = recommendRefresh(disc).period !== load && v.level !== 'ok';
+    const title = `The refresh period is too short or too long for ${Math.round(disc.senders).toLocaleString('en-US')} senders`;
     const when = input.censusAt !== undefined ? ` Counted at ${utcMinute(input.censusAt)} UTC.` : '';
     if (rec.suspect.length) out.push(mk(id, 'search', t, 'warn', `${rec.suspect.map((s) => s.input).join(', ')} ${rec.suspect.length > 1 ? 'have' : 'has'} sender names that change, which inflates the count of about ${rec.total} senders.${when}`, { label: 'Open Sender names', to: '/sender-names' }));
-    else if (v.level !== 'ok') out.push(mk(id, 'search', t, 'warn', `${v.text}${when}`, { label: 'Open Setup → Search', to: SETUP }));
-    else out.push(mk(id, 'search', t, 'ok', `About ${rec.total} senders fit the ${load} load.${when}`));
+    else if (wrongPeriod) out.push(mk(id, 'search', title, 'warn', `${v.text}${when}`, { label: 'Open Setup → Search', to: SETUP }));
+    else out.push(mk(id, 'search', t, 'ok', `About ${rec.total} senders fit the ${load} refresh period.${when}`));
   }
 
   // ---- alerts

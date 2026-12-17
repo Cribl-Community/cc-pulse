@@ -2,6 +2,18 @@ id: default
 groups: {}
 comments: []
 routes:
+  - id: pulse_keyprobe
+    name: pulse key probe
+    final: false
+    disabled: false
+    pipeline: pulse_keyprobe
+    description: "While PULSE_PROBE_UNTIL is in the future, a copy of each event of the listed sources (PULSE_PROBE_INPUTS, empty = all) measures every sender key rule (specs 080, 082). The time test comes first: outside a window it costs one comparison per event"
+    enableOutputExpression: false
+    outputExpression: null
+    filter: "Date.now() / 1000 < (C.vars.PULSE_PROBE_UNTIL || 0) && ((C.vars.PULSE_PROBE_INPUTS || []).length === 0 || C.vars.PULSE_PROBE_INPUTS.includes(__inputId) || C.vars.PULSE_PROBE_INPUTS.includes(String(__inputId).split(':').slice(0, 2).join(':')))"
+    clones: []
+    targetContext: group
+    output: __group
   - id: pulse_heartbeat
     name: pulse heartbeat
     final: true

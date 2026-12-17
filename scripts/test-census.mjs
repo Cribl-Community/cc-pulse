@@ -38,7 +38,8 @@ t('no asset word', !/asset/i.test(rec.why));
 t('empty → RECOMMENDED_LOAD', C.recommendLoad([]).load === C.RECOMMENDED_LOAD && C.recommendLoad(undefined).load === C.RECOMMENDED_LOAD);
 const sq = N.sampleNamesQuery('pulse_metrics', 'syslog:in_syslog_dc');
 t('sample query', sq.includes('input == "syslog:in_syslog_dc"') && /take 20/.test(sq) && /by asset, asset_src/.test(sq));
-t('keyHint', /json:host \| ip/.test(N.keyHint('ip')) && /PULSE_ASSET_CASE=short/.test(N.keyHint('host')) && /try host/.test(N.keyHint('field:x')));
+// Spec 080 D7 replaced the 078 ip hint (json:host | ip) with Measure keys.
+t('keyHint', /Measure keys for this source/.test(N.keyHint('ip')) && !/host is not a top-level field/.test(N.keyHint('ip')) && /PULSE_ASSET_CASE=short/.test(N.keyHint('host')) && /try host/.test(N.keyHint('field:x')));
 const want = { daily: ['ok', 'risky', 'over', 'beyond'], fast: ['ok', 'ok', 'risky', 'beyond'], hourly: ['ok', 'ok', 'risky', 'beyond'], standard: ['ok', 'ok', 'risky', 'beyond'] };
 for (const [l, w] of Object.entries(want)) {
   t(`verdict ${l}`, [4000, 7000, 12000, 60000].map((n) => C.loadVerdict(l, n).level).join() === w.join());

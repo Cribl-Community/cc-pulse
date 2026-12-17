@@ -62,7 +62,7 @@ const fullLead = {
   opened: `${assetS} stopped sending to ${input} (${wg})`,
   reminder: `Reminder: ${assetS} still silent after ${dur}`,
   resolved: `Resolved: ${assetS} is sending to ${input} again after ${dur}`,
-  expired: `Closed: ${assetS} left the 24 h window; Pulse stopped tracking it`,
+  expired: `Closed: ${assetS} forgotten after 30 days; Pulse stopped tracking it`,
 };
 const lead = Object.fromEntries(Object.entries(fullLead).map(([ev, s]) => [ev, s.slice(0, caps.lead_s)]));
 const marker = `(${received})`;

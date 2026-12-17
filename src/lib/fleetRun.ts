@@ -57,9 +57,19 @@ export function confirmRows(lanes: readonly Lane[], targets: readonly Target[], 
         parts.push(`route pulse_observer added or overwritten (${scope})`);
       }
     }
-    rows.push({ where: lane.title || lane.id, text: parts.join(SEP) });
+    // Spec 083 T3 (c): the heartbeat period write is volatile, so its own row names the variable and the value.
+    const hb = lane.steps.find((s) => s.id === `${lane.id}/hb-period` || s.id.endsWith('/hb-period'));
+    if (parts.length || !hb) rows.push({ where: lane.title || lane.id, text: parts.join(SEP) });
+    if (hb) rows.push({ where: lane.title || lane.id, text: hbPeriodText(hb) });
   }
   return rows;
+}
+
+/** `Heartbeat period on <group>: <p> s` (deploy.ts hbPeriodStep) → what the step writes on that group. */
+export function hbPeriodText(step: Pick<Step, 'title' | 'detail'>): string {
+  const p = (step.detail ?? '').match(/PULSE_HB_PERIOD_S = (\d+)/)?.[1] ?? step.title.match(/(\d+) s\b/)?.[1] ?? '';
+  const every = p === '60' ? 'every minute' : p === '900' ? 'every 15 minutes' : p === '3600' ? 'every hour' : '';
+  return `pack variable PULSE_HB_PERIOD_S set to ${p} s on this group${every ? ` (one heartbeat ${every})` : ''}`;
 }
 
 const laneStepIds = (lane: Lane, steps: readonly Step[]) => {

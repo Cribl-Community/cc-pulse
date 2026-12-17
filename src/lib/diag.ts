@@ -12,7 +12,7 @@ import { normalizeSettings, effectiveRollup, type AppSettings } from './settings
 import { PACK_ID, PACK_VERSION, ROUTE_ID, savedStatusOf, type SearchDeployment } from './deploy';
 import { LOOKUP_IDS } from './backup';
 import { installedLoad } from './cadence';
-import { latestRollupOk, readsRollup, snapshotJobOf } from './snapshot';
+import { latestRollupOk, readsRollup, ROLLUP_SUFFIXES, snapshotJobOf } from './snapshot';
 import { utcMinute } from './rollup';
 import { OUTDATED_STATUSES } from './outdated';
 import type { DriftRow } from './drift';
@@ -500,7 +500,7 @@ export async function buildDiag(opts: DiagOptions = {}): Promise<DiagResult> {
   let hide = (t: string) => t;
   if (hideNames) {
     const names = new Set<string>();
-    const keep = new Set<string>([...groups, ...STATE_WORDS, settings.dataset, `${settings.dataset}_5m`]);
+    const keep = new Set<string>([...groups, ...STATE_WORDS, settings.dataset, ...ROLLUP_SUFFIXES.map((x) => `${settings.dataset}${x}`)]);
     for (const x of stateRows) {
       for (const k of ['asset', 'host', 'hostname', 'sender', 'src_host', 'source_host']) if (x[k]) names.add(str(x[k]));
       keep.add(str(x.input)); keep.add(str(x.input).split(':').slice(1).join(':')); keep.add(str(x.worker_group));
@@ -559,7 +559,7 @@ function summaryMd(a: {
     `| Pulse running | ${APP_VERSION} (${APP_ID}) |`,
     `| Search deployed by | ${m ? `Pulse ${m.app}${m.at ? ` on ${m.at.slice(0, 16).replace('T', ' ')} UTC` : ''}, load ${m.load}` : 'no deployments/search record'} |`,
     `| Cribl | ${a.criblVersion || 'unknown'} |`,
-    `| Search load | settings: ${a.settings.searchLoad}; installed: ${a.installed ?? 'unknown'} |`,
+    `| Refresh period | settings: ${a.settings.searchLoad}; installed: ${a.installed ?? 'unknown'} |`,
     `| Watched groups | ${cell(groupLine)}${a.allGroups > a.groups.length ? ` (the first ${a.groups.length} of ${a.allGroups}; the others were not read)` : ''} |`,
     `| Bundled pack | ${PACK_ID} ${PACK_VERSION} |`,
     `| Host | ${a.mode} |`,

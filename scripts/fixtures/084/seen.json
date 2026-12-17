@@ -1,0 +1,171 @@
+{
+ "nowS": 1797500000,
+ "why": {
+  "g1|fw-01": "in the snapshot and in _seen (two runs): the snapshot row, unchanged",
+  "g1|fw-02": "in the snapshot (missing) and in _seen: the snapshot row, unchanged",
+  "g1|fw-07": "Once a day: the roll call snapshot already lists it not_seen: the snapshot row, no duplicate",
+  "g1|fw-03": "only in _seen, two runs: not_seen, min first_seen, max last_seen (6 days), silent_min 8640",
+  "g1|fw-04": "only in _seen, silent 31 days: forgotten, not in the output",
+  "g1|fw-05": "only in _seen, silent 30 days minus 60 s: still known, not_seen",
+  "g2|fw-01": "same asset name in another worker group: its own sender, not_seen"
+ },
+ "snapshot": [
+  {
+   "worker_group": "g1",
+   "input": "syslog:in",
+   "asset": "fw-01",
+   "state": "ok",
+   "raw_state": "ok",
+   "last_seen": 1797499880,
+   "silent_min": 1,
+   "events": 40
+  },
+  {
+   "worker_group": "g1",
+   "input": "syslog:in",
+   "asset": "fw-02",
+   "state": "missing",
+   "raw_state": "missing",
+   "last_seen": 1797496400,
+   "silent_min": 59,
+   "events": 3
+  },
+  {
+   "worker_group": "g1",
+   "input": "syslog:in",
+   "asset": "fw-07",
+   "state": "not_seen",
+   "raw_state": "not_seen",
+   "last_seen": 1797327200,
+   "silent_min": 2880,
+   "events": 0
+  }
+ ],
+ "seen": [
+  {
+   "worker_group": "g1",
+   "input": "syslog:in",
+   "asset": "fw-01",
+   "first_seen": 1795772000,
+   "last_seen": 1797413600
+  },
+  {
+   "worker_group": "g1",
+   "input": "syslog:in",
+   "asset": "fw-01",
+   "first_seen": 1795858400,
+   "last_seen": 1797327200
+  },
+  {
+   "worker_group": "g1",
+   "input": "syslog:in",
+   "asset": "fw-02",
+   "first_seen": 1796636000,
+   "last_seen": 1797492800
+  },
+  {
+   "worker_group": "g1",
+   "input": "syslog:in",
+   "asset": "fw-03",
+   "first_seen": 1795340000,
+   "last_seen": 1796981600
+  },
+  {
+   "worker_group": "g1",
+   "input": "syslog:in",
+   "asset": "fw-03",
+   "first_seen": 1795426400,
+   "last_seen": 1796895200
+  },
+  {
+   "worker_group": "g1",
+   "input": "syslog:in",
+   "asset": "fw-04",
+   "first_seen": 1794044000,
+   "last_seen": 1794821600
+  },
+  {
+   "worker_group": "g1",
+   "input": "syslog:in",
+   "asset": "fw-05",
+   "first_seen": 1794476000,
+   "last_seen": 1794908060
+  },
+  {
+   "worker_group": "g2",
+   "input": "syslog:in",
+   "asset": "fw-01",
+   "first_seen": 1797240800,
+   "last_seen": 1797240800
+  },
+  {
+   "worker_group": "g1",
+   "input": "syslog:in",
+   "asset": "fw-07",
+   "first_seen": 1796722400,
+   "last_seen": 1797327200
+  }
+ ],
+ "expected": [
+  {
+   "worker_group": "g1",
+   "input": "syslog:in",
+   "asset": "fw-01",
+   "state": "ok",
+   "raw_state": "ok",
+   "last_seen": 1797499880,
+   "silent_min": 1,
+   "events": 40
+  },
+  {
+   "worker_group": "g1",
+   "input": "syslog:in",
+   "asset": "fw-02",
+   "state": "missing",
+   "raw_state": "missing",
+   "last_seen": 1797496400,
+   "silent_min": 59,
+   "events": 3
+  },
+  {
+   "worker_group": "g1",
+   "input": "syslog:in",
+   "asset": "fw-07",
+   "state": "not_seen",
+   "raw_state": "not_seen",
+   "last_seen": 1797327200,
+   "silent_min": 2880,
+   "events": 0
+  },
+  {
+   "worker_group": "g1",
+   "input": "syslog:in",
+   "asset": "fw-03",
+   "state": "not_seen",
+   "raw_state": "not_seen",
+   "first_seen": 1795340000,
+   "last_seen": 1796981600,
+   "silent_min": 8640
+  },
+  {
+   "worker_group": "g1",
+   "input": "syslog:in",
+   "asset": "fw-05",
+   "state": "not_seen",
+   "raw_state": "not_seen",
+   "first_seen": 1794476000,
+   "last_seen": 1794908060,
+   "silent_min": 43199
+  },
+  {
+   "worker_group": "g2",
+   "input": "syslog:in",
+   "asset": "fw-01",
+   "state": "not_seen",
+   "raw_state": "not_seen",
+   "first_seen": 1797240800,
+   "last_seen": 1797240800,
+   "silent_min": 4320
+  }
+ ]
+}

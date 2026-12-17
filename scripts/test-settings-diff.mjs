@@ -29,14 +29,14 @@ assert.equal(pendingChanges(null, B), null);
 assert.equal(pendingChanges(undefined, B), null);
 assert.equal(pendingChanges({ objects: [] }, B), null);
 
-// Search load.
+// Refresh period.
 let r = one(pendingChanges(man(B), { ...B, searchLoad: 'daily' }));
-assert.deepEqual(r, { area: 'Search load', label: 'Search load', now: 'Every 5 minutes (experimental)', after: 'Economy · once a day' });
-assert.equal(pendingPhrase(r), 'Search load Every 5 minutes (experimental) → Economy · once a day');
-assert.equal(one(pendingChanges(B, { ...B, searchLoad: 'daily' })).after, 'Economy · once a day');
+assert.deepEqual(r, { area: 'Refresh period', label: 'Refresh period', now: 'Every 5 minutes (experimental)', after: 'Once a day' });
+assert.equal(pendingPhrase(r), 'Refresh period Every 5 minutes (experimental) → Once a day');
+assert.equal(one(pendingChanges(B, { ...B, searchLoad: 'daily' })).after, 'Once a day');
 // Spec 046: the standard → fast switch.
 r = one(pendingChanges(man(B), { ...B, searchLoad: 'fast' }));
-assert.deepEqual(r, { area: 'Search load', label: 'Search load', now: 'Every 5 minutes (experimental)', after: 'Every 15 minutes' });
+assert.deepEqual(r, { area: 'Refresh period', label: 'Refresh period', now: 'Every 5 minutes (experimental)', after: 'Every 15 minutes' });
 
 // Roll call: 06:00 UTC → 07:00 Europe/Paris.
 r = one(pendingChanges(man(B), { ...B, rollCall: { hour: 7, tz: 'Europe/Paris', allClear: false } }));
@@ -87,10 +87,10 @@ assert.deepEqual(pendingChanges({ settings: { notify: { targets: ['system_notifi
 // The Alerts line: first three, then +N more.
 const many = pendingChanges(man(B), { ...B, searchLoad: 'daily', dataset: 'd2', notify: { ...B.notify, routes: [r2] }, learning: { ...B.learning, K: 4, MIN_GAP: 60 } });
 assert.equal(many.length, 5);
-assert.equal(pendingLine(many), '5 changes not deployed yet: Search load Every 5 minutes (experimental) → Economy · once a day, route r2 added, Dataset pulse_metrics → d2, +2 more');
-assert.equal(pendingLine(many.slice(0, 2)), '2 changes not deployed yet: Search load Every 5 minutes (experimental) → Economy · once a day, route r2 added');
-assert.equal(pendingLine(many.slice(0, 1)), '1 change not deployed yet: Search load Every 5 minutes (experimental) → Economy · once a day');
-assert.equal(pendingList(many.slice(0, 4)), 'Search load Every 5 minutes (experimental) → Economy · once a day, route r2 added, Dataset pulse_metrics → d2, +1 more');
+assert.equal(pendingLine(many), '5 changes not deployed yet: Refresh period Every 5 minutes (experimental) → Once a day, route r2 added, Dataset pulse_metrics → d2, +2 more');
+assert.equal(pendingLine(many.slice(0, 2)), '2 changes not deployed yet: Refresh period Every 5 minutes (experimental) → Once a day, route r2 added');
+assert.equal(pendingLine(many.slice(0, 1)), '1 change not deployed yet: Refresh period Every 5 minutes (experimental) → Once a day');
+assert.equal(pendingList(many.slice(0, 4)), 'Refresh period Every 5 minutes (experimental) → Once a day, route r2 added, Dataset pulse_metrics → d2, +1 more');
 
 // The Alerts tab wires the three states, with Capra only and no browser storage.
 const alerts = readFileSync(join(root, 'src/pages/Alerts.tsx'), 'utf8');

@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { findPlaywright } from './lib/find-playwright.mjs';
-import { previousStep, toDeploy, toSearch } from './lib/setup-views.mjs';
+import { isProbeRead, LISTEN_KV, toDeploy, toSearch, toStream } from './guide-walk.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const setupSrc = readFileSync(join(root, 'src/pages/Setup.tsx'), 'utf8');
@@ -119,13 +119,13 @@ await build({
 const LEARN = { K: 3, MIN_GAP: 300, MAX_GAP: 14400, LEARN_MIN: 10, LOOKBACK: '-24h', GRACE_S: 0, LAG_MAX: 900, FUTURE_S: 300, VOL_MIN: 0.3, SRC_MIN: 3, SRC_PCT: 0.5 };
 const DS = 'pulse_metrics_pq';
 const DEST = 'pulse_lake_pq';
-const rec = (group) => ({ group, inputs: ['syslog:a'], filter: '', at: '2026-11-01T00:00:00Z', pack: '1.4.0', dataset: DS, destination: DEST });
+const rec = (group) => ({ group, inputs: ['syslog:a'], filter: '', at: '2026-11-01T00:00:00Z', pack: '1.5.0', dataset: DS, destination: DEST });
 const fixture = {
   calls: [],
   groups: [{ id: 'prod-us', workerCount: 2 }, { id: 'dmz', workerCount: 2 }],
   packs: { 'prod-us': [], dmz: [] },
   inputs: { 'prod-us': [{ id: 'a', type: 'syslog' }], dmz: [{ id: 'a', type: 'syslog' }] },
-  kv: { 'deployments/prod-us': rec('prod-us'), 'deployments/dmz': rec('dmz') },
+  kv: { 'deployments/prod-us': rec('prod-us'), 'deployments/dmz': rec('dmz'), ...LISTEN_KV },
 };
 const pulse = {
   settings: {
@@ -170,7 +170,7 @@ try {
   await row('prod-us').getByRole('checkbox').waitFor({ timeout: 15000 });
   await tick('prod-us');
   await tick('dmz');
-  // Spec 068 D3: nothing is deployed, so Setup is the guide: groups on step 1, Deploy everything on step 3.
+  // Spec 068 D3 / 080 D6: nothing is deployed, so Setup is the guide: groups on step 1, Deploy everything on step 5.
   await toDeploy(page);
   const deploy = page.getByRole('button', { name: 'Deploy everything', exact: true });
   ok(await deploy.isEnabled(), 'Deploy everything is enabled for two valid groups and Search');
@@ -189,7 +189,8 @@ try {
   await dialog.waitFor({ state: 'hidden', timeout: 5000 });
   ok((await calls()).length === 0, 'Cancel does not call runAll, retryLane, or skipLane');
   ok(await page.evaluate(() => globalThis.__REFRESH) === 0, 'Cancel does not call refresh');
-  ok((await page.evaluate(() => globalThis.__WRITES)).length === 0, 'Cancel performs no POST, PUT, PATCH, or DELETE');
+  // The Listen step's probe is a search job (a read, POST /search/jobs); it is not a write.
+  ok((await page.evaluate(() => globalThis.__WRITES)).filter((w) => !isProbeRead(w)).length === 0, 'Cancel performs no POST, PUT, PATCH, or DELETE');
   const apiFns = await page.evaluate(() => globalThis.__API.calls.map((c) => c[0]));
   for (const banned of ['kvPut', 'commitGroup', 'deployGroup', 'runSearch'])
     ok(!apiFns.includes(banned), `Cancel does not call ${banned}`);
@@ -210,7 +211,8 @@ try {
   // Spec 062 D3: the run log (app KV runs/last, Pulse's own record) is the one write outside the plan's steps.
   const writes = await page.evaluate(() => globalThis.__WRITES);
   const runLogPut = (w) => /^PUT \S*\/kvstore\/runs\/(last|prev)$/.test(w);
-  ok(writes.filter((w) => !runLogPut(w)).length === 0, `the confirmed run is the plan, not a write outside it (${writes.filter((w) => !runLogPut(w)).join(', ') || 'none'})`);
+  const outside = writes.filter((w) => !runLogPut(w) && !isProbeRead(w));
+  ok(outside.length === 0, `the confirmed run is the plan, not a write outside it (${outside.join(', ') || 'none'})`);
   ok(writes.some((w) => /\/kvstore\/runs\/last$/.test(w)), 'the run is kept in app KV runs/last');
 
   // Spec 065: Deploy opens the live run view; once the run ends it says how it went (prod-us failed here).
@@ -218,10 +220,10 @@ try {
   ok(/The deploy failed at|Deploying|Do not close this tab yet/.test(runText), `Deploy opens the run view (${runText.slice(0, 120).replace(/\n/g, ' | ')})`);
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await dialog.waitFor({ state: 'hidden', timeout: 5000 });
-  // The guide: Search (step 2) shows the Search block, Stream (step 1) the group cells.
+  // The guide: Search (step 4) shows the Search block, Stream (step 1) the group cells.
   await toSearch(page);
   const search = (await page.locator('body').innerText()).split('Previous')[0];
-  await previousStep(page, 'stream');
+  await toStream(page);
   const prod = await row('prod-us').innerText();
   const dmz = await row('dmz').innerText();
   ok(prod.includes('failed') && !/\bdone\b/.test(prod), `prod-us cell stays failed (${prod.replace(/\n/g, ' | ')})`);

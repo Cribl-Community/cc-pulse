@@ -26,13 +26,13 @@ t('maxAgeS 90000: 24h use', v(24 * 3600, 90000) === 'use');
 t('maxAgeS 90000: 26h stale', v(26 * 3600, 90000) === 'stale');
 t('default 900: 800 use, 1000 stale', v(800) === 'use' && v(1000) === 'stale');
 
-// R1: the real pulse_roll_call query (it carries the previous roll call forward from $vt_results) is a usable snapshot.
+// R1: the real pulse_roll_call query is a usable snapshot. Spec 084 D11: it reads the known senders from `<ds>_seen`.
 execFileSync(join(root, 'node_modules/.bin/esbuild'), [join(root, 'src/lib/kql.ts'), '--bundle', '--format=esm', '--platform=neutral', `--outfile=${join(tmp, 'k.mjs')}`, '--log-level=error'], { stdio: 'pipe' });
 const K = await import(join(tmp, 'k.mjs'));
 const settings = { dataset: 'd', learning: { LOOKBACK: '-24h', GRACE_S: 0, MIN_GAP: 60, K: 4, MAX_GAP: 3600, LEARN_MIN: 30, FUTURE_S: 60, LAG_MAX: 600, VOL_MIN: 0.3 },
   notify: {}, rollup: 'auto', searchLoad: 'daily', rollCall: { hour: 6, tz: 'UTC', allClear: false } };
 const rc = K.savedSearches(settings).find((x) => x.id === 'pulse_roll_call');
-t('roll call query reads $vt_results (the carry-forward)', !!rc && rc.query.includes('dataset="$vt_results"'));
+t('roll call query reads d_seen (the known senders)', !!rc && rc.query.includes('dataset="d_seen"') && !rc.query.includes('dataset="$vt_results"'));
 const rcVerdict = (q, age = 24 * 3600, dataset = 'd') => {
   const r = S.snapshotVerdict({ saved: { query: q, schedule: { enabled: true } }, dataset, rows: [{ computed_at: 1_000_000 }], nowS: 1_000_000 + age, maxAgeS: 90000 });
   return r.use ? 'use' : r.reason;

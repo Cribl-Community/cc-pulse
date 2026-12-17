@@ -27,8 +27,8 @@ ok(!/Settings → Deploy/.test(firstRun.split('\n')[0] ?? firstRun.slice(0, 200)
 ok(/Settings → Setup/.test(firstRun), 'First run points at Settings → Setup');
 
 // The Alerts plan is no longer on the Alerts tab. Schedules change only when Setup deploys.
-const searchLoad = readme.split('\n').find((l) => l.startsWith('**Search load**')) ?? '';
-ok(searchLoad.length > 0, 'README has the Search load paragraph');
+const searchLoad = readme.split('\n').find((l) => l.startsWith('**Refresh period**')) ?? '';
+ok(searchLoad.length > 0, 'README has the Refresh period paragraph');
 ok(/deploy from Setup/i.test(searchLoad), 'Search load says a load change applies when you deploy from Setup');
 ok(/writes nothing/i.test(searchLoad), 'Search load still says a pick writes nothing until that deploy');
 ok(/disabled, never deleted/.test(searchLoad), 'unused searches stay disabled, never deleted');

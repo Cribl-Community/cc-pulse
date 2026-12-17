@@ -49,14 +49,58 @@ Delivery is confirmed against the alert search's own results. The writer compare
 
 Delivery is at least once, so a receiver may get the same event twice. Use `incident_id` and `event` to dedupe.
 
+## Alert rules by criticality
+
+Every sender belongs to one of four classes, P1 to P4 (P1 is the most critical). Each class has its own rules, set in **Settings → Alerts → Alert rules by criticality**:
+
+| Class | Alert | Wait before alerting | Quiet period | Remind every |
+|---|---|---|---|---|
+| P1 | on or off | 0 to 6 days | minutes, 0 = off | hours, 0 = off |
+| P2 | on or off | 0 to 6 days | minutes, 0 = off | hours, 0 = off |
+| P3 | on or off | 0 to 6 days | minutes, 0 = off | hours, 0 = off |
+| P4 (and unclassified) | on or off | 0 to 6 days | minutes, 0 = off | hours, 0 = off |
+
+- **Alert** off: the class never opens an incident. The Senders board shows *Not alerted* for its senders.
+- **Wait before alerting** is how long a sender stays past its tolerance before Pulse opens the incident. A wait of 24 hours or more is a *long wait*: the board shows *Alerts after N d*, and the alert is sent by the long silence search (below). Waits between 23 and 24 hours are refused, because a sender could leave the scan before it opens.
+- **Quiet period** and **Remind every** work as described in [Reminders and quiet periods](#reminders-and-quiet-periods), for each class.
+- **Unclassified senders are P4.** A sender with no criticality gets the P4 rules, and its messages say P4.
+- A sender silent for more than 7 days leaves the scan. Long silence is checked hourly over a 7-day horizon, so the longest wait is 6 days.
+- **Where alerts go** is set in Routing, not here. See [Alert routing](routing.md).
+
+**Long silence** (`pulse_alert_long_silence`) is a separate saved search for classes with a long wait. It runs hourly, reads the last 7 days of the 5-minute rollup, and sends `opened`, `reminder` and `back` events only. It is installed while some class has a long wait.
+
+**source_down** is unchanged: a whole Cribl source going silent alerts whatever the class of its senders.
+
 ## Reminders and quiet periods
 
-- **Remind every (hours)** sends a `reminder` every that many hours for an open incident. 0 turns reminders off.
-- **Quiet period per sender (minutes)** stops a flapping sender from alerting on every flap. After a sender's `opened` is sent, a new incident for the same sender within that many minutes is written as `held` and not sent. When the quiet period is up and the sender is still missing, Pulse sends that incident's `opened`. Only `opened` starts a quiet period: `resolved`, `expired` and `reminder` events are always sent.
+- **Remind every (hours)** sends a `reminder` every that many hours for an open incident of that class. 0 turns reminders off.
+- **Quiet period per sender (minutes)** stops a flapping sender from alerting on every flap. After a sender's `opened` is sent, a new incident for the same sender within that many minutes of its class is written as `held` and not sent. When the quiet period is up and the sender is still missing, Pulse sends that incident's `opened`. Only `opened` starts a quiet period: `resolved`, `expired` and `reminder` events are always sent.
 
-The quiet period applies to sender incidents only, and it is checked once per Search load cycle. *Economy · once a day* has no incident ledger, so the setting does nothing there.
+The quiet period applies to sender incidents only, and it is checked once per refresh period cycle. *Once a day* has no incident ledger, so the setting does nothing there.
+
+## Once a day: a daily brief, not alerts
+
+*Once a day* sends no incident alerts. It sends one **daily brief of missing senders** instead. The brief and an alert are different things:
+
+| | Incident alert (every other refresh period) | Daily brief (Once a day) |
+|---|---|---|
+| What it is | One incident per sender or Cribl source, followed over time | One snapshot of the whole fleet, once a day |
+| When it is sent | When a sender stays silent past its class's wait: about 30 minutes on Every 15 minutes, about 2 hours on Every hour | Once a day, sent by the first hourly `pulse_roll_call_notify` run after the roll call (15 minutes past it). Skipped when no sender is missing, unless all-clear is on |
+| What it says | `opened`, `reminder`, then `resolved` or `expired`, with an `incident_id` ([payload](alert-payload.md)) | `Pulse roll call: 412 of 420 seen today, 8 not seen: fw-paris-01, dc-lyon-03, …`, with no result rows attached. The email subject is *Pulse daily brief: missing senders* |
+| Who counts as missing | A sender silent past its class's wait | A known sender (seen in the last 30 days) with no heartbeat in the last 24 hours. Maintenance windows, mutes and acks still apply |
+| State | Kept in the ledgers: each event is sent once, reminders repeat, the incident closes when the sender is back | None. Nothing is opened, reminded or resolved. A sender that came back is simply not listed the next day |
+| Class rules | Wait, Remind every and quiet period per criticality | None |
+| PagerDuty | An incident that opens and auto-resolves | A plain message that nothing resolves |
+
+What this means in practice:
+
+- A sender that goes silent just after the brief is reported in the next one, up to about a day later.
+- A sender that was down for a few hours and came back before the brief counts as seen today. The brief never reports that outage.
+- The brief goes to the same targets as incident alerts, one notification per target.
+
+Use the daily brief to review, each morning, which senders went quiet. To catch outages as they happen, use Every hour or Every 15 minutes.
 
 ## Pausing and resuming
 
-- **Pausing alerting** (switching to Economy): open incidents are paused. No resolved notification is sent while in Economy.
-- **Resuming alerting** (switching to Every 15 minutes, Every hour, or Every 5 minutes): senders missing now and seen in the last 24 hours are alerted once. Incidents that were still open before Economy resolve or expire.
+- **Pausing alerting** (switching to Once a day): open incidents are paused. No resolved notification is sent while on Once a day.
+- **Resuming alerting** (switching to Every 15 minutes, Every hour, or Every 5 minutes): senders missing now and seen in the last 24 hours are alerted once. Incidents that were still open before Once a day resolve or expire.

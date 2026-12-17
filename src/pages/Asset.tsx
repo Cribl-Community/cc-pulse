@@ -6,6 +6,13 @@ import { AssetInfoDrawer } from '../components/AssetInfoDrawer';
 import { useSnapshotGap } from '../components/useSnapshotGap';
 import { useHistoryOnOpen } from '../components/useHistoryOnOpen';
 import { ActivityChart } from '../components/charts';
+import { normalizeLoad, senderPeriod } from '../lib/cadence';
+
+/** Spec 083 D5: the volume caption for a sender counted on a coarser heartbeat period (hb_period_s 900 or 3600).
+ *  T3 (d): the period is the sender's own (senderPeriod: its rows' slot_s, else its group's). */
+function countedEvery(period: number): string {
+  return period === 900 ? ' · counted every 15 minutes' : period === 3600 ? ' · counted every hour' : '';
+}
 import { CritTag, Metric, Page, Section, SignalTag, ActivitySpark, StateTag, assetPath, groupPath, srcName } from '../components/ui';
 import { ackOverride, setOverride } from '../lib/deploy';
 import { healthOf } from '../lib/history';
@@ -26,7 +33,7 @@ const WINDOWS = { '6': { span: 300, bins: 72 }, '24': { span: 600, bins: 144 } }
 export function Asset() {
   const { scope } = useTimeScope(), phrase = rangePhrase(scope);
   useScopeUrlOnMount();
-  useHistoryOnOpen(); // Economy: the Available metric and the activity sparks need the history (spec 033 §5)
+  useHistoryOnOpen(); // Once a day: the Available metric and the activity sparks need the history (spec 033 §5)
   const { sender: asset = '' } = useParams(); // route /senders/:sender (spec 045); the data field stays `asset`
   const [params] = useSearchParams();
   const nav = useNavigate();
@@ -107,7 +114,7 @@ export function Asset() {
         <div className="row"><Copilot size="sm" /><Text>{why.headline}</Text></div>
       </Section>
 
-      <Section span={8} incomplete={!!truncated?.activity} title="Activity" description={`events per ${span / 60} min · shaded = silence (red when longer than the tolerance)`}
+      <Section span={8} incomplete={!!truncated?.activity} title="Activity" description={`events per ${span / 60} min · shaded = silence (red when longer than the tolerance)${countedEvery(senderPeriod(e.slot_s, normalizeLoad(settings.searchLoad), settings.accuracy?.[e.group]))}`}
         action={<ToggleButtonGroup size="sm" aria-label="Window" disallowEmptySelection selectedKeys={new Set([win])} onSelectionChange={(k) => setWin([...k][0] as '6' | '24')}
           items={['6', '24'].map((k) => ({ key: k, text: `${k} h` }))} />} loading={!series}>
         {series && !series.some((v) => v > 0) && <span className="muted no-events">{noEventsText(e.silent_s)}</span>}

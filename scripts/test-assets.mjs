@@ -77,6 +77,21 @@ rmSync(libOut, { force: true });
   ok(eq(names('owner=none'), ['lonely-05']), 'owner=none → assets with neither team nor contact');
   ok(eq(names('owner=bob'), ['web-03']), 'owner=<contact> → that owner');
   ok(eq(names('crit=1'), ['fw-01']) && eq(names('crit=none'), ['app-04', 'lonely-05', 'web-03']), 'crit=1 and crit=none (not classified)');
+  // Spec 079 D3: an unclassified sender is P4 (critOf), so crit=4 finds it too; crit=none still does.
+  ok(eq(names('crit=4'), ['app-04', 'lonely-05', 'web-03']), 'crit=4 includes unclassified senders (D3: unclassified is P4)');
+  {
+    const inv4 = { ...inventory, 'lonely-05': { criticality: 4 }, 'web-03': { criticality: '9' } };
+    const r4 = L.assetRows(fleet, inv4);
+    const n4 = (qs) => L.filterAssets(r4, L.parseFilters(qs), inv4).map((r) => r.asset).sort();
+    ok(eq(n4('crit=4'), ['app-04', 'lonely-05', 'web-03']) && eq(n4('crit=none'), ['app-04', 'web-03']),
+      'crit=4: a set P4, an out-of-range "9" and an unset sender; crit=none: only the unclassified ones');
+    ok(L.optionValues(r4, inv4, 'crit').none === true && eq(L.optionValues(r4, inv4, 'crit').values, ['1', '2', '4']), 'optionValues(crit): "Not classified" still offered');
+  }
+  {
+    const fl = [ent('a-p3', 'tcp:in_tcp', 'ok'), ent('b-none', 'tcp:in_tcp', 'ok'), ent('c-p4', 'tcp:in_tcp', 'ok')];
+    const inv = { 'a-p3': { criticality: 3 }, 'c-p4': { criticality: 4 } };
+    ok(eq(L.assetRows(fl, inv).map((r) => r.asset), ['a-p3', 'b-none', 'c-p4']), 'assetRows: an unclassified sender ranks as P4 (after a P3, tied with a P4 by name)');
+  }
   ok(eq(names('cluster=web-ha'), ['web-03']) && eq(names('cluster=db-ha'), ['db-02']), 'cluster: from the inventory or the heartbeat');
   ok(eq(names('source=in_tcp'), ['fw-01', 'lonely-05']), 'source matches any of the asset\'s sources');
   ok(eq(names('identity=ip'), ['db-02']) && eq(names('identity=field:hostname'), ['app-04']), 'identity matches the key_src rule');

@@ -2,6 +2,10 @@
 * { margin: 0; padding: 0; box-sizing: border-box; }
 /* Depth: a tinted page under elevated cards (spec 004). Shadows come from Capra's low/medium tokens. */
 .shell { display: grid; grid-template-columns: auto 1fr; min-height: 100vh; }
+/* The nav stays one viewport high and sticks while the page scrolls, so its footer (Settings, Documentation) stays in
+   view on a long page instead of sitting at the bottom of it. */
+.shell-nav { position: sticky; top: 0; align-self: start; height: 100vh; display: flex; flex-direction: column; overflow-y: auto; }
+.shell-nav > * { flex: 1 1 auto; min-height: 0; }
 /* App identity: the Pulse mark + name at the top of the nav. The mark is a brand asset (fixed Cribl teals), not themed. */
 .nav-brand { display: flex; align-items: center; gap: token('spacing.sm'); padding: token('spacing.md') token('spacing.md') token('spacing.sm'); }
 .nav-brand-mark { width: 28px; height: 28px; flex: none; }
@@ -74,6 +78,7 @@
 
 .ai-ico { width: 34px; height: 34px; border-radius: token('radius.md'); display: grid; place-items: center; background: token('color.background.agent.solid.default'); color: token('color.foreground.accent.contrast'); }
 .ask { display: flex; flex-direction: column; gap: token('spacing.md'); padding: token('spacing.lg'); border-radius: token('radius.lg'); background: token('color.background.panel.solid'); border: 1px solid token('color.border.neutral.subtle'); box-shadow: token('shadow.low.down'); }
+.ask-hero { display: flex; align-items: center; flex-wrap: wrap; gap: token('spacing.sm'); }
 .insight { display: flex; flex-direction: column; gap: 2px; }
 
 /* Tile wall: every asset is a tile (B) */
@@ -220,6 +225,7 @@
 .page-band { position: sticky; top: 0; z-index: 3; background: token('color.background.neutral.subtle'); }
 .page-band .title { min-width: 0; }
 .page-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.page-title-row { display: flex; align-items: center; gap: token('spacing.sm'); min-width: 0; }
 .page-desc { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 72ch; }
 .page-actions { display: flex; align-items: center; gap: token('spacing.md'); white-space: nowrap; }
 .page-updated { display: inline-flex; align-items: center; gap: token('spacing.xs'); }
@@ -276,10 +282,22 @@
 .before-deploy-tile { display: flex; flex-direction: column; gap: token('spacing.sm'); padding: token('spacing.md'); border: 1px solid token('color.border.neutral.default'); border-radius: 8px; min-width: 0; }
 .before-deploy-warn { background: token('color.background.warning.subtle'); }
 /* Spec 068: the first-run guide (Capra Stepper) and its Previous / Skip / Next footer. */
-.setup-stepper { min-width: 0; }
+/* The Stepper's steps do not shrink (5 × ~210 px). Its list clips them (overflow-x: clip), but Chrome still counts the
+   clipped steps in the document's width, so on a narrow frame the whole page scrolls sideways and the last step's
+   Deploy button sits off the right edge. contain: paint keeps them out of the page width; overflow-x scrolls the strip. */
+.setup-stepper { min-width: 0; overflow-x: auto; contain: paint; }
 .setup-guide-nav { display: flex; align-items: center; justify-content: space-between; gap: token('spacing.sm'); }
+/* Spec 080 D6: the Listen step's window bar (tokens only, so light and dark both work). */
+.setup-listen-bar { display: flex; align-items: center; flex-wrap: wrap; gap: token('spacing.sm'); }
+.setup-listen-bar .sp { flex: 1; }
+.setup-listen-progress { width: 100%; max-width: 520px; height: 6px; border-radius: 3px; overflow: hidden; background: token('color.background.neutral.subtle'); }
+.setup-listen-progress > i { display: block; height: 100%; background: token('color.background.info.solid.default'); }
 .setup-summary-bar { display: flex; flex-direction: column; gap: token('spacing.xs'); min-width: 0; }
-.setup-summary-row { display: flex; align-items: center; gap: token('spacing.sm'); min-width: 0; }
+/* On a narrow frame the buttons wrap under the summary (right-aligned) instead of running off the right edge; the
+   summary stays on one line and ellipsizes. */
+.setup-summary-row { display: flex; align-items: center; flex-wrap: wrap; gap: token('spacing.sm'); min-width: 0; }
+.setup-summary-row > .nowrap { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.setup-summary-row > .row { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
 /* Sources to watch: All/Pick and the count share one line. Deploy actions wrap between tags. */
 .setup-sources-cell { display: flex; align-items: center; flex-wrap: nowrap; white-space: nowrap; gap: token('spacing.sm'); }
 .setup-sources-cell > * { flex: none; }

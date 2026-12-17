@@ -34,7 +34,7 @@ function searchLoadLabel(load: AppSettings['searchLoad']): string {
   return LOAD_ITEMS.find((i) => i.id === load)?.label ?? loadLabel(load);
 }
 
-/** Cribl Search alerts on Setup → Search: compact card (the search load and the channels are edited right below it). */
+/** Cribl Search alerts on Setup → Search: compact card (the refresh period and the channels are edited right below it). */
 export function SetupAlerts({ settings, enabled, onEnabled, phase: lanePhase, info, onBackups, onDiagnostics, failure, onDetails }: Props) {
   // Spec 062 D1: a failed lane with a known step reads `failed at "<step>": <message> — details` (a link to the run view).
   const failedAt = lanePhase === 'failed' && failure && onDetails ? failure : undefined;
@@ -65,7 +65,7 @@ export function SetupAlerts({ settings, enabled, onEnabled, phase: lanePhase, in
       <div className="setup-alerts-line2">
         <Text>{`Reads ${settings.dataset} \u00b7 Notify ${notifyLine(settings)}`}</Text>
         {info ? <><Text>{' \u00b7 '}</Text><Text>{`${info.saved} saved searches \u00b7 ${info.lookups} lookups`}</Text></> : null}
-        <Text>{` \u00b7 Search load: ${searchLoadLabel(settings.searchLoad)}`}</Text>
+        <Text>{` \u00b7 Refresh period: ${searchLoadLabel(settings.searchLoad)}`}</Text>
         {info?.deployedBy ? <Text>{` \u00b7 ${deployedLine(info.deployedBy, info.deployedAt)}`}</Text> : null}
       </div>
     </Section>

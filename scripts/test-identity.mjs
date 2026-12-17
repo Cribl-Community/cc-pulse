@@ -1,4 +1,5 @@
-// Parity test: the pack's Code function (pulse_heartbeat) and src/lib/identity.ts must resolve every fixture alike.
+// Parity test: the pack's Code functions (pulse_heartbeat, pulse_keyprobe) and src/lib/identity.ts must resolve every
+// fixture alike.
 // Run: node scripts/test-identity.mjs   (bundles identity.ts with esbuild into a temp file, no other deps)
 import { readdirSync, readFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,6 +11,8 @@ import YAML from 'yaml';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const conf = YAML.parse(readFileSync(join(root, 'bundle/stream-pack/default/pipelines/pulse_heartbeat/conf.yml'), 'utf8'));
 const code = conf.functions.find((f) => f.id === 'code').conf.code;
+const probeConf = YAML.parse(readFileSync(join(root, 'bundle/stream-pack/default/pipelines/pulse_keyprobe/conf.yml'), 'utf8'));
+const probeCode = probeConf.functions.find((f) => f.id === 'code').conf.code;
 const vars = YAML.parse(readFileSync(join(root, 'bundle/stream-pack/default/vars.yml'), 'utf8'));
 const tmp = mkdtempSync(join(tmpdir(), 'pulse-id-'));
 execFileSync(join(root, 'node_modules/.bin/esbuild'), [join(root, 'src/lib/identity.ts'), '--bundle', '--format=esm', `--outfile=${join(tmp, 'identity.mjs')}`], { stdio: 'pipe' });
@@ -32,6 +35,11 @@ const F = [
   [{ _raw: '{"device":{"id":"sensor-9"}}', __inputId: 'http:in_iot:cribl' }, { in_iot: 'json:device.id' }, 'sensor-9', 'json:device.id'],
   [{ _raw: 'id=abc node=n-17 x', host: 'relay-1', __inputId: 'tcp:in_relay' }, { 'tcp:in_relay': 'regex:node=(\\S+) | host' }, 'n-17', 'regex:node=(\\S+) | host'],
   [{ host: 'relay-1', __inputId: 'tcp:in_one' }, { 'tcp:in_one': 'none' }, '(source)', 'none'],
+  // spec 080 D5: the ip rule trims first, keeps a bare IPv6 whole, strips a port after a dotted quad
+  [{ _raw: 'x', __inputId: 'tcp:ip1', __srcIpPort: ' 10.40.12.9:50407 ' }, { 'tcp:ip1': 'ip' }, '10.40.12.9', 'ip'],
+  [{ _raw: 'x', __inputId: 'tcp:ip2', __srcIpPort: 'fe80::1' }, { 'tcp:ip2': 'ip' }, 'fe80::1', 'ip'],
+  [{ _raw: 'x', __inputId: 'tcp:ip3', __srcIpPort: '::ffff:10.1.2.3:5000' }, { 'tcp:ip3': 'ip' }, '::ffff:10.1.2.3', 'ip'],
+  [{ _raw: 'x', __inputId: 'tcp:ip4', __srcIpPort: '10.0.0.7' }, { 'tcp:ip4': 'ip' }, '10.0.0.7', 'ip'],
 ];
 let fail = 0;
 for (const [e, keys, want, wantSrc] of F) {
@@ -40,11 +48,24 @@ for (const [e, keys, want, wantSrc] of F) {
   const ok = p.asset === want && a.asset === want && p.src === a.src && (wantSrc === undefined || p.src === wantSrc || wantSrc.startsWith('regex'));
   if (!ok) { fail++; console.log('FAIL', JSON.stringify(e).slice(0, 80), { want, pack: p, app: a }); }
 }
+// pulse_keyprobe: every probed rule gives the value applyRule gives (empty values left out), pack sources add a sample.
+const probe = (e, rules, extra = {}) => { const ev = { ...e }; new Function('__e', 'C', probeCode)(ev, { vars: { ...baseVars, PULSE_PROBE_RULES: rules, ...extra } }); return ev.__probe; };
+const RULES = [...id.AUTO, 'json:host', 'json:device.id', 'csv:2', 'kv:dev.name', 'source', 'none', 'regex:node=(\\S+)'];
+for (const [e] of F) {
+  const got = probe(e, RULES);
+  const want = RULES.filter((r) => r !== 'none' && !r.startsWith('regex:')).map((r) => ({ r, v: id.applyRule(r, e) })).filter((x) => x.v);
+  const dedup = (l) => JSON.stringify(l.map((x) => `${x.r}=${x.v}`));
+  if (dedup(got) !== dedup(want)) { fail++; console.log('FAIL keyprobe', JSON.stringify(e).slice(0, 80), { got, want }); }
+}
+const smp = probe({ host: 'h1', _raw: 'x', __inputId: 'syslog:p.s', __srcPack: 'p', __srcIpPort: '10.0.0.1:514' }, ['host']);
+if (JSON.stringify(smp) !== JSON.stringify([{ r: 'host', v: 'h1' }, { r: '', v: '', s: 1, ip: '10.0.0.1' }])) { fail++; console.log('FAIL keyprobe sample', smp); }
+const low = probe({ host: 'WEB01.corp.local', __inputId: 'x:y' }, ['host'], { PULSE_ASSET_CASE: 'short' });
+if (low?.[0]?.v !== 'web01') { fail++; console.log('FAIL keyprobe short', low); }
 const short = pack({ host: 'WEB01.corp.local', __inputId: 'x:y' }, {}, { PULSE_ASSET_CASE: 'short' });
 if (short.asset !== 'web01') { fail++; console.log('FAIL short', short); }
 const cands = id.candidates([0, 1, 2, 3, 4, 5, 6, 7].map((i) => ({ raw: `1,2026/11/06 07:27:0${i},00720000${1000 + (i % 3)},TRAFFIC,end,2561,${Date.now() + i}`, fields: { host: 'localhost' } })));
 if (cands[0]?.spec !== 'csv:2') { fail++; console.log('FAIL advisor top', cands.slice(0, 3)); }
-console.log(fail ? `${fail} failure(s)` : `identity parity OK (${F.length + 2} checks)`);
+console.log(fail ? `${fail} failure(s)` : `identity parity OK (${2 * F.length + 4} checks)`);
 
 // `npm test` runs only this file, so it also runs every other scripts/test-*.mjs, in name order.
 // A new suite needs no registration here: name it scripts/test-<name>.mjs and it runs.

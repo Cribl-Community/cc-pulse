@@ -33,7 +33,8 @@ const writers = new Set(['pulse_ledger_asset', 'pulse_ledger_source']);
 // the manifest step (the record of the deploy, no search) waits for every Search step, so a failed write is not recorded.
 const loadOff = (x) => / if installed \(schedule off, never deleted\)$/.test(x.title);
 t('no step needs a writer (except the old load\'s Disable steps and the manifest)', plan.every((x) => loadOff(x) || x.id === 'manifest' || !(x.needs ?? []).some((n) => writers.has(n))));
-t('no alert search needs a writer', plan.filter((x) => /^pulse_alert_/.test(x.id)).every((x) => !(x.needs ?? []).some((n) => writers.has(n))));
+// Spec 079 D5: "Disable pulse_alert_long_silence if installed" (no class has a long wait here) is such a Disable step.
+t('no alert search needs a writer', plan.filter((x) => /^pulse_alert_/.test(x.id) && !loadOff(x)).every((x) => !(x.needs ?? []).some((n) => writers.has(n))));
 const rollOff = plan.find((x) => x.id === 'pulse_roll_call' && loadOff(x));
 t('Disable pulse_roll_call needs both writers (spec 043 §6)', !!rollOff && [...writers].every((w) => rollOff.needs?.includes(w)));
 t('no pulse_incidents_ lookup', !D.lookupSteps().some((x) => x.id.includes('pulse_incidents_') || x.title.includes('pulse_incidents_')));

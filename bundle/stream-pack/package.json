@@ -1,7 +1,7 @@
 {
   "name": "cribl-pulse",
-  "version": "1.4.0",
-  "description": "Pulse: per-source, per-asset 60s heartbeat metric (pulse.heartbeat) for missing-asset detection",
+  "version": "1.5.0",
+  "description": "Pulse: per-source, per-sender heartbeat metric (pulse.heartbeat) for missing-asset detection",
   "author": "Simon Duchene",
   "license": "Apache-2.0",
   "keywords": [

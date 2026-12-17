@@ -1,0 +1,168 @@
+output: default
+streamtags: []
+groups: {}
+asyncFuncTimeout: 1000
+description: "Listen mode (specs 080, 082): every sender key rule of PULSE_PROBE_RULES, measured on a copy of each event while PULSE_PROBE_UNTIL is in the future, plus up to 5 raw samples per pack source per 60 s"
+functions:
+  - id: comment
+    filter: "true"
+    conf:
+      comment: |
+        pulse_keyprobe v1.5 (specs 080, 082). Fed by route pulse_keyprobe (final: false) only while
+        Date.now()/1000 < C.vars.PULSE_PROBE_UNTIL, for the sources in PULSE_PROBE_INPUTS (empty = all).
+        One row per (input, rule, key value) per 60 s becomes metric pulse.keyprobe (_value = events; dims
+        worker_group, input, rule, key_value, worker). Sources behind a source pack (__srcPack) also send up to
+        5 events per 60 s as pulse.keysample (_raw cut at 2 KB), for the Key Advisor.
+        The resolver lines are pulse_heartbeat's (keep in sync; scripts/test-identity.mjs checks both).
+  - id: code
+    filter: "true"
+    description: "Every probed rule's value (__probe = [{ r, v }]), plus a sample marker for pack sources. Must stay in sync with src/lib/identity.ts"
+    conf:
+      maxNumOfIterations: 5000
+      activeLogSampleRate: 1000
+      useUniqueLogChannel: true
+      code: |
+        const S = String;
+        const weak = C.vars.PULSE_WEAK_HOSTS || [];
+        const isWeak = (t) => { const l = t.toLowerCase(); for (let i = 0; i < weak.length; i++) if (weak[i] === l) return true; return false; };
+        const good = (v) => {
+          if (v === undefined || v === null || typeof v === 'object') return '';
+          const t = typeof v === 'string' ? v.trim() : S(v).trim();
+          return t && t.length <= 253 && !isWeak(t) ? t : '';
+        };
+        const raw = typeof __e._raw === 'string' ? __e._raw : '';
+        const ipOf = (v) => { const t = S(v).trim(); const b = t.match(/^\[([^\]]*)\](?::\d+)?$/); if (b) return b[1];
+          const q = t.match(/^(.*\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})(?::\d+)?$/); return q ? q[1] : t; };
+        const dig = (o, p) => p.indexOf('.') < 0 ? o[p] : p.split('.').reduce((a, k) => (a === undefined || a === null ? undefined : a[k]), o);
+        let parsed;
+        const one = (s) => {
+          if (s === 'host') return good(__e.host);
+          if (s === 'ip') return good(__e.__srcIpPort ? ipOf(__e.__srcIpPort) : '');
+          if (s === 'source') return good(__e.source);
+          if (s === 'syslog') {
+            const m = raw.match(/^<\d{1,3}>1 \S+ (\S+) /) || raw.match(/^(?:<\d{1,3}>)?[A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d (\S+) /);
+            return m ? good(m[1] === '-' ? '' : m[1]) : '';
+          }
+          if (s.startsWith('field:')) return good(dig(__e, s.slice(6)));
+          if (s.startsWith('json:')) {
+            if (parsed === undefined) { try { parsed = raw.charAt(0) === '{' ? JSON.parse(raw) : null; } catch (err) { parsed = null; } }
+            return parsed ? good(dig(parsed, s.slice(5))) : '';
+          }
+          if (s.startsWith('csv:')) { const n = Number(s.slice(4)); let a = 0; for (let i = 0; i < n; i++) { a = raw.indexOf(',', a) + 1; if (!a) return ''; } const b = raw.indexOf(',', a); return good(b < 0 ? raw.slice(a) : raw.slice(a, b)); }
+          if (s.startsWith('kv:')) {
+            const k = s.slice(3);
+            if (raw.indexOf(k + '=') < 0) return '';
+            const m = raw.match(new RegExp('(?:^|[\\s,;|])' + k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '=(?:"([^"]*)"|([^\\s,;|]+))'));
+            return m ? good(m[1] !== undefined ? m[1] : m[2]) : '';
+          }
+          if (s.startsWith('regex:')) { const m = raw.match(new RegExp(s.slice(6))); return m && m[1] !== undefined ? good(m[1]) : ''; }
+          return '';
+        };
+        const rules = C.vars.PULSE_PROBE_RULES || [];
+        const sys = raw.charAt(0) === '<' || /^[A-Z][a-z]{2} /.test(raw);
+        const norm = S(C.vars.PULSE_ASSET_CASE || 'keep');
+        const out = [];
+        for (let i = 0; i < rules.length && i < 20; i++) {
+          const r = S(rules[i]).trim();
+          if (!r || r === 'none' || r.startsWith('regex:') || (r === 'syslog' && !sys)) continue;
+          let v = one(r);
+          if (!v) continue;
+          if (norm !== 'keep') {
+            v = v.toLowerCase();
+            if (norm === 'short' && !/^[\d.]+$/.test(v) && v.indexOf(':') < 0) v = v.split('.')[0];
+          }
+          out.push({ r, v });
+        }
+        if (__e.__srcPack) out.push({ r: '', v: '', s: 1, ip: __e.__srcIpPort ? ipOf(__e.__srcIpPort) : '' });
+        __e.__probe = out;
+  - id: unroll
+    filter: "true"
+    description: One event per probed rule (and one per sample marker); an event no rule names leaves here
+    conf:
+      srcExpr: __probe
+      dstField: __probe
+  - id: drop
+    filter: "!__probe || typeof __probe !== 'object'"
+    description: Nothing to send
+    conf: {}
+  - id: suppress
+    filter: "!__probe.s"
+    description: 1 event per (input, rule, key value) per 60 s (PROBE_SLOT_S)
+    conf:
+      keyExpr: "`${__inputId}|${__probe.r}|${__probe.v}`"
+      allow: 1
+      suppressPeriodSec: 60
+      dropEventsMode: true
+      maxCacheSize: 200000
+      cacheIdleTimeoutPeriods: 2
+      numEventsIdleTimeoutTrigger: 10000
+  - id: suppress
+    filter: "__probe.s === 1"
+    description: Up to 5 samples per pack source per 60 s
+    conf:
+      keyExpr: "`${__inputId}`"
+      allow: 5
+      suppressPeriodSec: 60
+      dropEventsMode: true
+      maxCacheSize: 10000
+      cacheIdleTimeoutPeriods: 2
+      numEventsIdleTimeoutTrigger: 10000
+  - id: eval
+    filter: "!__probe.s"
+    description: Metric-shaped probe row
+    conf:
+      add:
+        - name: _metric
+          value: "'pulse.keyprobe'"
+        - name: _metric_type
+          value: "'gauge'"
+        - name: _value
+          value: (1 + (Number(suppressCount) || 0))
+        - name: input
+          value: "__inputId || 'unknown'"
+        - name: rule
+          value: __probe.r
+        - name: key_value
+          value: __probe.v
+        - name: _time
+          value: Math.floor(Date.now() / 1000)
+        - name: worker_group
+          value: C.vars.PULSE_WORKER_GROUP
+        - name: worker
+          value: C.os.hostname()
+        - name: sourcetype
+          value: "'pulse:keyprobe'"
+      remove:
+        - "*"
+      keep:
+        - _time
+        - _metric
+        - _metric_type
+        - _value
+        - input
+        - rule
+        - key_value
+        - worker_group
+        - worker
+        - sourcetype
+  - id: eval
+    filter: "__probe.s === 1"
+    description: A raw sample (the event's own fields stay; _raw cut at 2 KB)
+    conf:
+      add:
+        - name: _metric
+          value: "'pulse.keysample'"
+        - name: _value
+          value: "1"
+        - name: _raw
+          value: "typeof _raw === 'string' ? _raw.slice(0, 2048) : _raw"
+        - name: src_ip
+          value: __probe.ip
+        - name: input
+          value: "__inputId || 'unknown'"
+        - name: _time
+          value: Math.floor(Date.now() / 1000)
+        - name: worker_group
+          value: C.vars.PULSE_WORKER_GROUP
+        - name: sourcetype
+          value: "'pulse:keysample'"

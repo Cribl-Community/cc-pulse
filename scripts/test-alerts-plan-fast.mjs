@@ -31,7 +31,7 @@ const WANT = {
 };
 
 // Crons
-t('fast: seven searches', defs.length === 7);
+t('fast: seven searches plus pulse_seen', defs.length === 8 && defs.filter((d) => d.id !== 'pulse_seen').length === 7 && !!by('pulse_seen'));
 for (const [id, cron] of Object.entries(WANT)) t(`fast: ${id} cron ${cron}`, by(id)?.cron === cron && by(id)?.enabled === undefined);
 t('fast: no pulse_roll_call search', !defs.some((d) => d.id === 'pulse_roll_call'));
 t("fast: cadenceOf('fast').tz is UTC (crons are UTC)", C.cadenceOf('fast').tz === 'UTC');

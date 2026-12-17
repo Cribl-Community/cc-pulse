@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { AgentPrompt, Alert, Button, Card, Table, Text } from '@capra/core';
+import { useEffect, useMemo, useState } from 'react';
+import { AgentPrompt, Alert, Button, Card, Prose, Table, Text } from '@capra/core';
 import { Copilot } from '@capra/icons';
 import { rangeLabel } from '../lib/timescope';
 import { useTimeScope } from '../scopeContext';
@@ -10,10 +10,12 @@ import type { Inventory } from '../lib/inventory';
 import { matchesSender, resolveAskAsset, senderLabel } from '../lib/senderNames';
 import { ackOverride, alertsPlan, deployPlan, setOverride, type Step } from '../lib/deploy';
 import { hostOrigin } from '../lib/host';
+import { unclassifiedCount } from '../lib/routes';
 import { saveWindows } from '../lib/maintenance';
 import { cols, rowsOf, vis } from '../lib/table';
 import { usePulse } from '../state';
 import { PlanRunner } from './PlanRunner';
+import { renderAnswer } from '../lib/answerRender';
 
 const SUGGESTIONS = ['Why are these senders missing?', 'Which source lost the most senders today?', 'Which P1 senders have no owner?', 'Watch all sources on group 04-2025'];
 
@@ -40,7 +42,8 @@ export function AskBar({ initial, onClose }: { initial?: string; onClose?: () =>
   function toSteps(a: Action): Step[] {
     switch (a.type) {
       case 'deploy': return deployPlan(a.group, a.inputs ?? [], settings);
-      case 'install_alerts': return alertsPlan(settings, a.enabled !== false, undefined, [], { origin: hostOrigin(), base: window.CRIBL_BASE_PATH });
+      case 'install_alerts': return alertsPlan(settings, a.enabled !== false, undefined, [], { origin: hostOrigin(), base: window.CRIBL_BASE_PATH },
+        { unclassified: unclassifiedCount(fleet, inventory) });
       case 'mute': { const asset = askAsset(a.asset, a.input); if (!asset) return [];
         return [{ id: `mute-${asset}`, title: `Mute ${ctxSender(asset, inventory)}`, detail: `${a.input}${a.days ? `, for ${a.days} day(s)` : ''}`, volatile: true,
           run: async () => { await setOverride({ input: a.input, asset, action: 'mute', max_gap_s: 0, note: a.note,
@@ -84,6 +87,7 @@ export function AskBar({ initial, onClose }: { initial?: string; onClose?: () =>
     finally { setState('default'); }
   }
 
+  const answerHtml = useMemo(() => (answer ? renderAnswer(answer) : ''), [answer]);
   const keys = rows[0] ? Object.keys(rows[0]).filter((k) => !k.startsWith('_') || k === '_time').slice(0, 8) : [];
   return (
     <section className="ask">
@@ -98,7 +102,7 @@ export function AskBar({ initial, onClose }: { initial?: string; onClose?: () =>
       {!answer && !error && state === 'default' && (
         <div className="chips">{SUGGESTIONS.map((s) => <button key={s} className="chip" onClick={() => { setValue(s); void ask(s); }}>{s}</button>)}</div>)}
       {error && <Alert appearance="danger" title="Pulse could not answer">{error}</Alert>}
-      {answer && <Card><Card.Content><div className="pre"><Text>{answer}</Text></div>
+      {answer && <Card><Card.Content><Prose dangerouslySetInnerHTML={{ __html: answerHtml }} />
         {rows.length > 0 && <Table density="compact" appearance="flat" items={rowsOf(rows.map((r, i) => ({ id: i, ...r })))}
           columns={cols(keys.map((c) => ({ id: c, label: c })))} visibleColumns={vis(keys)} />}
       </Card.Content></Card>}

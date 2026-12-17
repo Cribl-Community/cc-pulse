@@ -50,7 +50,7 @@ Pulse works with Stream, Search, Lake, and Cribl.Cloud and hybrid worker groups.
 * [Architecture](architecture.md): how the data moves between Stream, Lake and Search.
 * [The Stream pack](stream-pack.md): what the pack does on each worker group.
 * [Sender names](sender-names.md): the rule chain, the verdicts and the Key Advisor.
-* [The Search chain and search load](search-chain.md): the saved searches and the load you choose.
+* [The Search chain and refresh period](search-chain.md): the saved searches and the refresh period you choose.
 * [Incident lifecycle](incidents.md): how incidents open, remind and resolve.
 
 ### Administration

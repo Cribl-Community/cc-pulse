@@ -16,6 +16,11 @@ import { Thresholds } from './Thresholds';
 import { Policies } from './Policies';
 import { Setup } from './Setup';
 import { Health } from './Health';
+import { accuracyOptions, accuracyValue, switchConfirmation, withAccuracy, FOLLOW, TIER_LABEL } from '../lib/accuracy';
+import { accuracySwitchLines, applySwitch, switchReview, type SwitchReview } from '../lib/periodSwitch';
+import { readSwitchReview } from '../components/useDeployStatus';
+import { hostOrigin } from '../lib/host';
+import { LOAD_LABEL, normalizeLoad, type HbPeriod } from '../lib/cadence';
 
 const REFRESH_ITEMS = [{ id: '1m', label: 'Every 1 minute' }, { id: '2m', label: 'Every 2 minutes' }, { id: '5m', label: 'Every 5 minutes' }, { id: '15m', label: 'Every 15 minutes' }, { id: 'manual', label: 'Manual' }];
 const ROLLUP_REASON: Record<string, string> = {
@@ -50,6 +55,72 @@ export function Settings() {
   );
 }
 
+/** Spec 083 D6/D13: Accuracy per worker group. Picking an option only stages it and shows the confirmation; the
+ *  confirm button saves settings.accuracy and periodSince and runs the switch on that one group (periodPlan([group]),
+ *  then the Search plan with Keep mine on every object edited in Cribl, read when the change is staged; Search is left
+ *  out when that read fails). The confirmation names each write. Nothing is written on page load: the groups come
+ *  from the deployment records the app already read. */
+function AccuracyControl() {
+  const { settings, setSettings, deployments, demo } = usePulse();
+  const groups = [...new Set((deployments ?? []).map((d) => d.group).filter((g): g is string => typeof g === 'string' && g !== ''))].sort();
+  const [pending, setPending] = useState<{ group: string; id: string; at: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // The review read of the staged change (GET only, started by the pick, never on mount); null while it reads.
+  const [review, setReview] = useState<{ at: number; r: SwitchReview } | null>(null);
+  const load = normalizeLoad(settings.searchLoad);
+  const options = accuracyOptions(load);
+  const label = (id: string) => (id === FOLLOW ? `follow the refresh period (${LOAD_LABEL[load]})` : TIER_LABEL[Number(id) as HbPeriod]);
+  const stage = (g: string, id: string) => {
+    if (id === accuracyValue(load, settings.accuracy?.[g])) { setPending(null); setReview(null); return; }
+    const at = Date.now();
+    setPending({ group: g, id, at }); setReview(null);
+    if (demo) { setReview({ at, r: switchReview({ deployed: false, drift: [] }) }); return; }
+    void readSwitchReview(settings).then((r) => switchReview(r), () => switchReview(null))
+      .then((r) => setReview((cur) => (cur && cur.at > at ? cur : { at, r })));
+  };
+  const staged = pending && review?.at === pending.at ? review.r : null;
+  async function apply() {
+    if (!pending || busy || !staged) return;
+    const p = pending, rv = staged;
+    const next = withAccuracy(settings, p.group, p.id);
+    setBusy(true); setMsg(null);
+    try {
+      if (demo) { setSettings(next); setMsg({ ok: true, text: `Demo: ${p.group} set to ${label(p.id)} (nothing written).` }); return; }
+      // Only the named group, and Search with Keep mine on every object edited in Cribl (none when the read failed).
+      const r = await applySwitch(next, [p.group], { link: { origin: hostOrigin(), base: window.CRIBL_BASE_PATH }, keep: rv.keep, search: rv.search });
+      setSettings(r.settings);
+      const kept = r.search && rv.kept.length ? ` Kept as edited in Cribl: ${rv.kept.join(', ')}.` : '';
+      setMsg(r.failed.length
+        ? { ok: false, text: `${p.group} is saved as ${label(p.id)}, but the deploy failed at ${r.failed.join(', ')}. Deploy again from Setup.` }
+        : { ok: true, text: `${p.group} now sends at ${label(p.id)}: deployed to ${p.group}${r.search ? ' and Search' : ''}.${kept}${r.search || !rv.unread ? '' : ' Deploy Search from Setup → Review changes to carry it there.'}` });
+    } catch (e) {
+      setMsg({ ok: false, text: `Could not change the accuracy of ${p.group}: ${e instanceof Error ? e.message : String(e)}. Nothing was deployed.` });
+    } finally { setBusy(false); setPending(null); setReview(null); }
+  }
+  if (!groups.length) return <Text variant="body-xs-normal" color="subtle">Accuracy: deploy Pulse to a worker group first (Setup), then set each group's accuracy here.</Text>;
+  return (
+    <div className="stack-sm">
+      {groups.map((g) => (
+        <SelectField key={g} label={`Accuracy · ${g}`} items={options} disabled={busy || options.length < 2}
+          value={pending?.group === g ? pending.id : accuracyValue(load, settings.accuracy?.[g])}
+          onChange={(k) => { if (k == null) return; setMsg(null); stage(g, String(k)); }}
+          helperText={options.length < 2 ? `${LOAD_LABEL[load]} already sends at its coarsest tier: no coarser option.` : 'A group can be coarser than the refresh period, never finer.'} />))}
+      {pending && <Alert appearance="warning" title={`Change ${pending.group} to ${label(pending.id)}?`}>
+        {switchConfirmation('accuracy', pending.at)}
+        {staged
+          ? <ul>{accuracySwitchLines(pending.group, withAccuracy(settings, pending.group, pending.id), staged).map((l) => <li key={l}>{l}</li>)}</ul>
+          : <Text variant="body-xs-normal" color="subtle">Reading what was edited in Cribl Search…</Text>}
+        <div className="row">
+          <Button variant="primary" size="sm" disabled={busy || !staged} onClick={() => void apply()}>Change accuracy and deploy</Button>
+          <Button variant="secondary" size="sm" disabled={busy} onClick={() => { setPending(null); setReview(null); }}>Cancel</Button>
+        </div>
+      </Alert>}
+      {msg && <Alert appearance={msg.ok ? 'success' : 'danger'} layout="inline">{msg.text}</Alert>}
+    </div>
+  );
+}
+
 function General() {
   const { ai, setAi, settings, setSettings, rollupVerdict, deployments } = usePulse();
   const { openGuide } = useSetupGuide();
@@ -80,13 +151,14 @@ function General() {
         <SelectField label="Refresh" items={REFRESH_ITEMS} value={settings.refresh ?? DEFAULT_REFRESH}
           onChange={(k) => k && setSettings({ ...settings, refresh: String(k) as RefreshChoice })}
           helperText={refreshHelper(settings.searchLoad, settings.rollCall)} />
+        <AccuracyControl />
         {/* Spec 066: the rollup is Pulse's own choice on Auto (raw until it is ready, then a one-click switch). Off stays as an
             escape hatch, out of the way. */}
         <Collapse title="Advanced" defaultExpanded={settings.rollup === 'off'}>
           <div className="stack-sm">
             <SelectField label="Rollup" items={ROLLUP_ITEMS} value={settings.rollup ?? 'auto'}
               onChange={(k) => k && setSettings({ ...settings, rollup: normalizeRollup(String(k)) })}
-              helperText="Leave on Auto: Pulse reads raw data until the 5-minute rollup is ready, then offers the switch. Off always reads raw data — use it if the rollup misbehaves, or if Setup → Search → Search load shows the rollup costs more than it saves." />
+              helperText="Leave on Auto: Pulse reads raw data until the 5-minute rollup is ready, then offers the switch. Off always reads raw data — use it if the rollup misbehaves, or if Setup → Search → Refresh period shows the rollup costs more than it saves." />
             {rollupLine(settings.searchLoad)
               ? <Text variant="body-xs-normal" color="subtle">{rollupLine(settings.searchLoad)}</Text>
               : rollupVerdict && <Text variant="body-xs-normal" color="subtle">{rollupVerdict.use ? 'Rollup: in use' : `Rollup: ${ROLLUP_REASON[rollupVerdict.reason]}`}</Text>}

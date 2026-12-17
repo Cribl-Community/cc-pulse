@@ -1,0 +1,188 @@
+{
+ "_doc": "Spec 079 fixture, hand-written with the spec (not by an implementation). Three parts. (1) ledger: ledger.step() run after run with opts.classes, in 049's quiet.json format. Times are seconds after T0. Each run feeds the previous run's ledger and lastOpened into the next. A run's own `classes` replaces the scenario's from that run on. ents: asset -> missing (state missing, raw_state missing, eligible) | ok (state ok, raw_state ok, not eligible); an asset absent from ents left the snapshot. crit: asset -> criticality as pulse_state gives it (\"\" = unclassified). events: [asset, event, opened_at, notified_at, criticality]; ledger: [asset, event, opened_at]; last: {asset: last_opened_at}, or null = the result has no lastOpened key (every class has quietM 0). Compared as sets. opts = { kind: 'asset', remindH: 0, lookbackS: 86400, classes } (classes override remindH / quietS); `legacy`, when given, is an opts with no classes that must give the deep-equal result. (2) wait: the asset writer's `elig` (§2, D4) on pulse_state rows, as scripts/test-ledger-grace.mjs evaluates it: rows [criticality, tolerance_s, silent_s, opens], state missing, not collective, not covered; silent_s = computed_at - last_seen - 60. (3) normalize: normalizeClasses(v, legacy) and rulesFor(classes, criticality).long.",
+ "T0": 1800000000,
+ "worker_group": "g1",
+ "input": "http:in_http",
+ "last_seen": -600,
+ "lookbackS": 86400,
+ "ledger": [
+  {
+   "name": "1 P2 off: a missing P2 sender opens nothing, a P1 sender still opens",
+   "classes": {
+    "1": { "alert": true,  "waitS": 0, "quietM": 0, "remindH": 0 },
+    "2": { "alert": false, "waitS": 0, "quietM": 0, "remindH": 0 },
+    "3": { "alert": true,  "waitS": 0, "quietM": 0, "remindH": 0 },
+    "4": { "alert": true,  "waitS": 0, "quietM": 0, "remindH": 0 }
+   },
+   "crit": { "a": "2", "b": "1" },
+   "runs": [
+    { "t": 0,   "ents": { "a": "missing", "b": "missing" }, "events": [["b", "opened", 0, 0, "1"]], "ledger": [["b", "opened", 0]], "last": null },
+    { "t": 300, "ents": { "a": "missing", "b": "missing" }, "events": [],                          "ledger": [["b", "open", 0]],   "last": null }
+   ]
+  },
+  {
+   "name": "2 quiet period per class: the P1 sender is held inside its 30 min, the P4 sender (quiet off) opens every time",
+   "classes": {
+    "1": { "alert": true, "waitS": 0, "quietM": 30, "remindH": 0 },
+    "2": { "alert": true, "waitS": 0, "quietM": 0,  "remindH": 0 },
+    "3": { "alert": true, "waitS": 0, "quietM": 0,  "remindH": 0 },
+    "4": { "alert": true, "waitS": 0, "quietM": 0,  "remindH": 0 }
+   },
+   "crit": { "a": "1", "b": "4" },
+   "runs": [
+    { "t": 0,    "ents": { "a": "missing", "b": "missing" }, "events": [["a", "opened", 0, 0, "1"], ["b", "opened", 0, 0, "4"]],     "ledger": [["a", "opened", 0], ["b", "opened", 0]],     "last": { "a": 0, "b": 0 } },
+    { "t": 300,  "ents": { "a": "ok", "b": "ok" },           "events": [["a", "resolved", 0, 0, "1"], ["b", "resolved", 0, 0, "4"]], "ledger": [["a", "resolved", 0], ["b", "resolved", 0]], "last": { "a": 0, "b": 0 } },
+    { "t": 600,  "ents": { "a": "missing", "b": "missing" }, "events": [["b", "opened", 600, 600, "4"]],                             "ledger": [["a", "held", 600], ["b", "opened", 600]],   "last": { "a": 0, "b": 600 } },
+    { "t": 900,  "ents": { "a": "ok", "b": "ok" },           "events": [["b", "resolved", 600, 600, "4"]],                           "ledger": [["b", "resolved", 600]],                     "last": { "a": 0, "b": 600 } },
+    { "t": 1800, "ents": { "a": "missing", "b": "ok" },      "events": [["a", "opened", 1800, 1800, "1"]],                           "ledger": [["a", "opened", 1800]],                      "last": { "a": 1800, "b": 600 } }
+   ]
+  },
+  {
+   "name": "3 a long wait (P3 at 5 days) belongs to the long-silence search: the asset writer opens nothing for P3",
+   "classes": {
+    "1": { "alert": true, "waitS": 0,      "quietM": 0, "remindH": 0 },
+    "2": { "alert": true, "waitS": 0,      "quietM": 0, "remindH": 0 },
+    "3": { "alert": true, "waitS": 432000, "quietM": 0, "remindH": 0 },
+    "4": { "alert": true, "waitS": 0,      "quietM": 0, "remindH": 0 }
+   },
+   "crit": { "a": "3", "b": "4" },
+   "runs": [
+    { "t": 0,    "ents": { "a": "missing", "b": "missing" }, "events": [["b", "opened", 0, 0, "4"]], "ledger": [["b", "opened", 0]], "last": null },
+    { "t": 3600, "ents": { "a": "missing", "b": "missing" }, "events": [],                          "ledger": [["b", "open", 0]],   "last": null }
+   ]
+  },
+  {
+   "name": "4 unclassified is P4: with P3 off and P4 on, the unclassified sender opens as \"4\" and the P3 sender does not",
+   "classes": {
+    "1": { "alert": true,  "waitS": 0, "quietM": 0, "remindH": 0 },
+    "2": { "alert": true,  "waitS": 0, "quietM": 0, "remindH": 0 },
+    "3": { "alert": false, "waitS": 0, "quietM": 0, "remindH": 0 },
+    "4": { "alert": true,  "waitS": 0, "quietM": 0, "remindH": 0 }
+   },
+   "crit": { "a": "", "b": "3" },
+   "runs": [
+    { "t": 0,   "ents": { "a": "missing", "b": "missing" }, "events": [["a", "opened", 0, 0, "4"]],   "ledger": [["a", "opened", 0]],   "last": null },
+    { "t": 300, "ents": { "a": "ok", "b": "missing" },      "events": [["a", "resolved", 0, 0, "4"]], "ledger": [["a", "resolved", 0]], "last": null }
+   ]
+  },
+  {
+   "name": "5 a class switched off while its incidents are open: no reminder, the one still missing resolves when back, the one that left expires",
+   "classes": {
+    "1": { "alert": true, "waitS": 0, "quietM": 0, "remindH": 1 },
+    "2": { "alert": true, "waitS": 0, "quietM": 0, "remindH": 0 },
+    "3": { "alert": true, "waitS": 0, "quietM": 0, "remindH": 0 },
+    "4": { "alert": true, "waitS": 0, "quietM": 0, "remindH": 0 }
+   },
+   "crit": { "a": "1", "b": "1" },
+   "runs": [
+    { "t": 0,    "ents": { "a": "missing", "b": "missing" }, "events": [["a", "opened", 0, 0, "1"], ["b", "opened", 0, 0, "1"]], "ledger": [["a", "opened", 0], ["b", "opened", 0]], "last": null },
+    { "t": 3600, "classes": {
+      "1": { "alert": false, "waitS": 0, "quietM": 0, "remindH": 1 },
+      "2": { "alert": true,  "waitS": 0, "quietM": 0, "remindH": 0 },
+      "3": { "alert": true,  "waitS": 0, "quietM": 0, "remindH": 0 },
+      "4": { "alert": true,  "waitS": 0, "quietM": 0, "remindH": 0 }
+     },
+      "ents": { "a": "missing" },                            "events": [["b", "expired", 0, 0, "1"]],                         "ledger": [["a", "open", 0], ["b", "expired", 0]],    "last": null },
+    { "t": 7200, "ents": { "a": "missing" },                 "events": [],                                                    "ledger": [["a", "open", 0]],                         "last": null },
+    { "t": 7500, "ents": { "a": "ok" },                      "events": [["a", "resolved", 0, 0, "1"]],                        "ledger": [["a", "resolved", 0]],                     "last": null }
+   ]
+  },
+  {
+   "name": "6 reminders per class: P1 every hour, P4 (here unclassified) never",
+   "classes": {
+    "1": { "alert": true, "waitS": 0, "quietM": 0, "remindH": 1 },
+    "2": { "alert": true, "waitS": 0, "quietM": 0, "remindH": 0 },
+    "3": { "alert": true, "waitS": 0, "quietM": 0, "remindH": 0 },
+    "4": { "alert": true, "waitS": 0, "quietM": 0, "remindH": 0 }
+   },
+   "crit": { "a": "1", "b": "" },
+   "runs": [
+    { "t": 0,    "ents": { "a": "missing", "b": "missing" }, "events": [["a", "opened", 0, 0, "1"], ["b", "opened", 0, 0, "4"]], "ledger": [["a", "opened", 0], ["b", "opened", 0]],  "last": null },
+    { "t": 1800, "ents": { "a": "missing", "b": "missing" }, "events": [],                                                     "ledger": [["a", "open", 0], ["b", "open", 0]],      "last": null },
+    { "t": 3600, "ents": { "a": "missing", "b": "missing" }, "events": [["a", "reminder", 0, 3600, "1"]],                      "ledger": [["a", "reminder", 0], ["b", "open", 0]],  "last": null },
+    { "t": 7200, "ents": { "a": "missing", "b": "missing" }, "events": [["a", "reminder", 0, 7200, "1"]],                      "ledger": [["a", "reminder", 0], ["b", "open", 0]],  "last": null }
+   ]
+  },
+  {
+   "name": "7 four equal classes give exactly what the global settings give (classified senders): deep-equal to the legacy opts",
+   "classes": {
+    "1": { "alert": true, "waitS": 0, "quietM": 30, "remindH": 4 },
+    "2": { "alert": true, "waitS": 0, "quietM": 30, "remindH": 4 },
+    "3": { "alert": true, "waitS": 0, "quietM": 30, "remindH": 4 },
+    "4": { "alert": true, "waitS": 0, "quietM": 30, "remindH": 4 }
+   },
+   "legacy": { "kind": "asset", "quietS": 1800, "remindH": 4 },
+   "crit": { "a": "2", "b": "1" },
+   "runs": [
+    { "t": 0,     "ents": { "a": "missing", "b": "missing" }, "events": [["a", "opened", 0, 0, "2"], ["b", "opened", 0, 0, "1"]], "ledger": [["a", "opened", 0], ["b", "opened", 0]],   "last": { "a": 0, "b": 0 } },
+    { "t": 300,   "ents": { "a": "ok", "b": "missing" },      "events": [["a", "resolved", 0, 0, "2"]],                         "ledger": [["a", "resolved", 0], ["b", "open", 0]],   "last": { "a": 0, "b": 0 } },
+    { "t": 600,   "ents": { "a": "missing", "b": "missing" }, "events": [],                                                    "ledger": [["a", "held", 600], ["b", "open", 0]],     "last": { "a": 0, "b": 0 } },
+    { "t": 1800,  "ents": { "a": "missing", "b": "missing" }, "events": [["a", "opened", 600, 1800, "2"]],                      "ledger": [["a", "opened", 600], ["b", "open", 0]],   "last": { "a": 1800 } },
+    { "t": 14400, "ents": { "a": "missing", "b": "missing" }, "events": [["b", "reminder", 0, 14400, "1"]],                     "ledger": [["a", "open", 600], ["b", "reminder", 0]], "last": {} }
+   ]
+  },
+  {
+   "name": "8 a class moved to a long wait while its incidents are open: no reminder, resolved when back, expired when gone",
+   "classes": {
+    "1": { "alert": true, "waitS": 0, "quietM": 0, "remindH": 0 },
+    "2": { "alert": true, "waitS": 0, "quietM": 0, "remindH": 0 },
+    "3": { "alert": true, "waitS": 0, "quietM": 0, "remindH": 1 },
+    "4": { "alert": true, "waitS": 0, "quietM": 0, "remindH": 0 }
+   },
+   "crit": { "a": "3", "b": "3" },
+   "runs": [
+    { "t": 0,    "ents": { "a": "missing", "b": "missing" }, "events": [["a", "opened", 0, 0, "3"], ["b", "opened", 0, 0, "3"]], "ledger": [["a", "opened", 0], ["b", "opened", 0]], "last": null },
+    { "t": 3600, "classes": {
+      "1": { "alert": true, "waitS": 0,      "quietM": 0, "remindH": 0 },
+      "2": { "alert": true, "waitS": 0,      "quietM": 0, "remindH": 0 },
+      "3": { "alert": true, "waitS": 432000, "quietM": 0, "remindH": 1 },
+      "4": { "alert": true, "waitS": 0,      "quietM": 0, "remindH": 0 }
+     },
+      "ents": { "a": "missing" },                            "events": [["b", "expired", 0, 0, "3"]],                         "ledger": [["a", "open", 0], ["b", "expired", 0]],  "last": null },
+    { "t": 3900, "ents": { "a": "ok" },                      "events": [["a", "resolved", 0, 0, "3"]],                        "ledger": [["a", "resolved", 0]],                   "last": null }
+   ]
+  }
+ ],
+ "wait": {
+  "classes": {
+   "1": { "alert": true,  "waitS": 0,    "quietM": 0, "remindH": 0 },
+   "2": { "alert": true,  "waitS": 900,  "quietM": 0, "remindH": 0 },
+   "3": { "alert": true,  "waitS": 3600, "quietM": 0, "remindH": 0 },
+   "4": { "alert": true,  "waitS": 300,  "quietM": 0, "remindH": 0 }
+  },
+  "rows": [
+   ["1", 300, 301,  true],
+   ["1", 300, 299,  false],
+   ["2", 300, 1201, true],
+   ["2", 300, 1199, false],
+   ["3", 300, 3901, true],
+   ["3", 300, 3899, false],
+   ["4", 300, 601,  true],
+   ["4", 300, 599,  false],
+   ["",  300, 601,  true],
+   ["",  300, 599,  false]
+  ],
+  "alert_off": { "class": "2", "rows": [["2", 300, 99999, false], ["1", 300, 301, true]] }
+ },
+ "normalize": {
+  "legacy": { "GRACE_S": 300, "quietM": 30, "remindH": 4 },
+  "cases": [
+   { "name": "no classes: four copies of the legacy globals", "in": null,
+     "out": { "1": { "alert": true, "waitS": 300, "quietM": 30, "remindH": 4 }, "2": { "alert": true, "waitS": 300, "quietM": 30, "remindH": 4 },
+              "3": { "alert": true, "waitS": 300, "quietM": 30, "remindH": 4 }, "4": { "alert": true, "waitS": 300, "quietM": 30, "remindH": 4 } } },
+   { "name": "one field given: the rest from legacy", "in": { "2": { "alert": false } },
+     "out": { "1": { "alert": true, "waitS": 300, "quietM": 30, "remindH": 4 }, "2": { "alert": false, "waitS": 300, "quietM": 30, "remindH": 4 },
+              "3": { "alert": true, "waitS": 300, "quietM": 30, "remindH": 4 }, "4": { "alert": true, "waitS": 300, "quietM": 30, "remindH": 4 } } },
+   { "name": "clamps and whole numbers: waitS 0-518400, quietM 0-1440, remindH >= 0, rounded",
+     "in": { "1": { "alert": true, "waitS": -5, "quietM": 5000, "remindH": -2 }, "2": { "alert": true, "waitS": 600000, "quietM": -1, "remindH": 2.4 },
+             "3": { "alert": true, "waitS": 432000, "quietM": 12.4, "remindH": 0 }, "4": { "alert": true, "waitS": 12.4, "quietM": 0, "remindH": 24 } },
+     "out": { "1": { "alert": true, "waitS": 0, "quietM": 1440, "remindH": 0 }, "2": { "alert": true, "waitS": 518400, "quietM": 0, "remindH": 2 },
+              "3": { "alert": true, "waitS": 432000, "quietM": 12, "remindH": 0 }, "4": { "alert": true, "waitS": 12, "quietM": 0, "remindH": 24 } } }
+  ],
+  "long": {
+   "_doc": "rulesFor(classes, criticality).long with lookbackS 86400: long when waitS > lookbackS - 3600. Criticality \"\" and anything outside 1-4 read class 4.",
+   "rows": [[82800, false], [86400, true], [432000, true], [0, false]],
+   "crit": [["", "4"], ["4", "4"], ["7", "4"], ["1", "1"], ["3", "3"]]
+  }
+ }
+}

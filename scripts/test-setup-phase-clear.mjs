@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 import { findPlaywright } from './lib/find-playwright.mjs';
-import { goTo } from './lib/setup-views.mjs';
+import { goTo, LISTEN_KV } from './guide-walk.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 let fail = 0;
@@ -74,7 +74,9 @@ function record(lane) {
   if (lane === 'shared' || lane === 'search') return;
   globalThis.__API.kv['deployments/' + lane] = {
     group: lane, inputs: [...bag().inputs], filter: '', at: new Date(Date.now() + bag().calls.length * 1000).toISOString(),
-    pack: '1.4.0', dataset: 'pulse_metrics_pq', destination: 'pulse_lake_pq',
+    pack: '1.5.0', dataset: 'pulse_metrics_pq', destination: 'pulse_lake_pq',
+    // Spec 083 D6: the real record step keeps the heartbeat period it deployed (hourly → 900 s).
+    hbPeriod: 900,
   };
 }
 export async function runAll(steps, seed, onChange) {
@@ -132,9 +134,9 @@ const DEST = 'pulse_lake_pq';
 const fixture = {
   calls: [],
   groups: [{ id: 'prod-us', workerCount: 2 }],
-  packs: { 'prod-us': [{ id: 'cribl-pulse', version: '1.4.0' }] },
+  packs: { 'prod-us': [{ id: 'cribl-pulse', version: '1.5.0' }] },
   inputs: { 'prod-us': [{ id: 'a', type: 'syslog' }, { id: 'b', type: 'syslog' }] },
-  kv: { 'deployments/prod-us': { group: 'prod-us', inputs: ['syslog:a'], filter: '', at: '2026-11-01T00:00:00Z', pack: '1.4.0', dataset: DS, destination: DEST } },
+  kv: { 'deployments/prod-us': { group: 'prod-us', inputs: ['syslog:a'], filter: '', at: '2026-11-01T00:00:00Z', pack: '1.5.0', dataset: DS, destination: DEST }, ...LISTEN_KV },
 };
 const pulse = {
   settings: {

@@ -12,6 +12,8 @@ export type Entity = {
   silent_s: number; tolerance_s: number; gap_s: number; active_min: number; events: number; events_1h: number; vol_ratio: number;
   max_lag_s: number; lag_now_s: number; min_lag_s: number; key_src: string; maintenance: string; cluster: string;
   last_seen: number; last_seen_utc: string; overridden: boolean;
+  /** Spec 083 T3 (d): the heartbeat period of the sender's own rows (slot_s), when the query carries it. */
+  slot_s?: number;
 };
 const n = (v: unknown) => (typeof v === 'number' ? v : Number(v) || 0);
 const str = (v: unknown) => (v === null || v === undefined ? '' : String(v));
@@ -24,9 +26,10 @@ export function toEntity(r: Row, L: Learning): Entity {
     key: entityKey(str(r.worker_group), str(r.input), str(r.asset)), group: str(r.worker_group), input: str(r.input), asset: str(r.asset),
     state: (str(r.state) || 'ok') as AssetState, raw: (str(r.raw_state) || str(r.state) || 'ok') as AssetState, signal: str(r.signal) as Signal,
     silent_s: n(r.silent_min) * 60, tolerance_s: tol, gap_s: gap, active_min: n(r.active_min),
-    events: n(r.events), events_1h: n(r.events_1h), vol_ratio: r.vol_ratio === undefined ? 1 : n(r.vol_ratio),
+    events: n(r.events), events_1h: n(r.events_1h ?? r.events_hour), vol_ratio: r.vol_ratio === undefined ? 1 : n(r.vol_ratio),
     max_lag_s: n(r.max_lag_s), lag_now_s: n(r.lag_now_s), min_lag_s: n(r.min_lag_s), key_src: str(r.key_src), maintenance: str(r.maintenance),
     cluster: str(r.cluster), last_seen: n(r.last_seen), last_seen_utc: str(r.last_seen_utc), overridden: tol !== ruleTolerance(gap, L),
+    ...(n(r.slot_s) > 0 ? { slot_s: n(r.slot_s) } : {}),
   };
 }
 

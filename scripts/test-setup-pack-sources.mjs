@@ -121,14 +121,14 @@ const KEY = 'syslog:cc-paloalto.in_pan_syslog';
 const PACK = 'cc-paloalto';
 const DS = 'pulse_metrics_pq';
 const DEST = 'pulse_lake_pq';
-const pulsePack = [{ id: 'cribl-pulse', version: '1.4.0' }];
+const pulsePack = [{ id: 'cribl-pulse', version: '1.5.0' }];
 const bothPacks = [...pulsePack, { id: PACK }];
 const pan = [{ id: 'in_pan_syslog', type: 'syslog' }];
 const hidden = [{ id: 'hidden', type: 'syslog' }];
 const yesRoutes = [{ id: 'to-group', filter: 'true', targetContext: 'group', output: '__group' }];
 const noRoutes = [{ id: 'keep', filter: 'true', output: 'pan_out' }];
 const maybeRoutes = [{ id: 'pan_fwd', filter: 'sourcetype==="pan"', targetContext: 'group', output: '__group' }];
-const rec = (group, inputs) => ({ group, inputs, filter: '', at: '2026-11-01T00:00:00Z', pack: '1.4.0', dataset: DS, destination: DEST });
+const rec = (group, inputs) => ({ group, inputs, filter: '', at: '2026-11-01T00:00:00Z', pack: '1.5.0', dataset: DS, destination: DEST });
 const group = (id) => ({ id, workerCount: 2 });
 
 function fixture(version) {

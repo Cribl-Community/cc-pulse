@@ -1,4 +1,4 @@
-// Spec 033: helper wording that follows the Search load. Pure.
+// Spec 033: helper wording that follows the refresh period. Pure.
 // Spec 046: every load name comes from cadence.ts's LOAD_LABEL, every period from cadenceOf.
 import { alertDelayMaxS, cadenceOf, LOAD_LABEL, LOADS, normalizeLoad, searchesVsRecommended, type SearchLoad } from './cadence';
 

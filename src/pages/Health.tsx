@@ -113,7 +113,7 @@ export function Health() {
             packs: Object.fromEntries(groups.map((g) => [g.id, g.pack])), bundledPackVersion: PACK_VERSION, snapshot,
             load: settings.searchLoad, rollCall: settings.rollCall, rollupMode: rv.rollupMode, rollupReadyAtMs: rv.rollupReadyAtMs, targets: settings.notify?.targets ?? [],
             routeTargets: (settings.notify?.routes ?? []).flatMap((r) => r.targets), email: settings.notify?.email ?? '', rollup: settings.rollup, rollupOldestS,
-            lookback: settings.learning.LOOKBACK, tz, settings, link: { origin: hostOrigin(), base: window.CRIBL_BASE_PATH }, ...(census ? { census, ...(censusAt !== undefined ? { censusAt } : {}) } : {}) }} />}
+            lookback: settings.learning.LOOKBACK, tz, settings, link: { origin: hostOrigin(), base: window.CRIBL_BASE_PATH }, ...(census ? { census, censusRows: counted.rows, ...(censusAt !== undefined ? { censusAt } : {}) } : {}) }} />}
 
       <Metric label="Runs in 24 h" value={stats.runs} loading={loadingRuns} />
       <Metric label="Failed" value={stats.failed} loading={loadingRuns} tag={stats.failed ? { label: 'Needs a look', color: 'danger' } : undefined} />

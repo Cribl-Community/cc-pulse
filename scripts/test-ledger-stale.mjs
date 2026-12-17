@@ -33,16 +33,16 @@ for (const rollup of ['off', 'auto']) for (const remindH of [0, 4]) for (const k
     'the open incidents are leftouter-joined onto the count row (on one)');
   chk(m, b.includes(`jobName == "pulse_ledger_${kind}"`), `reads pulse_ledger_${kind}`);
   chk(m, new RegExp(`kind=leftanti \\(${esc(snap)}`).test(b), 'leftanti against the same freshness-filtered snapshot');
-  chk(m, /\| extend up = n_snap > 0/.test(b), 'up = the snapshot has rows');
-  // Gone entities expire only when the snapshot has rows.
-  chk(m, b.includes('up, iff(pe in ("resolved", "expired"), pe, "expired")'), 'expired only under up');
+  chk(m, /\| join kind=leftouter \(dataset="pulse_metrics_seen" \| where _time >= now\(\) - 266400 \|/.test(b), 'the known senders (_seen, bounded) are left-joined');
+  // Spec 084 D16: gone entities expire only when the snapshot has rows and the sender is forgotten (not in _seen).
+  chk(m, b.includes('n_snap > 0 and isnull(sl), iff(pe in ("resolved", "expired"), pe, "expired")'), 'expired only under up');
   chk(m, q.replaceAll('pe in ("resolved", "expired")', '').split('"expired"').length === 2, 'no other place emits "expired"');
   chk(m, !/event = iff\(pe in \("resolved", "expired"\), pe, "expired"\)/.test(q), 'no unconditional expired (the old form)');
   // Empty snapshot: every open incident carried forward (open, or its pending event), plus one "none" row.
-  chk(m, /\| where up == false or \(isnotnull\(pe\) and \(pend == false or pe != "opened"\)\)/.test(b), 'empty snapshot keeps every open incident; else the pending-opened drop of gone entities');
-  chk(m, /event = case\(isnull\(pe\), "none", up, .*, pend, pe, "open"\)/.test(b), 'not up: pending event kept, else "open"; no incident → one "none" row');
+  chk(m, /\| where n_snap == 0 or sl > 0 or \(isnotnull\(pe\) and \(pend == false or pe != "opened"\)\)/.test(b), 'empty snapshot keeps every open incident; else the pending-opened drop of gone entities');
+  chk(m, /event = case\(isnull\(pe\), "none", n_snap > 0 and isnull\(sl\), .*, pend, pe, "open"\)/.test(b), 'not up: pending event kept, else "open"; no incident → one "none" row');
   chk(m, /opened_at = po, notified_at = pt, last_seen_at_open = pl\)$/.test(b), 'carried rows keep opened_at (same incident_id) and notified_at');
-  chk(m, kind === 'source' || q.length < 4000, `asset writer under 4000 chars (${q.length})`);
+  chk(m, kind === 'source' || q.length <= 4200, `asset writer within 4200 chars (${q.length})`);
 }
 console.log(fail ? `ledger-stale: ${fail} failure(s)` : `ledger-stale OK (${n} checks)`);
 process.exit(fail ? 1 : 0);

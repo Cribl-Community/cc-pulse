@@ -25,7 +25,7 @@ const big = [{ worker_group: 'g', input: 'syslog:big', senders: 12000, perMinute
 
 const ok1 = find({ load: 'hourly', census: steady });
 t('steady census on a load that fits: ok', ok1?.status === 'ok');
-const over = find({ load: 'daily', census: big });
+const over = find({ load: 'daily', census: big, censusRows: [{ worker_group: 'g', input: 'syslog:big', asset_src: 'a', senders: 12000, heartbeats: 12000 * 40 * 60, minutes: 60, sender_minutes: 12000 * 60 }] });
 t('over its ceiling: warn', over?.status === 'warn');
 t('over: fix goes to Setup', over?.fix?.to === '/settings/setup');
 const sus = find({ load: 'hourly', census: churn });
@@ -42,5 +42,15 @@ t('census a week old: no row, no stale Open Sender names advice', at(24 * 7) ===
 t('stale census over the ceiling: no stale Open Setup advice either',
   H.healthChecks({ nowMs: NOW, load: 'daily', census: big, censusAt: NOW - 2 * 3600_000 }).find((c) => c.id === 'search:fleet-size') === undefined);
 t('censusFresh', H.censusFresh(undefined, NOW) === true && H.censusFresh(NOW - 3599_000, NOW) === true && H.censusFresh(NOW - 3600_000, NOW) === false);
+
+/* 081 D10: fires only when the installed period is not the recommendation AND its verdict is not ok */
+const src = (senders) => [{ worker_group: 'g', input: 'syslog:x', senders, perMinute: senders, churn: 1, srcs: [], suspect: false }];
+const rowsF = (senders, f) => [{ worker_group: 'g', input: 'syslog:x', asset_src: 'a', senders, heartbeats: senders * f * 60, minutes: 60, sender_minutes: senders * 60 }];
+const d4 = find({ load: 'daily', census: src(4000), censusRows: rowsF(4000, 120) });
+t('daily, 4,000 senders x fanout 120: warns with the D10 title', d4?.status === 'warn' && d4.title === 'The refresh period is too short or too long for 4,000 senders');
+t('hourly, 1,430 senders: no warning', find({ load: 'hourly', census: src(1430), censusRows: rowsF(1430, 2) })?.status === 'ok');
+t('sixhourly, 12,000 senders: no warning', find({ load: 'sixhourly', census: src(12000), censusRows: rowsF(12000, 2) })?.status !== 'warn');
+const strs = JSON.stringify([d4, ok1, over]);
+t('no "Search load" or "Economy" in the check strings', !/Search load|Economy/.test(strs));
 
 process.exit(fail ? 1 : 0);

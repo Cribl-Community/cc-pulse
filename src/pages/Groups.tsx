@@ -28,6 +28,17 @@ function SenderMark({ asset, inv }: { asset: string; inv: Inventory }) {
   return <>{label}{received ? <>{' '}<Text variant="body-xs-normal" color="subtle">{received}</Text></> : null}</>;
 }
 
+/** One source's senders, sorted by name: the list page's inline detail and the group page's Drill detail. */
+function SendersTable({ list, inventory }: { list: Entity[]; inventory: Inventory }) {
+  const rows = [...list].sort((a, b) => a.asset.localeCompare(b.asset)).map((e) => ({ ...e, id: e.key }));
+  return <Table density="compact" appearance="flat" items={rowsOf(rows, ['asset', 'crit', 'state', 'team'])} visibleColumns={vis(['asset', 'crit', 'state', 'team'])}
+    columns={cols([
+      { id: 'asset', label: 'Sender', render: (_, e) => <SenderLink e={e} inv={inventory} className="lk" /> },
+      { id: 'crit', label: 'Crit', render: (_, e) => <CritTag info={inventory[e.asset]} /> },
+      { id: 'state', label: 'State', render: (v) => <StateTag state={v} /> },
+      { id: 'team', label: 'Owner', render: (_, e) => inventory[e.asset]?.team ?? <Text color="subtle">—</Text> }])} />;
+}
+
 function SourcesTable({ rows, linkTo, inventory }: { rows: SrcRow[]; linkTo: (r: SrcRow) => string; inventory: Inventory }) {
   return <Table density="compact" appearance="flat" items={rowsOf(rows, ['input', 'group', 'health', 'reporting', 'missing', 'mix'])} visibleColumns={vis(['input', 'group', 'health', 'reporting', 'missing', 'mix'])}
     columns={cols([
@@ -50,6 +61,13 @@ export function Groups() {
   const busy = loading && !updatedAt;
   const groups = [...new Set(fleet.map((e) => e.group))].sort().map((g) => ({ id: g, list: fleet.filter((e) => e.group === g) }));
   const c = countStates(fleet);
+  const sources = useMemo(() => bySource(fleet), [fleet]);
+  // `?source=<group|input>`: the source picked in "All sources", whose senders show in the section below it (on this page,
+  // so a reload keeps it). Clicking the picked source again closes it.
+  const [params] = useSearchParams();
+  const picked = sources.find((r) => r.id === params.get('source'));
+  // Keeps the rest of the query (the time scope lives there too) and only sets or clears `source`.
+  const pickPath = (r: SrcRow) => { const p = new URLSearchParams(params); if (r.id === picked?.id) p.delete('source'); else p.set('source', r.id); return `?${p}`; };
   return (
     <Page timed title="Worker groups">
       <Metric span={3} label="Worker groups" value={busy || gap ? '—' : groups.length} loading={busy} />
@@ -73,8 +91,15 @@ export function Groups() {
 
       <Section id="groups-sources" span={12} title="All sources" description="every source feeding a worker group"
         loading={busy} error={error} onRetry={refresh} empty={!busy && !error && !fleet.length ? gap ? { title: gap.title } : { title: 'No source yet' } : false}>
-        <SourcesTable rows={bySource(fleet)} linkTo={(r) => groupPath(r.group, r.input)} inventory={inventory} />
+        <SourcesTable rows={sources} linkTo={pickPath} inventory={inventory} />
       </Section>
+
+      {picked && (
+        <Section id="groups-source-senders" span={12} title={`Senders on ${srcName(picked.input)}`}
+          description={`${picked.list.length} sender${picked.list.length === 1 ? '' : 's'} in ${picked.group} · ${countStates(picked.list).missing} missing`}
+          action={<Link className="lk" to={groupPath(picked.group, picked.input)}>Open in {picked.group}</Link>}>
+          <SendersTable list={picked.list} inventory={inventory} />
+        </Section>)}
     </Page>);
 }
 
@@ -83,17 +108,11 @@ const TAB_KEYS = TABS.map((t) => t.key);
 
 /** Per-source detail: this source's tile wall (spec 013 §6 — the Drill detail) and its asset table. */
 function SourceDetail({ group, row, inventory }: { group: string; row: RankedSrc; inventory: Inventory }) {
-  const rows = [...row.list].sort((a, b) => a.asset.localeCompare(b.asset)).map((e) => ({ ...e, id: e.key }));
   return (<div className="stack">
     <div className="row"><Text variant="body-md-semibold">{srcName(row.input)}</Text><span className="sp" />
       <Text variant="body-xs-normal" color="subtle">{row.list.length} sender{row.list.length === 1 ? '' : 's'} in {group} · {row.missing} missing ({fmtPct(row.share)})</Text></div>
     <TileWall fleet={row.list} groups={[group]} inventory={inventory} />
-    <Table density="compact" appearance="flat" items={rowsOf(rows, ['asset', 'crit', 'state', 'team'])} visibleColumns={vis(['asset', 'crit', 'state', 'team'])}
-      columns={cols([
-        { id: 'asset', label: 'Sender', render: (_, e) => <SenderLink e={e} inv={inventory} className="lk" /> },
-        { id: 'crit', label: 'Crit', render: (_, e) => <CritTag info={inventory[e.asset]} /> },
-        { id: 'state', label: 'State', render: (v) => <StateTag state={v} /> },
-        { id: 'team', label: 'Owner', render: (_, e) => inventory[e.asset]?.team ?? <Text color="subtle">—</Text> }])} />
+    <SendersTable list={row.list} inventory={inventory} />
   </div>);
 }
 

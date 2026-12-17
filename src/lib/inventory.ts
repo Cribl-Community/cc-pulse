@@ -1,5 +1,6 @@
 import { kvGet, kvPut, publishLookup } from './api';
 import { lookupCsv } from './lookupCsv';
+import { UNCLASSIFIED_CRIT } from './classRules';
 
 /* Asset inventory — slow-changing facts a person enters once (owner, criticality, runbook, HA cluster…).
    Keyed by asset name, not by source: a host sending to syslog AND windows events is one asset with one owner.
@@ -25,8 +26,15 @@ export const CRIT: Record<Criticality, { label: string; long: string; color: 'da
   3: { label: 'P3', long: 'P3 · Medium', color: 'info' },
   4: { label: 'P4', long: 'P4 · Low', color: 'default' },
 };
-/** Unclassified assets sort as P3 so a missing P1 always ranks first, but an unknown asset isn't ignored. */
-export const critOf = (i?: AssetInfo): Criticality => i?.criticality ?? 3;
+/** A valid criticality 1–4, or undefined when the asset is unclassified (unset, "", or out of range). */
+export const validCrit = (c: unknown): Criticality | undefined => {
+  const n = typeof c === 'number' ? c : typeof c === 'string' && c.trim() ? Number(c) : NaN;
+  return n === 1 || n === 2 || n === 3 || n === 4 ? n : undefined;
+};
+/** Spec 079 D3: an unclassified asset is P4 (UNCLASSIFIED_CRIT), as the searches read it (kql.ts CRIT_KQL).
+ *  Takes an asset's info, or a bare criticality value ('', '2', 9…). */
+export const critOf = (i?: AssetInfo | string | number | null): Criticality =>
+  validCrit(i !== null && typeof i === 'object' ? i.criticality : i) ?? (UNCLASSIFIED_CRIT as Criticality);
 
 const MAX_DISPLAY_NAME = 80;
 /** Trimmed display name kept for pulse_names.csv, or undefined when blank or too long. */

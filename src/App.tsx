@@ -1,9 +1,10 @@
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, Link, Navigate, Route, Routes, useHref, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Alert, RouterProvider, Spinner, Text, VerticalNavigation } from '@capra/core';
+import { Alert, Badge, RouterProvider, Spinner, Text, VerticalNavigation } from '@capra/core';
 import { Book, Cog, DatabaseOutlined, HistoryOutlined, HomeOutlined, IdCard, WorkersOutlined } from '@capra/icons';
 import { PulseProvider, TimeScopeProvider } from './state';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { NoveltyProvider, newCount, useNoveltyCtx } from './noveltyContext';
 import { importWithRetry } from './lib/lazyRetry';
 import { Unwired } from './components/Unwired';
 import { hostMode } from './lib/host';
@@ -90,22 +91,28 @@ export function Shell() {
   const navigate = useNavigate();
   const notice = useScopeNotice();
   const active = (to: string) => (to === '/' ? pathname === '/' : pathname.startsWith(to));
+  // Spec 082 D9: the count of new sources, from the shell's one novelty pass (NoveltyProvider).
+  const newSources = newCount(useNoveltyCtx().items).sources;
   return (
     <RouterProvider navigate={(to) => navigate(to)} useHref={useHref}>
       <div className="shell">
+        <div className="shell-nav">
         <VerticalNavigation>
           <div className="nav-brand">
             <img src={pulseMark} alt="" className="nav-brand-mark" />
             <Text variant="heading-xs">Pulse</Text>
           </div>
           <VerticalNavigation.ItemList>
-            {NAV.map((n) => <VerticalNavigation.Item key={n.to} as={Link} to={n.to} icon={<n.icon />} label={n.label} isActive={active(n.to)} />)}
+            {NAV.map((n) => <VerticalNavigation.Item key={n.to} as={Link} to={n.to} icon={<n.icon />} label={n.label} isActive={active(n.to)}
+              rightElement={n.to === '/sender-names' && newSources > 0
+                ? <Badge appearance="info" count={newSources} aria-label={`${newSources} new source${newSources === 1 ? '' : 's'}`} /> : undefined} />)}
           </VerticalNavigation.ItemList>
           <VerticalNavigation.Footer>
             <VerticalNavigation.Item as={Link} to="/settings/general" icon={<Cog />} label="Settings" isActive={active('/settings')} />
             <VerticalNavigation.Item as={Link} to="/docs" icon={<Book />} label="Documentation" isActive={active('/docs')} />
           </VerticalNavigation.Footer>
         </VerticalNavigation>
+        </div>
         <main className="main">
           {notice && <Alert appearance="info" onDismiss>{notice}</Alert>}
           <Suspense fallback={<Spinner />}>
@@ -126,7 +133,7 @@ export default function App() {
   // an error there unmounts the whole app and leaves a blank frame. It sits outside the router, so no in-app link.
   return (
     <ErrorBoundary outsideRouter>
-      <BrowserRouter basename={window.CRIBL_BASE_PATH}><TimeScopeProvider><PulseProvider><SetupGuide><Shell /></SetupGuide></PulseProvider></TimeScopeProvider></BrowserRouter>
+      <BrowserRouter basename={window.CRIBL_BASE_PATH}><TimeScopeProvider><PulseProvider><NoveltyProvider><SetupGuide><Shell /></SetupGuide></NoveltyProvider></PulseProvider></TimeScopeProvider></BrowserRouter>
     </ErrorBoundary>
   );
 }

@@ -15,7 +15,7 @@ const COLS = ['when', 'version', 'load', 'holds', 'restore'] as const;
 /** Sample slots shown in demo, which reads and writes nothing. */
 const DEMO_BACKUPS: BackupIndexEntry[] = [
   { slot: 0, at: '2026-11-24T10:42:00Z', n: 2, app: '1.2.0', load: 'standard', counts: { saved: 7, notifications: 12, lookups: 3 } },
-  { slot: 1, at: '2026-11-20T09:15:00Z', n: 1, app: '1.1.0', load: 'economy', counts: { saved: 6, notifications: 12, lookups: 3 } },
+  { slot: 1, at: '2026-11-20T09:15:00Z', n: 1, app: '1.1.0', load: 'daily', counts: { saved: 6, notifications: 12, lookups: 3 } },
 ];
 
 /** The steps of a confirmed run, one line each, with its outcome. */

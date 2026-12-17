@@ -81,7 +81,7 @@ t('isProxyTimeout: "Request timeout" yes, "Failed to fetch" no',
 {
   const { calls } = fakeCribl((id) => (id === 'pulse_state' ? 'bad' : 'ok'));
   const r = await stateStep().run().then(() => 'passed', (e) => e.message);
-  t(`a 400 is not retried or re-read (${r.slice(0, 40)})`, /^400 /.test(r) && calls.filter((c) => c.method === 'GET').length === 1);
+  t(`a 400 is not retried or re-read (${r.slice(0, 40)})`, /^400 /.test(r) && calls.filter((c) => c.method === 'GET' && !c.u.includes('/kvstore/')).length === 1); // the one kvstore GET is the deploy's periodSince read (083 D13)
 }
 {
   fakeCribl((id) => (id === 'pulse_state' ? 'late504' : 'ok'));

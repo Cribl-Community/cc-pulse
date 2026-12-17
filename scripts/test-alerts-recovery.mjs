@@ -119,7 +119,7 @@ for (const rollup of ['off', 'auto']) {
 /* ── Alerts page wiring ── */
 const page = readFileSync(join(root, 'src/pages/Alerts.tsx'), 'utf8');
 t('Alerts: Switch "Send recovery notifications" bound to notify.recovery (default on)', /<Switch aria-label="Send recovery notifications" checked=\{settings\.notify\.recovery !== false\}/.test(page) && page.includes('<Text>Send recovery notifications</Text>'));
-t('Alerts: NumberField "Remind every (hours)" bound to notify.remindH (default 0)', /<NumberField label="Remind every \(hours\)" value=\{settings\.notify\.remindH \?\? 0\} min=\{0\}/.test(page) && /remindH: normalizeRemindH\(v\)/.test(page));
+t('Alerts: NumberField "Remind every (hours)" bound to notify.remindH (default 0)', /label: 'Remind every'/.test(page) && /remindH: Math\.max\(0, Math\.round\(v\)/.test(page) && /notify: \{ \.\.\.settings\.notify, classes \}/.test(page));
 
 /* ── src/state.tsx untouched ── */
 // (F7 wired state.tsx to the cadence, so the "untouched" check was retired.)

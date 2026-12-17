@@ -30,7 +30,7 @@ export function liveReviewInput(status: DeployStatus | null, settings: AppSettin
 
 /**
  * What the confirmation reads when it opens (§4/§6, read-only): each group's commit before this deploy, and on a switch
- * to Economy the open incidents of the latest ledger runs. A failed read leaves the commit unknown / the count 0.
+ * to Once a day the open incidents of the latest ledger runs. A failed read leaves the commit unknown / the count 0.
  */
 export async function readConfirm(groups: string[], wantOpen: boolean): Promise<{ commits: { group: string; commit: string | null }[]; open: number }> {
   const [commits, open] = await Promise.all([

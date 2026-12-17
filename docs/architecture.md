@@ -25,5 +25,5 @@ The heartbeats, incidents and lookups all stay in Cribl Stream, Lake and Search.
 ## Next
 
 * [Stream pack](stream-pack.md): what the pack does to each event.
-* [Search chain](search-chain.md): the scheduled searches and the Search load you pick.
+* [Search chain](search-chain.md): the scheduled searches and the refresh period you pick.
 * [Sender names](sender-names.md): how a sender is named.

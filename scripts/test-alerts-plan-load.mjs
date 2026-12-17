@@ -155,7 +155,7 @@ t('daily: route searches not re-created or updated with a schedule on', !eco.cal
 t('daily: unrelated search untouched', !eco.calls.some((c) => c.method !== 'GET' && /user_search/.test(c.u)));
 t('daily: no DELETE with route searches', !eco.calls.some((c) => c.method === 'DELETE'));
 const scheduled = [...eco.store.values()].filter((x) => x.id.startsWith('pulse_') && x.schedule?.enabled !== false).map((x) => x.id);
-t('daily: the roll call and its reader are the only scheduled Pulse searches', scheduled.sort().join() === 'pulse_roll_call,pulse_roll_call_notify');
+t('daily: the roll call and its reader are the only scheduled Pulse searches', scheduled.sort().join() === 'pulse_roll_call,pulse_roll_call_notify,pulse_seen');
 const onlyChild = D.alertsPlan(mk('daily', ['a']), true, { nowS: 0, existing: ['pulse_route_r1_missing'] }, []);
 t('daily: parent absent, its route search present (context): disable step kept', onlyChild.some((x) => x.id === 'pulse_alert_missing' && /^Disable/.test(x.title))
   && onlyChild.some((x) => x.id === 'pulse_alert_source_down' && /^Disable/.test(x.title)));

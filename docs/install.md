@@ -43,14 +43,15 @@ Every setting has a safe default, so Pulse deploys with no configuration. The se
 | Sender key per source | No | Where the sender name lives (Sender names page) | `csv:2 \| ip` | per worker group |
 | AI provider | No | Cribl AI (default), Anthropic or OpenAI (Settings → General) | Cribl AI | per-app |
 
-**Search load** (Settings → Setup → Search) sets how often Cribl Search runs Pulse's saved searches. Four loads exist, lightest first:
+**Refresh period** (Settings → Setup → Search) sets how often Cribl Search runs Pulse's saved searches. Five periods exist, shortest first. Pulse recommends one from the senders it found while listening. Volume doesn't change cost, and Once a day is never recommended:
 
-* **Economy · once a day** runs one roll call a day, at the time and in the time zone you choose. It sends no incident alerts. It suits fleets of up to 5,000 to 10,000 senders: its one search reads a day of heartbeats at once, and on a larger fleet it can run out of Search time and fail. Use Every hour or Every 15 minutes there.
-* **Every hour** runs 145 searches a day and alerts about 90 min after a sender goes silent.
+* **Every 6 hours** runs at 00:00, 06:00, 12:00 and 18:00 UTC with an hourly rollup: 45 searches a day.
+* **Once a day** runs one roll call a day, at the time and in the time zone you choose. It sends no incident alerts, only a daily brief of missing senders: see [Once a day: a daily brief, not alerts](incidents.md#once-a-day-a-daily-brief-not-alerts). It suits fleets of up to 5,000 to 10,000 senders: its one search reads a day of heartbeats at once, and on a larger fleet it can run out of Search time and fail. Use Every hour or Every 15 minutes there.
+* **Every hour** runs 145 searches a day and alerts about 2 hours after a sender goes silent.
 * **Every 15 minutes (recommended)** runs 600 searches a day and alerts about 27 min after.
 * **Every 5 minutes (experimental)** runs about 3× the searches of every 15 minutes and alerts about 11 min after. It sits under *Advanced*, and it is meant for short tests on a small fleet.
 
-Picking a load writes nothing to Cribl until you deploy from Setup. Until then, Cribl Search keeps the schedule it has. See [The Search chain and search load](search-chain.md) for the details.
+Picking a period writes nothing to Cribl until you deploy from Setup. Until then, Cribl Search keeps the schedule it has. See [The Search chain and refresh period](search-chain.md) for the details.
 
 ## Next Steps
 

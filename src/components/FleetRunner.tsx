@@ -42,7 +42,7 @@ type Actions = {
 
 /** One confirmation for a fleet plan, then per-lane progress with Retry and Skip on a failed lane. */
 export function FleetRunner({
-  lanes, steps, rows, open, onClose, onDone, onSettle, onPhase, onStart, status: seed = {}, demo = false, notes = [], intro, onReviewAll, onDetails, onRunLog, children,
+  lanes, steps, rows, open, onClose, onDone, onSettle, onPhase, onStart, status: seed = {}, demo = false, onDemoDeploy, notes = [], intro, onReviewAll, onDetails, onRunLog, children,
 }: {
   /** Spec 062 D1: opens the run view at a step (a failed lane's `failed at … — details` link). */
   onDetails?: (stepId: string) => void;
@@ -56,6 +56,8 @@ export function FleetRunner({
   onReviewAll?: () => void;
   /** Demo data: the confirmation shows a disabled Deploy and never runs anything. */
   demo?: boolean;
+  /** Demo only (spec 081 F6): "Deploy on demo data" records the chosen period in page memory (no request, no plan run). */
+  onDemoDeploy?: () => void;
   lanes: Lane[];
   steps: Step[];
   rows: { where: string; text: string }[];
@@ -237,6 +239,7 @@ export function FleetRunner({
         ) : demo ? (
           <div className="row">
             <Button variant="secondary" onClick={onClose}>Cancel</Button>
+            {onDemoDeploy && <Button variant="secondary" onClick={onDemoDeploy}>Deploy on demo data</Button>}
             <Button variant="primary" disabled>Deploy</Button>
           </div>
         ) : undefined}

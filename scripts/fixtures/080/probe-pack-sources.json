@@ -1,0 +1,209 @@
+{
+ "note": "Synthetic. 5-min window, 60 s slots, wg-prod. Spec 080 AC2/AC3.",
+ "startS": 1797238320,
+ "endS": 1797238620,
+ "keys": {},
+ "rows": [
+  {
+   "worker_group": "wg-prod",
+   "input": "syslog:pck-src-siemens-scalance.src-siemens-scalance-syslog",
+   "rule": "json:host",
+   "senders": 212,
+   "events": 206000,
+   "sender_slots": 1060,
+   "port_values": 0,
+   "ip_values": 0
+  },
+  {
+   "worker_group": "wg-prod",
+   "input": "syslog:pck-src-siemens-scalance.src-siemens-scalance-syslog",
+   "rule": "ip",
+   "senders": 3610,
+   "events": 206000,
+   "sender_slots": 3800,
+   "port_values": 3610,
+   "ip_values": 3610
+  },
+  {
+   "worker_group": "wg-prod",
+   "input": "syslog:pck-src-siemens-scalance.src-siemens-scalance-syslog",
+   "rule": "json:hostname",
+   "senders": 212,
+   "events": 125660,
+   "sender_slots": 1060,
+   "port_values": 0,
+   "ip_values": 0
+  },
+  {
+   "worker_group": "wg-prod",
+   "input": "syslog:pck-src-aruba-central.src-aruba-central-syslog",
+   "rule": "json:host",
+   "senders": 1,
+   "events": 91500,
+   "sender_slots": 5,
+   "port_values": 0,
+   "ip_values": 0
+  },
+  {
+   "worker_group": "wg-prod",
+   "input": "syslog:pck-src-aruba-central.src-aruba-central-syslog",
+   "rule": "ip",
+   "senders": 1430,
+   "events": 91500,
+   "sender_slots": 1550,
+   "port_values": 1430,
+   "ip_values": 1430
+  },
+  {
+   "worker_group": "wg-prod",
+   "input": "syslog:pck-src-forescout-nac.src-forescout-nac-syslog",
+   "rule": "json:host",
+   "senders": 6,
+   "events": 48000,
+   "sender_slots": 30,
+   "port_values": 0,
+   "ip_values": 0
+  },
+  {
+   "worker_group": "wg-prod",
+   "input": "syslog:pck-src-forescout-nac.src-forescout-nac-syslog",
+   "rule": "ip",
+   "senders": 1365,
+   "events": 48000,
+   "sender_slots": 1450,
+   "port_values": 1365,
+   "ip_values": 1365
+  },
+  {
+   "worker_group": "wg-prod",
+   "input": "syslog:pck-src-forescout-nac.src-forescout-nac-syslog",
+   "rule": "kv:dvchost",
+   "senders": 6,
+   "events": 42240,
+   "sender_slots": 30,
+   "port_values": 0,
+   "ip_values": 0
+  },
+  {
+   "worker_group": "wg-prod",
+   "input": "syslog:pck-src-checkpoint-firewall.src-checkpoint-firewall-syslog-on-prem",
+   "rule": "ip",
+   "senders": 448,
+   "events": 110500,
+   "sender_slots": 2215,
+   "port_values": 0,
+   "ip_values": 448
+  },
+  {
+   "worker_group": "wg-prod",
+   "input": "syslog:pck-src-checkpoint-firewall.src-checkpoint-firewall-syslog-on-prem",
+   "rule": "json:host",
+   "senders": 448,
+   "events": 110500,
+   "sender_slots": 2215,
+   "port_values": 0,
+   "ip_values": 448
+  },
+  {
+   "worker_group": "wg-prod",
+   "input": "syslog:pck-src-thales-ciphertrust-kms.src-thales-ciphertrust-kms-syslog",
+   "rule": "ip",
+   "senders": 147,
+   "events": 1550,
+   "sender_slots": 700,
+   "port_values": 0,
+   "ip_values": 147
+  },
+  {
+   "worker_group": "wg-prod",
+   "input": "syslog:pck-src-thales-ciphertrust-kms.src-thales-ciphertrust-kms-syslog",
+   "rule": "json:host",
+   "senders": 4,
+   "events": 1504,
+   "sender_slots": 20,
+   "port_values": 0,
+   "ip_values": 0
+  },
+  {
+   "worker_group": "wg-prod",
+   "input": "syslog:pck-src-skyhigh-proxy.src-skyhigh-proxy-syslog",
+   "rule": "ip",
+   "senders": 133,
+   "events": 64000,
+   "sender_slots": 660,
+   "port_values": 0,
+   "ip_values": 133
+  },
+  {
+   "worker_group": "wg-prod",
+   "input": "syslog:pck-src-skyhigh-proxy.src-skyhigh-proxy-syslog",
+   "rule": "json:host",
+   "senders": 133,
+   "events": 64000,
+   "sender_slots": 660,
+   "port_values": 0,
+   "ip_values": 133
+  },
+  {
+   "worker_group": "wg-prod",
+   "input": "syslog:in_syslog_new",
+   "rule": "ip",
+   "senders": 400,
+   "events": 2000,
+   "sender_slots": 200,
+   "port_values": 0,
+   "ip_values": 400
+  }
+ ],
+ "totals": [
+  {
+   "worker_group": "wg-prod",
+   "input": "syslog:pck-src-siemens-scalance.src-siemens-scalance-syslog",
+   "events": 206000,
+   "slots": 5,
+   "asset_src": "ip"
+  },
+  {
+   "worker_group": "wg-prod",
+   "input": "syslog:pck-src-aruba-central.src-aruba-central-syslog",
+   "events": 91500,
+   "slots": 5,
+   "asset_src": "ip"
+  },
+  {
+   "worker_group": "wg-prod",
+   "input": "syslog:pck-src-forescout-nac.src-forescout-nac-syslog",
+   "events": 48000,
+   "slots": 5,
+   "asset_src": "ip"
+  },
+  {
+   "worker_group": "wg-prod",
+   "input": "syslog:pck-src-checkpoint-firewall.src-checkpoint-firewall-syslog-on-prem",
+   "events": 110500,
+   "slots": 5,
+   "asset_src": "ip"
+  },
+  {
+   "worker_group": "wg-prod",
+   "input": "syslog:pck-src-thales-ciphertrust-kms.src-thales-ciphertrust-kms-syslog",
+   "events": 1550,
+   "slots": 5,
+   "asset_src": "ip"
+  },
+  {
+   "worker_group": "wg-prod",
+   "input": "syslog:pck-src-skyhigh-proxy.src-skyhigh-proxy-syslog",
+   "events": 64000,
+   "slots": 5,
+   "asset_src": "ip"
+  },
+  {
+   "worker_group": "wg-prod",
+   "input": "syslog:in_syslog_new",
+   "events": 2000,
+   "slots": 2,
+   "asset_src": "ip"
+  }
+ ]
+}

@@ -16,7 +16,9 @@ const bundle = async (src, out) => {
   execFileSync(join(root, 'node_modules/.bin/esbuild'), [join(root, src), '--bundle', '--format=esm', '--platform=neutral', `--outfile=${join(tmp, out)}`, '--log-level=error'], { stdio: 'pipe' });
   return import(join(tmp, out));
 };
-const K = await bundle('src/lib/kql.ts', 'k.mjs');
+const K0 = await bundle('src/lib/kql.ts', 'k.mjs');
+// pulse_seen (spec 084 D11b) is covered by test-seen-query.mjs; these pins are about the original seven searches.
+const K = { ...K0, savedSearches: (s) => K0.savedSearches(s).filter((d) => d.id !== 'pulse_seen') };
 const C = await bundle('src/lib/cadence.ts', 'c.mjs');
 const R = await bundle('src/lib/rollup.ts', 'r.mjs');
 
@@ -67,8 +69,14 @@ function outputs(s) {
   return o;
 }
 const sha = (x) => createHash('sha256').update(x).digest('hex').slice(0, 20);
+// Spec 079 D3: kql.ts CRIT_KQL replaced the old "unclassified is P3" expression and nothing else. The pins below
+// predate it, so each text is hashed with CRIT_KQL put back to the old expression: any other change still fails.
+const OLD_CRIT = 'iff(isempty(tostring(criticality)), "3", tostring(criticality))';
+// Spec 084 D16: the expired wording changed; put the old one back (24 h window) before hashing.
+const unD16 = (v) => v.replaceAll(' forgotten after 30 days; Pulse', ' left the 24 h window; Pulse');
+const unD3 = (v) => (typeof K.CRIT_KQL === 'string' ? unD16(v).replaceAll(K.CRIT_KQL, OLD_CRIT).replaceAll(JSON.stringify(K.CRIT_KQL).slice(1, -1), JSON.stringify(OLD_CRIT).slice(1, -1)) : v);
 const hashes = () => Object.fromEntries(Object.entries(variants).map(([vn, s]) =>
-  [vn, Object.fromEntries(Object.entries(outputs(s)).map(([k, v]) => [k, sha(v)]))]));
+  [vn, Object.fromEntries(Object.entries(outputs(s)).map(([k, v]) => [k, sha(unD3(v))]))]));
 
 if (process.argv.includes('--print')) { console.log(JSON.stringify(hashes(), null, 2)); process.exit(0); }
 
@@ -82,11 +90,11 @@ if (process.argv.includes('--print')) { console.log(JSON.stringify(hashes(), nul
 // Spec 070 review: pulse_alert_missing labels a long display as 40 characters + an ellipsis + the received name.
 const STANDARD = {
   auto: {
-    savedSearches: '8f1676262bb1fb879859', 'query:pulse_rollup': 'cda960ef9c1dd568d9b1', 'query:pulse_state': '83d253cf03ee66dfea63',
-    'query:pulse_ledger_asset': '1a0aa755d60b00be8a32', 'query:pulse_ledger_source': '89aa67b4aae9aff668e5', 'query:pulse_alert_missing': '436b6804b4a9529bd0e5',
+    savedSearches: 'c9d886d73cf4fad44916', 'query:pulse_rollup': 'cda960ef9c1dd568d9b1', 'query:pulse_state': '83d253cf03ee66dfea63',
+    'query:pulse_ledger_asset': '22d1cfec0f3a703f6d80', 'query:pulse_ledger_source': 'ecb6736c7b62a9d10045', 'query:pulse_alert_missing': '436b6804b4a9529bd0e5',
     'query:pulse_alert_source_down': 'cdfebbe6e32bd0427799', 'query:pulse_source_digest': 'c7b0f8d2900dafa48700', alertMissing: '436b6804b4a9529bd0e5',
     body: '4e06aa37d26c740d62c8', entityQuery: '72bac15774ed1b5882c6', sourceQuery: '4c77308d10c47e7f1692', rollupQuery: 'cda960ef9c1dd568d9b1',
-    rollupBackfill: '41cb8c4dc83a7aaf3e3f', ledgerAsset: '1a0aa755d60b00be8a32', ledgerSource: '89aa67b4aae9aff668e5', activityQuery: '914362c0afc9efe0b7ba',
+    rollupBackfill: '41cb8c4dc83a7aaf3e3f', ledgerAsset: '22d1cfec0f3a703f6d80', ledgerSource: 'ecb6736c7b62a9d10045', activityQuery: '914362c0afc9efe0b7ba',
     fleetQuery: 'c349cfa1604751c1e97a', gapsQuery: 'f458cdebcf4b253abfaf', gapsCutEdges: '9d9f4a0c9611c64ba50a',
     'activityParts:day': '4d2daa6f2fb759d8b9e4', 'activityParts60:day': '6d625dc1561baa435a38', 'fleetParts:day': '7bb3f84e516b5bb59446', 'gapsParts:day': 'e81b38b722012686b1f7', 'rollupApplies:day': 'b5bea41b6c623f7c09f1',
     'activityParts:old': '3ba1b7ebb3076db8d512', 'activityParts60:old': '6d625dc1561baa435a38', 'fleetParts:old': 'd9c8083fb39eccaa961a', 'gapsParts:old': '3e20e68a87fc37d6118c', 'rollupApplies:old': 'b5bea41b6c623f7c09f1',
@@ -95,11 +103,11 @@ const STANDARD = {
     historyCutS: 'e13a7d74d8e66c718643',
   },
   off: {
-    savedSearches: 'f0a4d3c60a62b084f4af', 'query:pulse_rollup': 'cda960ef9c1dd568d9b1', 'query:pulse_state': '3474d308017546a53ebf',
-    'query:pulse_ledger_asset': '3ed0caa4c8398ee3f2bc', 'query:pulse_ledger_source': 'cc96c7c79e74f61f393a', 'query:pulse_alert_missing': '436b6804b4a9529bd0e5',
+    savedSearches: 'b3af92302ff4e418d9c9', 'query:pulse_rollup': 'cda960ef9c1dd568d9b1', 'query:pulse_state': '3474d308017546a53ebf',
+    'query:pulse_ledger_asset': '2bc8208551a4af24b625', 'query:pulse_ledger_source': 'f093a7589395fb6dbac8', 'query:pulse_alert_missing': '436b6804b4a9529bd0e5',
     'query:pulse_alert_source_down': 'cdfebbe6e32bd0427799', 'query:pulse_source_digest': '8a79f04d613bfb9ddd9f', alertMissing: '436b6804b4a9529bd0e5',
     body: '2ba50723440000b8d940', entityQuery: '059fdd702725e755b6e9', sourceQuery: 'cc02de6dcb827a6c74cb', rollupQuery: 'cda960ef9c1dd568d9b1',
-    rollupBackfill: '41cb8c4dc83a7aaf3e3f', ledgerAsset: '3ed0caa4c8398ee3f2bc', ledgerSource: 'cc96c7c79e74f61f393a', activityQuery: '914362c0afc9efe0b7ba',
+    rollupBackfill: '41cb8c4dc83a7aaf3e3f', ledgerAsset: '2bc8208551a4af24b625', ledgerSource: 'f093a7589395fb6dbac8', activityQuery: '914362c0afc9efe0b7ba',
     fleetQuery: 'c349cfa1604751c1e97a', gapsQuery: 'f458cdebcf4b253abfaf', gapsCutEdges: '9d9f4a0c9611c64ba50a',
     'activityParts:day': '6135675a2324263b8375', 'activityParts60:day': '6d625dc1561baa435a38', 'fleetParts:day': 'fef4c8304337d15c2d7b', 'gapsParts:day': '255cdea263df15243051', 'rollupApplies:day': 'fcbcf165908dd18a9e49',
     'activityParts:old': '6135675a2324263b8375', 'activityParts60:old': '6d625dc1561baa435a38', 'fleetParts:old': 'fef4c8304337d15c2d7b', 'gapsParts:old': 'd9179a41e2a4d6407e56', 'rollupApplies:old': 'fcbcf165908dd18a9e49',
@@ -108,11 +116,11 @@ const STANDARD = {
     historyCutS: 'e13a7d74d8e66c718643',
   },
   remind: {
-    savedSearches: '74282eb757b12535bf09', 'query:pulse_rollup': 'cda960ef9c1dd568d9b1', 'query:pulse_state': '4028685c1ead5d97ea44',
-    'query:pulse_ledger_asset': 'aaf251b6e24debba9599', 'query:pulse_ledger_source': '871606b55472ef453b1b', 'query:pulse_alert_missing': '436b6804b4a9529bd0e5',
+    savedSearches: '14d8aedddca84fb9aaac', 'query:pulse_rollup': 'cda960ef9c1dd568d9b1', 'query:pulse_state': '4028685c1ead5d97ea44',
+    'query:pulse_ledger_asset': '32c2838eacdd59fdbcd3', 'query:pulse_ledger_source': '235a86a0313ba836d3a0', 'query:pulse_alert_missing': '436b6804b4a9529bd0e5',
     'query:pulse_alert_source_down': 'cdfebbe6e32bd0427799', 'query:pulse_source_digest': 'c7b0f8d2900dafa48700', alertMissing: '436b6804b4a9529bd0e5',
     body: '1e38c9345a781d838a72', entityQuery: '36e2073920cd6fea9b48', sourceQuery: '7ef8eb60ec889a20dd8f', rollupQuery: 'cda960ef9c1dd568d9b1',
-    rollupBackfill: '41cb8c4dc83a7aaf3e3f', ledgerAsset: 'aaf251b6e24debba9599', ledgerSource: '871606b55472ef453b1b', activityQuery: '914362c0afc9efe0b7ba',
+    rollupBackfill: '41cb8c4dc83a7aaf3e3f', ledgerAsset: '32c2838eacdd59fdbcd3', ledgerSource: '235a86a0313ba836d3a0', activityQuery: '914362c0afc9efe0b7ba',
     fleetQuery: 'c349cfa1604751c1e97a', gapsQuery: 'f458cdebcf4b253abfaf', gapsCutEdges: '9d9f4a0c9611c64ba50a',
     'activityParts:day': '4d2daa6f2fb759d8b9e4', 'activityParts60:day': '6d625dc1561baa435a38', 'fleetParts:day': '7bb3f84e516b5bb59446', 'gapsParts:day': 'e81b38b722012686b1f7', 'rollupApplies:day': 'b5bea41b6c623f7c09f1',
     'activityParts:old': '3ba1b7ebb3076db8d512', 'activityParts60:old': '6d625dc1561baa435a38', 'fleetParts:old': 'd9c8083fb39eccaa961a', 'gapsParts:old': '3e20e68a87fc37d6118c', 'rollupApplies:old': 'b5bea41b6c623f7c09f1',
@@ -121,11 +129,11 @@ const STANDARD = {
     historyCutS: 'e13a7d74d8e66c718643',
   },
   legacy: {
-    savedSearches: 'f0a4d3c60a62b084f4af', 'query:pulse_rollup': 'cda960ef9c1dd568d9b1', 'query:pulse_state': '3474d308017546a53ebf',
-    'query:pulse_ledger_asset': '3ed0caa4c8398ee3f2bc', 'query:pulse_ledger_source': 'cc96c7c79e74f61f393a', 'query:pulse_alert_missing': '436b6804b4a9529bd0e5',
+    savedSearches: 'b3af92302ff4e418d9c9', 'query:pulse_rollup': 'cda960ef9c1dd568d9b1', 'query:pulse_state': '3474d308017546a53ebf',
+    'query:pulse_ledger_asset': '2bc8208551a4af24b625', 'query:pulse_ledger_source': 'f093a7589395fb6dbac8', 'query:pulse_alert_missing': '436b6804b4a9529bd0e5',
     'query:pulse_alert_source_down': 'cdfebbe6e32bd0427799', 'query:pulse_source_digest': '8a79f04d613bfb9ddd9f', alertMissing: '436b6804b4a9529bd0e5',
     body: '2ba50723440000b8d940', entityQuery: '059fdd702725e755b6e9', sourceQuery: 'cc02de6dcb827a6c74cb', rollupQuery: 'cda960ef9c1dd568d9b1',
-    rollupBackfill: '41cb8c4dc83a7aaf3e3f', ledgerAsset: '3ed0caa4c8398ee3f2bc', ledgerSource: 'cc96c7c79e74f61f393a', activityQuery: '914362c0afc9efe0b7ba',
+    rollupBackfill: '41cb8c4dc83a7aaf3e3f', ledgerAsset: '2bc8208551a4af24b625', ledgerSource: 'f093a7589395fb6dbac8', activityQuery: '914362c0afc9efe0b7ba',
     fleetQuery: 'c349cfa1604751c1e97a', gapsQuery: 'f458cdebcf4b253abfaf', gapsCutEdges: '9d9f4a0c9611c64ba50a',
     'activityParts:day': '6135675a2324263b8375', 'activityParts60:day': '6d625dc1561baa435a38', 'fleetParts:day': 'fef4c8304337d15c2d7b', 'gapsParts:day': '255cdea263df15243051', 'rollupApplies:day': 'fcbcf165908dd18a9e49',
     'activityParts:old': '6135675a2324263b8375', 'activityParts60:old': '6d625dc1561baa435a38', 'fleetParts:old': 'fef4c8304337d15c2d7b', 'gapsParts:old': 'd9179a41e2a4d6407e56', 'rollupApplies:old': 'fcbcf165908dd18a9e49',
@@ -156,11 +164,12 @@ t('hourly: the Hourly crons', () => JSON.stringify(Object.fromEntries(hs.map((d)
   pulse_alert_missing: '25 * * * *', pulse_alert_source_down: '25 * * * *', pulse_source_digest: '15 7 * * *' }));
 const hr = hs.find((d) => d.id === 'pulse_rollup');
 t("hourly: the rollup search's earliest is -130m", () => hr.earliest === '-130m');
-t('hourly: the rollup query writes the -130m window', () => hr.query.includes('bin(now() - 7800, 300) + 300') && !hr.query.includes('now() - 1200'));
-t('hourly: the backfill still takes its own range', () => K.rollupQuery(hourly, 86400).includes('bin(now() - 86400, 300) + 300'));
+// Spec 083 D10: Every hour's rollup buckets on 900 s (rollupSpanOf('hourly')).
+t('hourly: the rollup query writes the -130m window', () => hr.query.includes('bin(now() - 7800, 900) + 900') && !hr.query.includes('now() - 1200'));
+t('hourly: the backfill still takes its own range', () => K.rollupQuery(hourly, 86400).includes('bin(now() - 86400, 900) + 900'));
 const hb = K.body(hourly);
 t('hourly: newly_missing window is runEvery 3660', () => /silent_s <= tolerance_s \+ 0 \+ 3660$/.test(hb));
-t('hourly: the tail cut is 5100 s', () => hb.includes('bin(now() - 5100, 300)') && !hb.includes('now() - 1800,'));
+t('hourly: the tail cut is 5100 s', () => hb.includes('bin(now() - 5100, 900)') &&!hb.includes('now() - 1800,'));
 const hst = hs.find((d) => d.id === 'pulse_state').query;
 t('hourly: rollup_ok against maxLagS 4800', () => hst.includes('now() - newest_bucket <= 4800'));
 t('hourly: history cut follows the tail', () => K.historyCutS(NOW, 1800, hourly) === Math.floor((NOW - 5100) / 1800) * 1800
@@ -199,17 +208,17 @@ t('rollupVerdict: maxLagS from the Hourly cadence', () => v(4000, C.cadenceOf('h
 t('rollupMaxLagS(load)', () => R.rollupMaxLagS('standard') === 1500 && R.rollupMaxLagS('hourly') === 4800 && R.rollupMaxLagS('daily') === 1500);
 t('rollupTailS(load)', () => R.rollupTailS('standard') === 1800 && R.rollupTailS('hourly') === 5100);
 
-/* 7 · rollCallQuery computes today once (F3) */
+/* 7 · rollCallQuery computes today once (F3); spec 084 D11: the known senders join today's scan in one body */
 {
   const rq = K.rollCallQuery(daily);
-  const today = K.entityQuery({ ...daily, rollup: 'off', searchLoad: 'daily' });
-  t('rollCallQuery: entityQuery text appears once', () => rq.split(today).length === 2);
-  t('rollCallQuery: eventstats only_carried then the keep filter', () => {
-    const a = rq.indexOf('eventstats only_carried = min(carried) by worker_group, input, asset');
-    return a >= 0 && rq.slice(a).split('\n')[1].trim() === '| where carried == 0 or only_carried == 1'.trim() || rq.slice(a).includes('| where carried == 0 or only_carried == 1');
-  });
-  t('rollCallQuery: reads $vt_results, no leftanti', () => rq.includes('$vt_results') && rq.includes('pulse_roll_call') && !rq.includes('join kind=leftanti'));
-  t('rollCallQuery: n_missing totals after the filter', () => rq.indexOf('n_missing = sum(is_miss)') > rq.indexOf('only_carried == 1'));
+  const raw = { ...daily, rollup: 'off', searchLoad: 'daily' };
+  // Spec 083 R3: the roll call names its last-hour columns events_hour / value_hour (no `_1h` name).
+  const h = K.body(raw).split('\n| extend mw_sc')[0].replace(/\bevents_1h\b/g, 'events_hour').replace(/\bvalue_1h\b/g, 'value_hour');
+  t('rollCallQuery: the raw head appears once, first', () => rq.startsWith(h) && rq.split(h).length === 2);
+  t('rollCallQuery: one body (one maintenance lookup, one overrides lookup)', () => (rq.match(/lookup pulse_maintenance/g) ?? []).length === 1
+    && (rq.match(/lookup pulse_overrides/g) ?? []).length === 1);
+  t('rollCallQuery: reads no $vt_results, no leftanti', () => !rq.includes('$vt_results') && !rq.includes('join kind=leftanti'));
+  t('rollCallQuery: n_missing totals after the states', () => rq.indexOf('n_missing = sum(is_miss)') > rq.indexOf('"not_seen")'));
 }
 
 if (fail) { console.log(`${fail} failed`); process.exit(1); }

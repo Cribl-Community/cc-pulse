@@ -23,9 +23,10 @@ const t = (msg, fn) => { let r; try { r = fn(); } catch (e) { r = `threw ${e.mes
 const base = { dataset: 'pulse_metrics', destination: 'pulse_lake', rollup: 'auto', notify: { targets: [], email: '' }, rollCall: { hour: 7, tz: 'UTC', allClear: false },
   learning: { K: 3, MIN_GAP: 300, MAX_GAP: 14400, LEARN_MIN: 10, LOOKBACK: '-24h', GRACE_S: 0, LAG_MAX: 900, FUTURE_S: 300, VOL_MIN: 0.3, SRC_MIN: 3, SRC_PCT: 0.5 } };
 const now = 1_800_000_000;
-const saved = { query: 'dataset="pulse_metrics" | export to lake pulse_metrics_5m', schedule: { enabled: true } };
-const ctx = (ago) => ({ saved, newestBucket: now - ago, oldestBucket: now - 86400 - 300, nowS: now });
-const dec = (load, ago) => D.rollupDecision(load ? { ...base, searchLoad: load } : base, ctx(ago));
+// Spec 083 D10: Every hour's rollup exports to pulse_metrics_15m, the others to _5m.
+const savedFor = (load) => ({ query: `dataset="pulse_metrics" | export to lake pulse_metrics_${load === 'hourly' ? '15m' : '5m'}`, schedule: { enabled: true } });
+const ctx = (ago, load) => ({ saved: savedFor(load), newestBucket: now - ago, oldestBucket: now - 86400 - 300, nowS: now });
+const dec = (load, ago) => D.rollupDecision(load ? { ...base, searchLoad: load } : base, ctx(ago, load));
 
 t('cadence: hourly rollup.maxLagS is 4800', () => C.cadenceOf('hourly').rollup.maxLagS === 4800);
 
@@ -52,8 +53,8 @@ const modeOf = async (s, c) => {
   await D.alertsPlan(s, true, c).find((x) => x.id === 'pulse_ledger_asset').run();
   return q.includes('rollup_ok') ? 'rollup' : 'raw';
 };
-const mHourly = await modeOf({ ...base, searchLoad: 'hourly' }, ctx(1800));
-const mStd = await modeOf({ ...base, searchLoad: 'standard' }, ctx(1800));
+const mHourly = await modeOf({ ...base, searchLoad: 'hourly' }, ctx(1800, 'hourly'));
+const mStd = await modeOf({ ...base, searchLoad: 'standard' }, ctx(1800, 'standard'));
 t('alertsPlan (hourly, bucket 30 min old): alerts read the rollup', () => mHourly === 'rollup');
 t('alertsPlan (standard, bucket 30 min old): alerts read raw', () => mStd === 'raw');
 

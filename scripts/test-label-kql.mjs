@@ -38,12 +38,18 @@ for (const [name, o] of Object.entries(frozen.combos)) {
   t(lk > 0 && lk < am.indexOf('asset_u') && /url_encode\(asset\)/.test(am) && /project-away[^\n]*\bdisplay_name\b/.test(am.slice(lk)),
     `${name}: pulse_alert_missing joins pulse_names, link on received name, drops display_name`);
 
-  t(ls.includes(label) && ls.length < 4000, `${name}: pulse_ledger_source lists labels (${ls.length} chars)`);
+  t(ls.includes(label) && ls.length <= 4200, `${name}: pulse_ledger_source lists labels (${ls.length} chars)`);
   t(dg.includes(label), `${name}: pulse_source_digest lists labels`);
   if (rc) t(rc.includes(label), `${name}: pulse_roll_call lists labels`);
 
   for (const id of frozen.frozen) {
-    t(q[id] === frozen.searches[name][id], `${name}: ${id} unchanged vs fixture`);
+    // Spec 083 D8/D10: on Every hour / Once a day pulse_rollup bins on SLOT and uses the period's rollup (test-kql-slots).
+    if (id === 'pulse_rollup' && !/^(standard|fast)/.test(name)) continue;
+    // Spec 084 D16: the ledgers read _seen (scripts/test-ledger-seen.mjs), so they differ from the fixture.
+    if (/^pulse_ledger_(asset|source)$/.test(id)) continue;
+    // Spec 079 D3: kql.ts CRIT_KQL replaces the old "unclassified is P3" expression; nothing else changes.
+    const want = frozen.searches[name][id]?.replaceAll('iff(isempty(tostring(criticality)), "3", tostring(criticality))', K.CRIT_KQL);
+    t(q[id] === want, `${name}: ${id} unchanged vs fixture (CRIT_KQL substituted)`);
   }
 }
 

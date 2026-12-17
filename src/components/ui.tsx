@@ -36,6 +36,8 @@ export type PageTab = { key: string; name: string };
 export type PageProps = {
   /** Page title, drawn at heading size. Defaults to the last crumb. */
   title?: ReactNode;
+  /** A Tag drawn next to the title (the Overview's "New N", spec 082 D9). */
+  titleTag?: ReactNode;
   /** Breadcrumb trail. Only parents are shown (the last crumb is the title); none on top-level pages. */
   crumbs?: Crumb[];
   /** One-line subtle description. Use it on detail pages only. */
@@ -79,7 +81,7 @@ export function EmbeddedPage({ children }: { children: ReactNode }) {
   return <EmbeddedCtx.Provider value={true}>{children}</EmbeddedCtx.Provider>;
 }
 
-export function Page({ title, crumbs = [], description, sub, updatedAt, sourceLine, onRefresh, refreshing, actions, tabs, defaultTab, nav, timed, children }: PageProps) {
+export function Page({ title, titleTag, crumbs = [], description, sub, updatedAt, sourceLine, onRefresh, refreshing, actions, tabs, defaultTab, nav, timed, children }: PageProps) {
   const embedded = useContext(EmbeddedCtx);
   const { scope: pageScope } = useTimeScope();
   const [nowS0] = useState(() => Date.now() / 1000);
@@ -103,7 +105,9 @@ export function Page({ title, crumbs = [], description, sub, updatedAt, sourceLi
       <PageHeader
         breadcrumbs={<div className="title">
           {parents.length > 0 && <Breadcrumbs>{parents.map((c, i) => <Breadcrumb key={i} href={c.to} isDisabled={false}>{c.label}</Breadcrumb>)}</Breadcrumbs>}
-          <Text as="h1" variant="heading-sm" FORCE__className="page-title">{heading}</Text>
+          {titleTag
+            ? <div className="page-title-row"><Text as="h1" variant="heading-sm" FORCE__className="page-title">{heading}</Text>{titleTag}</div>
+            : <Text as="h1" variant="heading-sm" FORCE__className="page-title">{heading}</Text>}
           {desc && <Text variant="body-sm-normal" color="subtle" FORCE__className="page-desc">{desc}</Text>}</div>}
         actions={<div className="page-actions">
           {updated}

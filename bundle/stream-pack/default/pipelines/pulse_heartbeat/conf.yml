@@ -2,14 +2,16 @@ output: default
 streamtags: []
 groups: {}
 asyncFuncTimeout: 1000
-description: Per (input, asset) 60s heartbeat as metric events. The asset is resolved even when the host field is missing or useless. Key Advisor samples come from a live capture in the Pulse app, not from this pipeline.
+description: Per (input, asset) heartbeat as metric events, one per PULSE_HB_PERIOD_S (60, 900 or 3600 s). The asset is resolved even when the host field is missing or useless. Key Advisor samples come from a live capture in the Pulse app, not from this pipeline.
 functions:
   - id: comment
     filter: "true"
     conf:
       comment: |
-        pulse_heartbeat v1.3 (spec 012, spike 071). 1 event per (input, asset) per 60 s becomes metric pulse.heartbeat
-        (_value=events, bytes, event_lag_s; dims worker_group, input, asset, asset_src, worker).
+        pulse_heartbeat v1.5 (specs 012, 071, 080, 083). 1 event per (input, asset) per period becomes metric
+        pulse.heartbeat (_value=events, bytes, event_lag_s, hb_period_s; dims worker_group, input, asset, asset_src,
+        worker). The period is C.vars.PULSE_HB_PERIOD_S: 60 (default), 900 or 3600. Suppress takes no expression for
+        its period, so there is one Suppress per period, with exclusive filters (spec 083 D3).
         Asset = C.vars.PULSE_KEYS[input] key spec, else auto (host, host fields, syslog header, devname, IP).
         Key specs and fallbacks: see the pack README.
         The Key Advisor uses a live capture in the Pulse app; heartbeats do not carry raw samples.
@@ -47,11 +49,13 @@ functions:
         if (h) { asset = h; src = 'host'; }
         else {
           const raw = typeof __e._raw === 'string' ? __e._raw : '';
+          const ipOf = (v) => { const t = S(v).trim(); const b = t.match(/^\[([^\]]*)\](?::\d+)?$/); if (b) return b[1];
+            const q = t.match(/^(.*\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})(?::\d+)?$/); return q ? q[1] : t; };
           const dig = (o, p) => p.indexOf('.') < 0 ? o[p] : p.split('.').reduce((a, k) => (a === undefined || a === null ? undefined : a[k]), o);
           let parsed;
           const one = (s) => {
             if (s === 'host') return good(__e.host);
-            if (s === 'ip') return good(__e.__srcIpPort ? S(__e.__srcIpPort).replace(/^\[/, '').replace(/\]?:\d+$/, '') : '');
+            if (s === 'ip') return good(__e.__srcIpPort ? ipOf(__e.__srcIpPort) : '');
             if (s === 'source') return good(__e.source);
             if (s === 'syslog') {
               const m = raw.match(/^<\d{1,3}>1 \S+ (\S+) /) || raw.match(/^(?:<\d{1,3}>)?[A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d (\S+) /);
@@ -101,12 +105,34 @@ functions:
         __e.__pa = asset || S(C.vars.PULSE_SOURCE_LABEL || '(source)');
         __e.__pas = src;
   - id: suppress
-    filter: "true"
-    description: 1 event per (input, asset) per 60 s
+    filter: C.vars.PULSE_HB_PERIOD_S != 900 && C.vars.PULSE_HB_PERIOD_S != 3600
+    description: 1 event per (input, asset) per 60 s (PULSE_HB_PERIOD_S 60, the default, or any other value)
     conf:
       keyExpr: "`${__inputId}|${__pa}`"
       allow: 1
       suppressPeriodSec: 60
+      dropEventsMode: true
+      maxCacheSize: 200000
+      cacheIdleTimeoutPeriods: 2
+      numEventsIdleTimeoutTrigger: 10000
+  - id: suppress
+    filter: C.vars.PULSE_HB_PERIOD_S == 900
+    description: 1 event per (input, asset) per 900 s (PULSE_HB_PERIOD_S 900, Every hour)
+    conf:
+      keyExpr: "`${__inputId}|${__pa}`"
+      allow: 1
+      suppressPeriodSec: 900
+      dropEventsMode: true
+      maxCacheSize: 200000
+      cacheIdleTimeoutPeriods: 2
+      numEventsIdleTimeoutTrigger: 10000
+  - id: suppress
+    filter: C.vars.PULSE_HB_PERIOD_S == 3600
+    description: 1 event per (input, asset) per 3600 s (PULSE_HB_PERIOD_S 3600, Every 6 hours and Once a day)
+    conf:
+      keyExpr: "`${__inputId}|${__pa}`"
+      allow: 1
+      suppressPeriodSec: 3600
       dropEventsMode: true
       maxCacheSize: 200000
       cacheIdleTimeoutPeriods: 2
@@ -140,6 +166,8 @@ functions:
           value: C.os.hostname()
         - name: sourcetype
           value: "'pulse:heartbeat'"
+        - name: hb_period_s
+          value: "C.vars.PULSE_HB_PERIOD_S == 900 || C.vars.PULSE_HB_PERIOD_S == 3600 ? C.vars.PULSE_HB_PERIOD_S : 60"
       remove:
         - "*"
       keep:
@@ -155,3 +183,4 @@ functions:
         - worker_group
         - worker
         - sourcetype
+        - hb_period_s

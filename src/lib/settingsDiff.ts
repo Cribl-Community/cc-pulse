@@ -1,9 +1,10 @@
 // Spec 043 §2: what you are changing — saved settings that are not deployed yet. Pure: no fetch, no KV.
 import { LOAD_LABEL, normalizeLoad } from './cadence';
+import { CLASS_KEYS, normalizeClasses } from './classRules';
 import type { Route } from './routes';
 import type { AppSettings } from './settings';
 
-export type PendingArea = 'Search load' | 'Roll call' | 'Notify' | 'Route' | 'Dataset' | 'Threshold';
+export type PendingArea = 'Refresh period' | 'Roll call' | 'Notify' | 'Route' | 'Dataset' | 'Threshold';
 export type PendingRow = { area: PendingArea; label: string; now: string; after: string };
 /** Target id → kind label ('Slack', 'PagerDuty', …), from the Cribl targets when known. */
 export type KindMap = Record<string, string>;
@@ -34,7 +35,14 @@ export function guessKind(id: string): string {
 const kindOf = (id: string, kinds?: KindMap) => kinds?.[id] ?? guessKind(id);
 const withKind = (id: string, kinds?: KindMap) => `${id} (${kindOf(id, kinds)})`;
 
-const hh = (h: unknown) => `${String(typeof h === 'number' ? h : Number(h)).padStart(2, '0')}:00`;
+/** The four classes of a settings record; legacy globals fill what it lacks. */
+function classesOf(s: Partial<AppSettings>) {
+  const n: Record<string, any> = isObj(s.notify) ? s.notify : {};
+  return normalizeClasses(n.classes, { GRACE_S: Number(isObj(s.learning) ? s.learning.GRACE_S : 0) || 0, quietM: Number(n.quietM) || 0, remindH: Number(n.remindH) || 0 });
+}
+const fmtWait = (s: number) =>
+  s === 0 ? '0' : s % 86400 === 0 ? `${s / 86400} d` : s % 3600 === 0 ? `${s / 3600} h` : s % 60 === 0 ? `${s / 60} min` : `${s} s`;
+const hh =(h: unknown) => `${String(typeof h === 'number' ? h : Number(h)).padStart(2, '0')}:00`;
 const emails = (v: unknown) => (typeof v === 'string' ? v.split(',').map((x) => x.trim()).filter(Boolean) : []);
 const strs = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : []);
 const fmtVal = (v: unknown) => (v == null || v === '' ? NONE : typeof v === 'object' ? JSON.stringify(v) : String(v));
@@ -66,9 +74,9 @@ export function pendingChanges(deployed: Deployed, current: AppSettings, kinds?:
   const c = current;
   const rows: PendingRow[] = [];
 
-  // Search load (the deploy records it normalized: a missing one was 'standard').
+  // Refresh period (the deploy records it normalized: a missing one was 'standard').
   const dl = normalizeLoad(d.searchLoad), cl = normalizeLoad(c.searchLoad);
-  if (dl !== cl) rows.push({ area: 'Search load', label: 'Search load', now: LOAD_LABEL[dl], after: LOAD_LABEL[cl] });
+  if (dl !== cl) rows.push({ area: 'Refresh period', label: 'Refresh period', now: LOAD_LABEL[dl], after: LOAD_LABEL[cl] });
 
   // Roll call: time and time zone, then the all-clear option.
   if (isObj(d.rollCall) && isObj(c.rollCall)) {
@@ -88,13 +96,27 @@ export function pendingChanges(deployed: Deployed, current: AppSettings, kinds?:
     const de = emails(dn.email), ce = emails(cn.email);
     for (const e of ce) if (!de.includes(e)) rows.push({ area: 'Notify', label: `Notify + ${e}`, now: NONE, after: `+ ${e} (Email)` });
     for (const e of de) if (!ce.includes(e)) rows.push({ area: 'Notify', label: `Notify − ${e}`, now: `${e} (Email)`, after: `− ${e} (Email)` });
-    if ('remindH' in dn && (dn.remindH ?? 0) !== (cn.remindH ?? 0))
-      rows.push({ area: 'Notify', label: 'Remind every', now: dn.remindH ? `${dn.remindH} h` : 'off', after: cn.remindH ? `${cn.remindH} h` : 'off' });
-    // Spec 049: a deploy from before the quiet period has no quietM, which is the same as off.
-    const dq = Number(dn.quietM) || 0, cq = Number(cn.quietM) || 0;
-    if (dq !== cq) rows.push({ area: 'Notify', label: 'Quiet period', now: dq ? `${dq} min` : 'off', after: cq ? `${cq} min` : 'off' });
     if ('recovery' in dn && (dn.recovery !== false) !== (cn.recovery !== false))
       rows.push({ area: 'Notify', label: 'Recovery notifications', now: dn.recovery !== false ? 'sent' : 'not sent', after: cn.recovery !== false ? 'sent' : 'not sent' });
+
+    // Spec 079: one row per changed class field. A record without classes reads as four copies of its legacy globals.
+    // Records with no classes on either side (raw, pre-079) still diff on the legacy globals instead.
+    const hasCls = isObj(dn.classes) || isObj(cn.classes);
+    if (!hasCls) {
+      if ('remindH' in dn && (dn.remindH ?? 0) !== (cn.remindH ?? 0))
+        rows.push({ area: 'Notify', label: 'Remind every', now: dn.remindH ? `${dn.remindH} h` : 'off', after: cn.remindH ? `${cn.remindH} h` : 'off' });
+      // Spec 049: a deploy from before the quiet period has no quietM, which is the same as off.
+      const dq = Number(dn.quietM) || 0, cq = Number(cn.quietM) || 0;
+      if (dq !== cq) rows.push({ area: 'Notify', label: 'Quiet period', now: dq ? `${dq} min` : 'off', after: cq ? `${cq} min` : 'off' });
+    }
+    const dc = classesOf(d), cc = classesOf(c);
+    for (const k of hasCls ? CLASS_KEYS : []) {
+      const a = dc[k], b = cc[k];
+      if (a.alert !== b.alert) rows.push({ area: 'Notify', label: `P${k} · alert`, now: a.alert ? 'on' : 'off', after: b.alert ? 'on' : 'off' });
+      if (a.waitS !== b.waitS) rows.push({ area: 'Notify', label: `P${k} · wait before alerting`, now: fmtWait(a.waitS), after: fmtWait(b.waitS) });
+      if (a.quietM !== b.quietM) rows.push({ area: 'Notify', label: `P${k} · quiet period`, now: a.quietM ? `${a.quietM} min` : 'off', after: b.quietM ? `${b.quietM} min` : 'off' });
+      if (a.remindH !== b.remindH) rows.push({ area: 'Notify', label: `P${k} · remind every`, now: a.remindH ? `${a.remindH} h` : 'off', after: b.remindH ? `${b.remindH} h` : 'off' });
+    }
 
     // Routes, by id: added, removed, changed (which parts).
     const dr = (Array.isArray(dn.routes) ? dn.routes : []).filter(isObj) as Partial<Route>[];
@@ -133,13 +155,14 @@ export function pendingChanges(deployed: Deployed, current: AppSettings, kinds?:
   return rows;
 }
 
-/** The short text for the Alerts line: `Search load Every 5 minutes (experimental) → Every 15 minutes`, `route r2 added`, `Notify + pulse_slack`. */
+/** The short text for the Alerts line: `Refresh period Every 5 minutes (experimental) → Every 15 minutes`, `route r2 added`, `Notify + pulse_slack`. */
 export function pendingPhrase(r: PendingRow): string {
   if (r.area === 'Route') {
     const verb = r.after.startsWith('added') ? 'added' : r.after === 'removed' ? 'removed' : (/^changed \([^)]*\)/.exec(r.after)?.[0] ?? 'changed');
     return `${r.label.replace(/^Route/, 'route')} ${verb}`;
   }
   if (r.area === 'Notify' && /^Notify [+−]/.test(r.label)) return r.label;
+  if (r.area === 'Notify' && /^P[1-4] · /.test(r.label)) return `${r.label} · ${r.now} → ${r.after}`;
   return `${r.label} ${r.now} → ${r.after}`;
 }
 

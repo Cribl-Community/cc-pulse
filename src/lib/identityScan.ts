@@ -1,7 +1,8 @@
-import { captureEvents } from './capture';
+import { captureEvents, type CapturePoint } from './capture';
 import { keyVerdict, namesWouldChange, samplesFromCapture, type Sample, type KeyVerdict } from './identity';
 
-export type ScanSource = { id: string; group: string; input: string; spec: string };
+/** `point` is where Pulse sees the source (spec 080 D15: after its pack); `sending` says the source is heard. */
+export type ScanSource = { id: string; group: string; input: string; spec: string; point?: CapturePoint; sending?: boolean };
 
 export type ScanProgress = {
   id: string;
@@ -73,9 +74,10 @@ export async function scanSources(
               durationS: opts.durationS,
               maxEvents: 100,
               signal: opts.signal,
+              point: src.point ?? {},
             });
             const samples = samplesFromCapture(events);
-            results.set(src.id, { verdict: keyVerdict(src.spec, samples), samples });
+            results.set(src.id, { verdict: keyVerdict(src.spec, samples, { pack: src.point?.pack, sending: src.sending }), samples });
           } catch (err) {
             // This worker is detached (`void`). Rethrowing is an unhandled rejection, and
             // `finally` still resolves the scan with no row, so the Check cell shows an em dash.

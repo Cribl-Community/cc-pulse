@@ -19,7 +19,7 @@ The zip does not include secrets or notification-target settings. *Copy summary*
 |---|---|
 | `README.md` | When the bundle was made, the file map and the privacy options used |
 | `AI-TRIAGE.md` | A triage playbook, for an AI or a person |
-| `summary.md` | Versions and search load, the health table, outdated objects, failed or late jobs, the last 10 Pulse notifications, the snapshot counts |
+| `summary.md` | Versions and refresh period, the health table, outdated objects, failed or late jobs, the last 10 Pulse notifications, the snapshot counts |
 | `env.json` | Pulse and Cribl versions, the host, the browser and theme, live or demo |
 | `health.json` | The [Health check](health-check.md) rows and what they were built from |
 | `search/saved.json`, `search/notifications.json` | Every `pulse_*` saved search and notification, in full |

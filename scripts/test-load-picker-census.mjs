@@ -12,7 +12,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const entry = join(root, 'node_modules/.tmp-picker-census-entry.mjs');
 const out = join(root, 'node_modules/.tmp-picker-census-bundle.mjs');
 writeFileSync(entry, [
-  "export { LoadChoiceBody, economyOff } from '../src/components/LoadChoiceModal.tsx';",
+  "export { LoadChoiceBody, dailyOff as economyOff } from '../src/components/LoadChoiceModal.tsx';",
   "export { loadVerdict, recommendLoad, LOAD_CEILING } from '../src/lib/cadence.ts';",
   "export { renderToStaticMarkup } from 'react-dom/server';",
   "export { MemoryRouter } from 'react-router-dom';",

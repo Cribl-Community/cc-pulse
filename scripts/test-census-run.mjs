@@ -55,7 +55,10 @@ function setup({ kv, total = 3, status = 'completed', fail: failAt } = {}) {
 t('ndjson: blank lines and header ignored', R.parseNdjson('\n{"a":1}\n\n{"isFinished":true,"totalEventCount":1}\n{"b":2}\n').length === 2);
 { const s = setup({ status: 'failed' }); const r = await R.runCensus('d', s.deps); t('failed job → empty, error', r.rows.length === 0 && !!r.error && !s.store['census/latest']); }
 { const s = setup({ fail: '/search/jobs' }); const r = await R.runCensus('d', s.deps); t('network error → empty, error', r.rows.length === 0 && /network/.test(r.error)); }
-{ const s = setup(); const r = await R.runCensus('d', { ...s.deps, demo: true }); t('demo → no census, no calls', r.rows.length === 0 && !!r.error && s.calls.length === 0); }
+{ // spec 081 F6: demo → the canned census of the six demo sources, with no request and no KV write
+  const s = setup(); const r = await R.runCensus('d', { ...s.deps, demo: true });
+  t('demo → demo census rows, no calls', r.rows.length === 6 && !r.error && s.calls.length === 0 && !s.store['census/latest']);
+}
 
 const hook = readFileSync(join(root, 'src/components/useCensus.tsx'), 'utf8') + readFileSync(join(root, 'src/lib/censusRun.ts'), 'utf8');
 t('no setInterval', !/setInterval/.test(hook));

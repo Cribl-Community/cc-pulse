@@ -142,8 +142,8 @@ try {
   eq(Rv.openCount([{ n: 4 }]), 4, 'open count from the search'); eq(Rv.openCount([]), 0, 'no rows: 0');
   ok(/jobName in \("pulse_ledger_asset", "pulse_ledger_source"\)/.test(Rv.OPEN_INCIDENTS_QUERY) && /max\(computed_at\) by jobName/.test(Rv.OPEN_INCIDENTS_QUERY)
     && /event in \("opened", "open", "reminder"\)/.test(Rv.OPEN_INCIDENTS_QUERY), 'open incidents: the latest ledger runs, opened/open/reminder');
-  eq(Rv.changeRows(Rv.reviewModel({ pending: [{ area: 'Search load', label: 'Search load', now: 'Every 5 minutes (experimental)', after: 'Every 15 minutes' }], drift: [], from: null, to: '0.2.13' }), new Set(), '0.2.13'),
-    [{ where: 'Search load', text: 'Every 5 minutes (experimental) → Every 15 minutes' }], 'What changes: every 5 minutes → every 15 minutes');
+  eq(Rv.changeRows(Rv.reviewModel({ pending: [{ area: 'Refresh period', label: 'Refresh period', now: 'Every 5 minutes (experimental)', after: 'Every 15 minutes' }], drift: [], from: null, to: '0.2.13' }), new Set(), '0.2.13'),
+    [{ where: 'Refresh period', text: 'Every 5 minutes (experimental) → Every 15 minutes' }], 'What changes: every 5 minutes → every 15 minutes');
   const demoIn = Rv.demoReviewInput('0.2.13', '1.3.0');
   eq([demoIn.loadLabel, demoIn.pending[0].now, demoIn.pending[0].after], ['Every 15 minutes', 'Every 5 minutes (experimental)', 'Every 15 minutes'], 'demo review: the standard → fast switch');
   const runner = noComments(src('src/components/FleetRunner.tsx'));

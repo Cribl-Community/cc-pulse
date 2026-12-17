@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Alert, Button, CustomTooltipTrigger, EmptyState, Modal, Skeleton, Text, Tooltip } from '@capra/core';
+import { Alert, Button, CustomTooltipTrigger, EmptyState, Modal, Skeleton, Tag, Text, Toast, Tooltip } from '@capra/core';
+import { RestartBanner } from '../components/RestartBanner';
+import { NewSince } from '../components/NewSince';
+import { newCount, useNoveltyCtx } from '../noveltyContext';
+import { sourceKeyOf } from '../lib/novelty';
 import { Copilot } from '@capra/icons';
 import { NextStepsCard } from '../components/NextStepsCard';
 import { guideSources, useNextSteps } from '../components/useNextSteps';
@@ -30,6 +34,8 @@ import { normalizeLoad, rollCallDay } from '../lib/cadence';
 import { snapshotAtMost, snapshotEvery } from '../lib/loadLabels';
 import { reasonMessage } from '../lib/snapshot';
 import { NEXT_CYCLE } from '../lib/overrideApply';
+import { useNotSeen } from '../components/useNotSeen';
+import { notSeenLabel } from '../lib/notSeen';
 
 /** Sums several activity series into one, used only to draw a Question card's sparkline. */
 function sumSeries(series: (number[] | undefined)[]): number[] | undefined {
@@ -73,6 +79,10 @@ export function Overview() {
   const { scope } = useTimeScope();
   const c = countStates(fleet);
   const live = fleet.filter(isLive), up = live.filter(isUp);
+  // Spec 082: the shell's one novelty pass (NoveltyProvider, demo → no groups); the nav count reads the same items.
+  const novelty = useNoveltyCtx();
+  const newN = newCount(novelty.items).all;
+  const newTag = newN > 0 ? <Tag color="info">{`New ${newN}`}</Tag> : undefined;
   const [ask, setAsk] = useState<string>();
   const [lookupOpen, setLookupOpen] = useState(false);
   const [ack, setAck] = useState<Entity>();
@@ -90,6 +100,8 @@ export function Overview() {
   // The age of the stale rows keeps ticking; `now` is state so render stays pure (react(purity)), as in TimeScope.
   const [nowS, setNowS] = useState(() => Date.now() / 1000);
   useEffect(() => { const t = setInterval(() => setNowS(Date.now() / 1000), 30000); return () => clearInterval(t); }, []);
+  // Spec 084 D11b: known senders (_seen) missing from the snapshot, counted and listed as "not seen since …".
+  const notSeen = useNotSeen(nowS).rows;
 
   // Spec 025: where the asset state comes from, next to "Updated". A reason tooltip explains a live fallback.
   // T2: a rejected snapshot keeps the last rows for this dataset, labelled as such with their age, never as Live.
@@ -206,8 +218,9 @@ export function Overview() {
   }
 
   return (
-    <Page timed crumbs={[{ label: 'Overview' }]} sub="Who stopped sending to your Cribl sources, and why" updatedAt={updatedAt} sourceLine={sourceLine} onRefresh={refreshAll} refreshing={loading}>
+    <Page timed crumbs={[{ label: 'Overview' }]} titleTag={newTag} sub="Who stopped sending to your Cribl sources, and why" updatedAt={updatedAt} sourceLine={sourceLine} onRefresh={refreshAll} refreshing={loading}>
       {snapshotAlert}
+      <RestartBanner />
       {upgradeBanner}
       {paused && <div className="span-12">
         <Alert appearance="warning" title="Alerts are paused" action={{ label: PAUSE_FIX.label, onClick: () => navigate(PAUSE_FIX.to) }}>
@@ -227,6 +240,11 @@ export function Overview() {
       {demo && <div className="span-12"><Alert appearance="info" title="Demo data">Running outside Cribl, so these senders are made up.</Alert></div>}
       {msg && <div className="span-12"><Alert appearance="info" title="Acknowledgement">{msg}</Alert></div>}
 
+      {/* Spec 082 D9: new sources and senders, only when there is one. The Toast provider stays mounted so Undo outlives the Section. */}
+      <Toast.Provider />
+      <NewSince items={novelty.items} acknowledge={novelty.acknowledge} undo={novelty.undo} demo={demo} nowS={nowS}
+        inputOf={(i) => fleet.find((e) => e.group === i.group && e.asset === i.asset && sourceKeyOf(e.input) === i.input)?.input ?? i.input} />
+
       {/* Row 1: AI summary + the three headline Metrics. */}
       <div className="ai-summary span-6">
         <div className="ai-summary-head"><span className="ai-ico"><Copilot size="sm" /></span><Text as="h2" variant="heading-xs" color="subtle">Summary</Text></div>
@@ -237,7 +255,7 @@ export function Overview() {
         </div>
       </div>
       <Metric span={2} loading={first} label="Reporting now" value={live.length ? `${Math.round((100 * up.length) / live.length)}%` : '—'} hint="now" />
-      <Metric span={2} loading={first} label="Missing" value={c.missing} hint="now" tag={p1Missing ? { label: `${p1Missing} P1`, color: 'danger' } : undefined} />
+      <Metric span={2} loading={first} label="Missing" value={c.missing} hint={notSeen.length ? `now · ${notSeen.length} more not seen` : 'now'} tag={p1Missing ? { label: `${p1Missing} P1`, color: 'danger' } : undefined} />
       <Metric span={2} loading={first} label={withRange('Availability', scope)} value={availability === undefined ? '—' : fmtPct(availability)}
         delta={availDelta} deltaHint={deltaHint(pulse.win)} />
       {ask !== undefined && <div className="span-12"><AskBar initial={ask} onClose={() => setAsk(undefined)} /></div>}
@@ -287,6 +305,18 @@ export function Overview() {
           {weakSources.length > 0 && <Link className="lk" to="/sender-names">Fix sender names</Link>}
         </div>}
       </Section>
+
+      {notSeen.length > 0 && <Section span={12} title={`Not seen (${notSeen.length})`} description="known senders from the last 30 days that are not in the latest snapshot"
+        action={<Link className="lk" to="/senders">Senders</Link>}>
+        <div className="attn-list">{notSeen.slice(0, 12).map((r) => (
+          <div key={r.key} className="attn-row">
+            <div className="attn-main">
+              <div className="attn-title"><SenderLink asset={r.asset} inv={inventory} to={assetPath({ asset: r.asset, input: r.input, group: r.worker_group })} className="lk" /></div>
+              <Text variant="body-xs-normal" color="subtle">{srcName(r.input)} on {r.worker_group}, {notSeenLabel(r.last_seen, nowS, scope.tz)}</Text>
+            </div>
+          </div>))}
+          {notSeen.length > 12 && <Link className="lk" to="/senders">{notSeen.length - 12} more in Senders</Link>}</div>
+      </Section>}
 
       <Modal isOpen={!!ack} title={ack ? `Acknowledge ${senderPlain(ack.asset, inventory)}?` : 'Acknowledge?'} confirmButtonText="Acknowledge" onConfirm={() => void doAck()} onClose={() => setAck(undefined)}>
         <Text>No more alerts for this silence. The acknowledgement ends on its own when {ack ? senderPlain(ack.asset, inventory) : ''} sends again, or after a day, so the next silence alerts normally. Pulse updates the lookup pulse_overrides.csv.</Text>
