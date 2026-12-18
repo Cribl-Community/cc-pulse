@@ -5,6 +5,7 @@
  * CONFIG_TTL_S. No browser storage. api.ts reads window at import time, so it is imported lazily. */
 
 import { CONFIG_TTL_S, sourceKeyOf, type ConfiguredSource } from './novelty';
+import { isQuickConnect } from './quickConnect';
 import { packInputKey, packReach, streamPackForward, type PackRoute } from './packSources';
 
 /** Pulse's own pack (deploy.ts PACK_ID): its inputs are not customer sources. */
@@ -12,7 +13,7 @@ const PULSE_PACK = 'cribl-pulse';
 /** The internal input types listInputs drops too. */
 const INTERNAL = ['cribl', 'criblmetrics', 'system_metrics', 'system_state'];
 
-export type ListedInput = { id: string; type: string; disabled?: boolean };
+export type ListedInput = { id: string; type: string; disabled?: boolean; sendToRoutes?: boolean };
 export type PackListing = { pack: string; inputs: ListedInput[]; routes: PackRoute[] };
 export type GroupListing = {
   group: string;
@@ -44,7 +45,8 @@ export function configuredFor(listing: GroupListing): ConfiguredSource[] {
   for (const i of listing.inputs) {
     if (i.disabled || INTERNAL.includes(i.type)) continue;
     const raw = `${i.type}:${i.id}`;
-    push({ group, input: sourceKeyOf(raw), watched: chosenCovers(chosen, raw) });
+    if (isQuickConnect(i)) push({ group, input: sourceKeyOf(raw), watched: false, reason: 'quickconnect' });
+    else push({ group, input: sourceKeyOf(raw), watched: chosenCovers(chosen, raw) });
   }
   const forward = streamPackForward(listing.version);
   for (const p of listing.packs) {

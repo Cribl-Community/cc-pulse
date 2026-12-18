@@ -20,6 +20,7 @@ const good = {
   packs: data({ g1: '1.4.0' }),
   routes: { g1: data([{ id: 'pulse_observer', final: false }, { id: 'default' }]) },
   dests: { g1: data({ dataset: 'pulse_metrics' }) },
+  inputs: { g1: data([{ id: 'in', type: 'http' }]) },
   datasets: data(['pulse_metrics', 'pulse_metrics_5m']), rollupMode: true,
   snapshot: { newestHeartbeatMs: ago(2), rollupOk: true, sources: [{ name: 's1', assets: [{ asset: 'fw-1', key_src: 'host' }, { asset: 'fw-2', key_src: 'host' }] }] },
   load: 'hourly',

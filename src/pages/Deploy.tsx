@@ -5,6 +5,7 @@ import { PlanRunner } from '../components/PlanRunner';
 import { kvGet, listDatasets, listGroups, listInputs, listPacks, type Group, type Input, type LakeDataset } from '../lib/api';
 import { PACK_ID, PACK_VERSION, deployPlan, destinationFor, formatOf as datasetFormat, periodChanged, routeOnly, routePlan, sourceDelta, type Deployment, type Step } from '../lib/deploy';
 import { defaultSourceMode, OBSERVER_US_PER_EVENT } from '../lib/routeFilter';
+import { WAS_WATCHED, everyExceptText, isQuickConnect, markQuickConnect, nowQuickConnect, quickConnectLabel, quickConnectText } from '../lib/quickConnect';
 import { saveSettings } from '../lib/settings';
 import { useChanged } from '../lib/changed';
 import { usePulse } from '../state';
@@ -101,9 +102,18 @@ export function Deploy({ group: fixedGroup, embedded }: DeployProps = {}) {
     return Math.round(matches.reduce((t, e) => t + e.events_1h, 0) / 3600);
   };
   // Every input of the group, plus any deployed source the group no longer lists (so it can still be unticked).
-  const sourceRows = [...inputs.map((i) => { const key = `${i.type}:${i.id}`, evs = evPerSec(key);
-    return { key, label: `${i.id}  (${i.type}${i.port ? ` :${i.port}` : ''})${evs === undefined ? '' : ` · ~${evs} ev/s`}` }; }),
-    ...[...deployed].filter((k) => !inputs.some((i) => `${i.type}:${i.id}` === k)).map((key) => ({ key, label: `${key} · not found on this group` }))];
+  const marked = markQuickConnect(inputs.map((i) => ({ id: i.id, type: i.type, picked: false, locked: false })), inputs);
+  const qcByKey = new Map(marked.filter((m) => m.quickConnect).map((m) => [`${m.type}:${m.id}`, m.quickConnect as string[]]));
+  // Spec 086 D5: a deployed source that now uses QuickConnect is not dropped from the choice behind the user's back.
+  // It stays tickable (and counted) so the user sees it, with WAS_WATCHED, and decides whether to untick it.
+  const wasWatched = new Set(nowQuickConnect(prevDeploy?.inputs, inputs));
+  const keepQc = new Set([...deployed].filter((k) => qcByKey.has(k)));
+  const tickable = inputs.map((i) => `${i.type}:${i.id}`).filter((k) => !qcByKey.has(k) || keepQc.has(k));
+  const qcEnabled = inputs.filter((i) => isQuickConnect(i) && !i.disabled).length;
+  const everyText = mode === 'all' ? everyExceptText(qcEnabled) : undefined;
+  const sourceRows = [...inputs.map((i) => { const key = `${i.type}:${i.id}`, evs = evPerSec(key), qc = qcByKey.get(key);
+    return { key, qc, label: qc ? quickConnectLabel(i) : `${i.id}  (${i.type}${i.port ? ` :${i.port}` : ''})${evs === undefined ? '' : ` · ~${evs} ev/s`}` }; }),
+    ...[...deployed].filter((k) => !inputs.some((i) => `${i.type}:${i.id}` === k)).map((key) => ({ key, qc: undefined as string[] | undefined, label: `${key} · not found on this group` }))];
   const toggle = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
   const dsItems = [...new Set([settings.dataset, ...datasets.map((d) => d.id)])].map((d) => { const f = formatOf(d);
     return { id: d, label: `${d}${f ? ` · ${FORMAT_LABEL[f] ?? f}` : ' · will be created'}${d === settings.dataset ? ' · current' : ''}` }; });
@@ -135,17 +145,24 @@ export function Deploy({ group: fixedGroup, embedded }: DeployProps = {}) {
           {`That costs ~${OBSERVER_US_PER_EVENT} µs of worker CPU per event, about ${OBSERVER_US_PER_EVENT / 100} core per 10k events/s. Watch only the sources whose senders you need to track.`}</Alert>}
         {mode === 'selected' && (<>
           <div className="row">
-            <Button size="sm" variant="secondary" onClick={() => setPicked(inputs.map((i) => `${i.type}:${i.id}`))}>Tick all</Button>
+            <Button size="sm" variant="secondary" onClick={() => setPicked(tickable)}>Tick all</Button>
             <Button size="sm" variant="secondary" onClick={() => setPicked([])}>Clear</Button>
-            <Text variant="body-xs-normal" color="subtle">{`${picked.length}/${inputs.length} selected`}</Text>
+            <Text variant="body-xs-normal" color="subtle">{`${picked.filter((k) => !qcByKey.has(k) || keepQc.has(k)).length}/${tickable.length} selected`}</Text>
           </div>
           <div className="inputs">{sourceRows.map((r) => { const on = picked.includes(r.key), was = deployed.has(r.key);
             // Spec 016: the deployed sources start ticked; the tag says what the plan does to each one.
             const tag = was ? (on ? <Tag size="sm" color="success">deployed</Tag> : <Tag size="sm" color="warning">will stop</Tag>)
               : on && prevDeploy ? <Tag size="sm" color="info">will be added</Tag> : null;
+            if (r.qc && keepQc.has(r.key)) return <div key={r.key} className="stack-sm">
+              <div className="row"><Checkbox checked={on} onChange={() => toggle(r.key)}>{r.label}</Checkbox>{tag}
+                {wasWatched.has(r.key) && <Tag size="sm" color="warning">{WAS_WATCHED}</Tag>}</div>
+              <Text variant="body-xs-normal" color="subtle">{quickConnectText(r.qc)}</Text></div>;
+            if (r.qc) return <div key={r.key} className="stack-sm"><Checkbox checked={false} disabled onChange={() => undefined}>{r.label}</Checkbox>
+              <Text variant="body-xs-normal" color="subtle">{quickConnectText(r.qc)}</Text></div>;
             return <div key={r.key} className="row"><Checkbox checked={on} onChange={() => toggle(r.key)}>{r.label}</Checkbox>{tag}</div>; })}</div>
           {picked.length === 0 && <Text variant="body-xs-normal" color="attention">Tick at least one source.</Text>}
         </>)}
+        {everyText && <Text variant="body-xs-normal" color="attention">{everyText}</Text>}
         {prevDeploy && <Text variant="body-xs-normal" color="subtle">{`Last deployed ${new Date(prevDeploy.at).toLocaleString()}: ${prevDeploy.inputs.length ? `${prevDeploy.inputs.length} source(s)` : 'all sources'}, pack ${prevDeploy.pack}.`}</Text>}
         {onlyRoute && !blocked && (delta.same
           ? <Alert appearance="info" title="Nothing to change">{'The sources match the last deployment. Tick or untick a source to change what Pulse watches, or tick Full re-deploy below.'}</Alert>

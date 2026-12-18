@@ -1,0 +1,1481 @@
+{
+ "note": "Spec 085: synthetic org scan (raw GET bodies by path, query strings dropped). Saved-search and notification ids are what desiredSaved, desiredDerived and desiredNotifications produce at 4f13ef3 for 4 loads with routes r1 (pager_duty), r2, r3 and targets slack_net + system_email, plus pulse_notify_test. g1: full removal. g2: another route uses pack:cribl-pulse and pulse_lake is an s3 output, so both are kept. g3: no route row and no record, only a leftover pack. g4: nothing of Pulse, out of scope.",
+ "settings": {
+  "destination": "pulse_lake",
+  "dataset": "pulse_metrics"
+ },
+ "deployed": [
+  "g1",
+  "g2"
+ ],
+ "kvKeys": {
+  "known/senders/g1/": [
+   "known/senders/g1/7379736c6f673a696e5f73797367/0",
+   "known/senders/g1/7379736c6f673a696e5f73797367/1"
+  ],
+  "known/senders/g2/": [],
+  "known/senders/g3/": []
+ },
+ "reads": {
+  "/master/groups": {
+   "items": [
+    {
+     "id": "g1",
+     "workerCount": 2
+    },
+    {
+     "id": "g2",
+     "workerCount": 1
+    },
+    {
+     "id": "g3",
+     "workerCount": 1
+    },
+    {
+     "id": "g4",
+     "workerCount": 1
+    },
+    {
+     "id": "fleet1",
+     "isFleet": true
+    },
+    {
+     "id": "default_search",
+     "type": "lake_search"
+    }
+   ]
+  },
+  "/m/g1/routes/default": {
+   "items": [
+    {
+     "id": "default",
+     "groups": {},
+     "comments": [],
+     "routes": [
+      {
+       "id": "pulse_observer",
+       "name": "pulse_observer",
+       "filter": "true",
+       "pipeline": "pack:cribl-pulse",
+       "output": "pulse_lake",
+       "final": false,
+       "disabled": false,
+       "description": "Pulse observer: clones events into the heartbeat pack"
+      },
+      {
+       "id": "fw",
+       "name": "fw",
+       "filter": "sourcetype=='fw'",
+       "pipeline": "main",
+       "output": "splunk_hec",
+       "final": false,
+       "disabled": false
+      },
+      {
+       "id": "default",
+       "name": "default",
+       "filter": "true",
+       "pipeline": "main",
+       "output": "default",
+       "final": true,
+       "disabled": false
+      }
+     ]
+    }
+   ]
+  },
+  "/m/g2/routes/default": {
+   "items": [
+    {
+     "id": "default",
+     "groups": {},
+     "comments": [],
+     "routes": [
+      {
+       "id": "pulse_observer",
+       "name": "pulse_observer",
+       "filter": "true",
+       "pipeline": "pack:cribl-pulse",
+       "output": "pulse_lake",
+       "final": false,
+       "disabled": false,
+       "description": "Pulse observer: clones events into the heartbeat pack"
+      },
+      {
+       "id": "copy_hb",
+       "name": "copy_hb",
+       "filter": "sourcetype=='copy_hb'",
+       "pipeline": "pack:cribl-pulse",
+       "output": "other_lake",
+       "final": false,
+       "disabled": false
+      },
+      {
+       "id": "default",
+       "name": "default",
+       "filter": "true",
+       "pipeline": "main",
+       "output": "default",
+       "final": true,
+       "disabled": false
+      }
+     ]
+    }
+   ]
+  },
+  "/m/g3/routes/default": {
+   "items": [
+    {
+     "id": "default",
+     "groups": {},
+     "comments": [],
+     "routes": [
+      {
+       "id": "default",
+       "name": "default",
+       "filter": "true",
+       "pipeline": "main",
+       "output": "default",
+       "final": true,
+       "disabled": false
+      }
+     ]
+    }
+   ]
+  },
+  "/m/g4/routes/default": {
+   "items": [
+    {
+     "id": "default",
+     "groups": {},
+     "comments": [],
+     "routes": [
+      {
+       "id": "default",
+       "name": "default",
+       "filter": "true",
+       "pipeline": "main",
+       "output": "default",
+       "final": true,
+       "disabled": false
+      }
+     ]
+    }
+   ]
+  },
+  "/m/g1/packs": {
+   "items": [
+    {
+     "id": "cribl-pulse",
+     "version": "1.6.0"
+    },
+    {
+     "id": "cc-paloalto",
+     "version": "1.0.0"
+    }
+   ]
+  },
+  "/m/g2/packs": {
+   "items": [
+    {
+     "id": "cribl-pulse",
+     "version": "1.5.0"
+    }
+   ]
+  },
+  "/m/g3/packs": {
+   "items": [
+    {
+     "id": "cribl-pulse",
+     "version": "1.3.0"
+    }
+   ]
+  },
+  "/m/g4/packs": {
+   "items": [
+    {
+     "id": "cc-paloalto",
+     "version": "1.0.0"
+    }
+   ]
+  },
+  "/m/g1/system/outputs": {
+   "items": [
+    {
+     "id": "pulse_lake",
+     "type": "cribl_lake",
+     "dest": "pulse_metrics",
+     "description": "Pulse heartbeat metrics → Cribl Lake pulse_metrics (parquet, 60s roll)"
+    },
+    {
+     "id": "splunk_hec",
+     "type": "splunk_hec"
+    },
+    {
+     "id": "default",
+     "type": "default",
+     "defaultId": "splunk_hec"
+    }
+   ]
+  },
+  "/m/g2/system/outputs": {
+   "items": [
+    {
+     "id": "pulse_lake",
+     "type": "s3",
+     "description": "customer archive"
+    },
+    {
+     "id": "other_lake",
+     "type": "cribl_lake",
+     "dest": "pulse_metrics",
+     "description": "customer lake"
+    }
+   ]
+  },
+  "/m/g3/system/outputs": {
+   "items": [
+    {
+     "id": "default",
+     "type": "default",
+     "defaultId": "devnull"
+    }
+   ]
+  },
+  "/m/g4/system/outputs": {
+   "items": [
+    {
+     "id": "pulse_lake",
+     "type": "cribl_lake",
+     "dest": "pulse_metrics",
+     "description": "Pulse heartbeat metrics → Cribl Lake pulse_metrics (parquet, 60s roll)"
+    }
+   ]
+  },
+  "/m/default_search/search/saved": {
+   "items": [
+    {
+     "id": "firewall_daily",
+     "name": "firewall_daily"
+    },
+    {
+     "id": "pulse_alert_missing",
+     "name": "pulse_alert_missing"
+    },
+    {
+     "id": "pulse_alert_source_down",
+     "name": "pulse_alert_source_down"
+    },
+    {
+     "id": "pulse_ledger_asset",
+     "name": "pulse_ledger_asset"
+    },
+    {
+     "id": "pulse_ledger_source",
+     "name": "pulse_ledger_source"
+    },
+    {
+     "id": "pulse_my_report",
+     "name": "pulse_my_report"
+    },
+    {
+     "id": "pulse_notify_test",
+     "name": "pulse_notify_test"
+    },
+    {
+     "id": "pulse_roll_call",
+     "name": "pulse_roll_call"
+    },
+    {
+     "id": "pulse_roll_call_notify",
+     "name": "pulse_roll_call_notify"
+    },
+    {
+     "id": "pulse_rollup",
+     "name": "pulse_rollup"
+    },
+    {
+     "id": "pulse_route_default_digest",
+     "name": "pulse_route_default_digest"
+    },
+    {
+     "id": "pulse_route_default_missing",
+     "name": "pulse_route_default_missing"
+    },
+    {
+     "id": "pulse_route_default_missing_s1",
+     "name": "pulse_route_default_missing_s1"
+    },
+    {
+     "id": "pulse_route_default_missing_s2",
+     "name": "pulse_route_default_missing_s2"
+    },
+    {
+     "id": "pulse_route_default_missing_s3",
+     "name": "pulse_route_default_missing_s3"
+    },
+    {
+     "id": "pulse_route_default_missing_s4",
+     "name": "pulse_route_default_missing_s4"
+    },
+    {
+     "id": "pulse_route_default_source_down",
+     "name": "pulse_route_default_source_down"
+    },
+    {
+     "id": "pulse_route_default_source_down_s1",
+     "name": "pulse_route_default_source_down_s1"
+    },
+    {
+     "id": "pulse_route_default_source_down_s2",
+     "name": "pulse_route_default_source_down_s2"
+    },
+    {
+     "id": "pulse_route_default_source_down_s3",
+     "name": "pulse_route_default_source_down_s3"
+    },
+    {
+     "id": "pulse_route_default_source_down_s4",
+     "name": "pulse_route_default_source_down_s4"
+    },
+    {
+     "id": "pulse_route_r1_digest",
+     "name": "pulse_route_r1_digest"
+    },
+    {
+     "id": "pulse_route_r1_missing",
+     "name": "pulse_route_r1_missing"
+    },
+    {
+     "id": "pulse_route_r1_missing_s1",
+     "name": "pulse_route_r1_missing_s1"
+    },
+    {
+     "id": "pulse_route_r1_missing_s2",
+     "name": "pulse_route_r1_missing_s2"
+    },
+    {
+     "id": "pulse_route_r1_missing_s3",
+     "name": "pulse_route_r1_missing_s3"
+    },
+    {
+     "id": "pulse_route_r1_missing_s4",
+     "name": "pulse_route_r1_missing_s4"
+    },
+    {
+     "id": "pulse_route_r1_source_down",
+     "name": "pulse_route_r1_source_down"
+    },
+    {
+     "id": "pulse_route_r1_source_down_s1",
+     "name": "pulse_route_r1_source_down_s1"
+    },
+    {
+     "id": "pulse_route_r1_source_down_s2",
+     "name": "pulse_route_r1_source_down_s2"
+    },
+    {
+     "id": "pulse_route_r1_source_down_s3",
+     "name": "pulse_route_r1_source_down_s3"
+    },
+    {
+     "id": "pulse_route_r1_source_down_s4",
+     "name": "pulse_route_r1_source_down_s4"
+    },
+    {
+     "id": "pulse_route_r2_source_down",
+     "name": "pulse_route_r2_source_down"
+    },
+    {
+     "id": "pulse_route_r2_source_down_s1",
+     "name": "pulse_route_r2_source_down_s1"
+    },
+    {
+     "id": "pulse_route_r2_source_down_s2",
+     "name": "pulse_route_r2_source_down_s2"
+    },
+    {
+     "id": "pulse_route_r2_source_down_s3",
+     "name": "pulse_route_r2_source_down_s3"
+    },
+    {
+     "id": "pulse_route_r2_source_down_s4",
+     "name": "pulse_route_r2_source_down_s4"
+    },
+    {
+     "id": "pulse_route_r3_digest",
+     "name": "pulse_route_r3_digest"
+    },
+    {
+     "id": "pulse_route_r3_missing",
+     "name": "pulse_route_r3_missing"
+    },
+    {
+     "id": "pulse_route_r3_missing_s1",
+     "name": "pulse_route_r3_missing_s1"
+    },
+    {
+     "id": "pulse_route_r3_missing_s2",
+     "name": "pulse_route_r3_missing_s2"
+    },
+    {
+     "id": "pulse_route_r3_missing_s3",
+     "name": "pulse_route_r3_missing_s3"
+    },
+    {
+     "id": "pulse_route_r3_missing_s4",
+     "name": "pulse_route_r3_missing_s4"
+    },
+    {
+     "id": "pulse_route_r3_source_down",
+     "name": "pulse_route_r3_source_down"
+    },
+    {
+     "id": "pulse_route_r3_source_down_s1",
+     "name": "pulse_route_r3_source_down_s1"
+    },
+    {
+     "id": "pulse_route_r3_source_down_s2",
+     "name": "pulse_route_r3_source_down_s2"
+    },
+    {
+     "id": "pulse_route_r3_source_down_s3",
+     "name": "pulse_route_r3_source_down_s3"
+    },
+    {
+     "id": "pulse_route_r3_source_down_s4",
+     "name": "pulse_route_r3_source_down_s4"
+    },
+    {
+     "id": "pulse_route_x",
+     "name": "pulse_route_x"
+    },
+    {
+     "id": "pulse_seen",
+     "name": "pulse_seen"
+    },
+    {
+     "id": "pulse_source_digest",
+     "name": "pulse_source_digest"
+    },
+    {
+     "id": "pulse_state",
+     "name": "pulse_state"
+    },
+    {
+     "id": "pulse_state_backup",
+     "name": "pulse_state_backup"
+    }
+   ]
+  },
+  "/m/default_search/notifications": {
+   "items": [
+    {
+     "id": "firewall_daily_notification",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_missing_notification",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_missing_notification__slack_net",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_missing_notification__slack_net_s1",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_missing_notification__slack_net_s2",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_missing_notification__slack_net_s3",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_missing_notification__slack_net_s4",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_missing_notification_s1",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_missing_notification_s2",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_missing_notification_s3",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_missing_notification_s4",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_missing_route_r1__pd_ops",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "pd_ops"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_missing_route_r1__pd_ops_s1",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "pd_ops"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_missing_route_r1__pd_ops_s2",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "pd_ops"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_missing_route_r1__pd_ops_s3",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "pd_ops"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_missing_route_r1__pd_ops_s4",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "pd_ops"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_missing_route_r3__slack_net",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_missing_route_r3__slack_net_s1",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_missing_route_r3__slack_net_s2",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_missing_route_r3__slack_net_s3",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_missing_route_r3__slack_net_s4",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_missing_route_r3__system_email",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "system_email"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_missing_route_r3__system_email_s1",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "system_email"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_missing_route_r3__system_email_s2",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "system_email"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_missing_route_r3__system_email_s3",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "system_email"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_missing_route_r3__system_email_s4",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "system_email"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_notification",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_notification__slack_net",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_notification__slack_net_s1",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_notification__slack_net_s2",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_notification__slack_net_s3",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_notification__slack_net_s4",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_notification_s1",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_notification_s2",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_notification_s3",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_notification_s4",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_route_r1__pd_ops",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "pd_ops"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_route_r1__pd_ops_s1",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "pd_ops"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_route_r1__pd_ops_s2",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "pd_ops"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_route_r1__pd_ops_s3",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "pd_ops"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_route_r1__pd_ops_s4",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "pd_ops"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_route_r2__slack_net",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_route_r2__slack_net_s1",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_route_r2__slack_net_s2",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_route_r2__slack_net_s3",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_route_r2__slack_net_s4",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_route_r3__slack_net",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_route_r3__slack_net_s1",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_route_r3__slack_net_s2",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_route_r3__slack_net_s3",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_route_r3__slack_net_s4",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_route_r3__system_email",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "system_email"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_route_r3__system_email_s1",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "system_email"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_route_r3__system_email_s2",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "system_email"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_route_r3__system_email_s3",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "system_email"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_alert_source_down_route_r3__system_email_s4",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "system_email"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_my_report_notification",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_notify_test_notification",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_roll_call_notification",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_roll_call_notification__slack_net",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_source_digest_notification",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_source_digest_notification__slack_net",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_source_digest_route_r1__pd_ops",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "pd_ops"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_source_digest_route_r3__slack_net",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "slack_net"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    },
+    {
+     "id": "pulse_source_digest_route_r3__system_email",
+     "disabled": false,
+     "condition": "search",
+     "group": "default_search",
+     "targets": [
+      "system_email"
+     ],
+     "conf": {
+      "savedQueryId": "x"
+     }
+    }
+   ]
+  },
+  "/m/default_search/system/lookups": {
+   "items": [
+    {
+     "id": "pulse_overrides.csv",
+     "mode": "memory"
+    },
+    {
+     "id": "pulse_assets.csv",
+     "mode": "memory"
+    },
+    {
+     "id": "pulse_names.csv",
+     "mode": "memory"
+    },
+    {
+     "id": "pulse_maintenance.csv",
+     "mode": "memory"
+    },
+    {
+     "id": "pulse_other.csv",
+     "mode": "memory"
+    },
+    {
+     "id": "geo_ip.csv",
+     "mode": "memory"
+    }
+   ]
+  },
+  "/products/lake/lakes/default/datasets": {
+   "items": [
+    {
+     "id": "pulse_metrics"
+    },
+    {
+     "id": "pulse_metrics_5m"
+    },
+    {
+     "id": "pulse_metrics_15m"
+    },
+    {
+     "id": "pulse_metrics_1h"
+    },
+    {
+     "id": "pulse_metrics_seen"
+    },
+    {
+     "id": "pulse_metrics_pq"
+    },
+    {
+     "id": "cribl_logs"
+    },
+    {
+     "id": "pulse_metrics_old_copy"
+    }
+   ]
+  },
+  "/notification-targets": {
+   "items": [
+    {
+     "id": "slack_net",
+     "type": "slack"
+    },
+    {
+     "id": "pd_ops",
+     "type": "pager_duty"
+    },
+    {
+     "id": "system_email",
+     "type": "smtp"
+    },
+    {
+     "id": "unused_hook",
+     "type": "webhook"
+    }
+   ]
+  }
+ },
+ "expect": {
+  "saved": [
+   "pulse_alert_missing",
+   "pulse_alert_source_down",
+   "pulse_ledger_asset",
+   "pulse_ledger_source",
+   "pulse_notify_test",
+   "pulse_roll_call",
+   "pulse_roll_call_notify",
+   "pulse_rollup",
+   "pulse_route_default_digest",
+   "pulse_route_default_missing",
+   "pulse_route_default_missing_s1",
+   "pulse_route_default_missing_s2",
+   "pulse_route_default_missing_s3",
+   "pulse_route_default_missing_s4",
+   "pulse_route_default_source_down",
+   "pulse_route_default_source_down_s1",
+   "pulse_route_default_source_down_s2",
+   "pulse_route_default_source_down_s3",
+   "pulse_route_default_source_down_s4",
+   "pulse_route_r1_digest",
+   "pulse_route_r1_missing",
+   "pulse_route_r1_missing_s1",
+   "pulse_route_r1_missing_s2",
+   "pulse_route_r1_missing_s3",
+   "pulse_route_r1_missing_s4",
+   "pulse_route_r1_source_down",
+   "pulse_route_r1_source_down_s1",
+   "pulse_route_r1_source_down_s2",
+   "pulse_route_r1_source_down_s3",
+   "pulse_route_r1_source_down_s4",
+   "pulse_route_r2_source_down",
+   "pulse_route_r2_source_down_s1",
+   "pulse_route_r2_source_down_s2",
+   "pulse_route_r2_source_down_s3",
+   "pulse_route_r2_source_down_s4",
+   "pulse_route_r3_digest",
+   "pulse_route_r3_missing",
+   "pulse_route_r3_missing_s1",
+   "pulse_route_r3_missing_s2",
+   "pulse_route_r3_missing_s3",
+   "pulse_route_r3_missing_s4",
+   "pulse_route_r3_source_down",
+   "pulse_route_r3_source_down_s1",
+   "pulse_route_r3_source_down_s2",
+   "pulse_route_r3_source_down_s3",
+   "pulse_route_r3_source_down_s4",
+   "pulse_seen",
+   "pulse_source_digest",
+   "pulse_state"
+  ],
+  "notifications": [
+   "pulse_alert_missing_notification",
+   "pulse_alert_missing_notification__slack_net",
+   "pulse_alert_missing_notification__slack_net_s1",
+   "pulse_alert_missing_notification__slack_net_s2",
+   "pulse_alert_missing_notification__slack_net_s3",
+   "pulse_alert_missing_notification__slack_net_s4",
+   "pulse_alert_missing_notification_s1",
+   "pulse_alert_missing_notification_s2",
+   "pulse_alert_missing_notification_s3",
+   "pulse_alert_missing_notification_s4",
+   "pulse_alert_missing_route_r1__pd_ops",
+   "pulse_alert_missing_route_r1__pd_ops_s1",
+   "pulse_alert_missing_route_r1__pd_ops_s2",
+   "pulse_alert_missing_route_r1__pd_ops_s3",
+   "pulse_alert_missing_route_r1__pd_ops_s4",
+   "pulse_alert_missing_route_r3__slack_net",
+   "pulse_alert_missing_route_r3__slack_net_s1",
+   "pulse_alert_missing_route_r3__slack_net_s2",
+   "pulse_alert_missing_route_r3__slack_net_s3",
+   "pulse_alert_missing_route_r3__slack_net_s4",
+   "pulse_alert_missing_route_r3__system_email",
+   "pulse_alert_missing_route_r3__system_email_s1",
+   "pulse_alert_missing_route_r3__system_email_s2",
+   "pulse_alert_missing_route_r3__system_email_s3",
+   "pulse_alert_missing_route_r3__system_email_s4",
+   "pulse_alert_source_down_notification",
+   "pulse_alert_source_down_notification__slack_net",
+   "pulse_alert_source_down_notification__slack_net_s1",
+   "pulse_alert_source_down_notification__slack_net_s2",
+   "pulse_alert_source_down_notification__slack_net_s3",
+   "pulse_alert_source_down_notification__slack_net_s4",
+   "pulse_alert_source_down_notification_s1",
+   "pulse_alert_source_down_notification_s2",
+   "pulse_alert_source_down_notification_s3",
+   "pulse_alert_source_down_notification_s4",
+   "pulse_alert_source_down_route_r1__pd_ops",
+   "pulse_alert_source_down_route_r1__pd_ops_s1",
+   "pulse_alert_source_down_route_r1__pd_ops_s2",
+   "pulse_alert_source_down_route_r1__pd_ops_s3",
+   "pulse_alert_source_down_route_r1__pd_ops_s4",
+   "pulse_alert_source_down_route_r2__slack_net",
+   "pulse_alert_source_down_route_r2__slack_net_s1",
+   "pulse_alert_source_down_route_r2__slack_net_s2",
+   "pulse_alert_source_down_route_r2__slack_net_s3",
+   "pulse_alert_source_down_route_r2__slack_net_s4",
+   "pulse_alert_source_down_route_r3__slack_net",
+   "pulse_alert_source_down_route_r3__slack_net_s1",
+   "pulse_alert_source_down_route_r3__slack_net_s2",
+   "pulse_alert_source_down_route_r3__slack_net_s3",
+   "pulse_alert_source_down_route_r3__slack_net_s4",
+   "pulse_alert_source_down_route_r3__system_email",
+   "pulse_alert_source_down_route_r3__system_email_s1",
+   "pulse_alert_source_down_route_r3__system_email_s2",
+   "pulse_alert_source_down_route_r3__system_email_s3",
+   "pulse_alert_source_down_route_r3__system_email_s4",
+   "pulse_notify_test_notification",
+   "pulse_roll_call_notification",
+   "pulse_roll_call_notification__slack_net",
+   "pulse_source_digest_notification",
+   "pulse_source_digest_notification__slack_net",
+   "pulse_source_digest_route_r1__pd_ops",
+   "pulse_source_digest_route_r3__slack_net",
+   "pulse_source_digest_route_r3__system_email"
+  ],
+  "lookups": [
+   "pulse_overrides.csv",
+   "pulse_assets.csv",
+   "pulse_names.csv",
+   "pulse_maintenance.csv"
+  ],
+  "leftInPlace": [
+   "pulse_my_report",
+   "pulse_my_report_notification",
+   "pulse_other.csv",
+   "pulse_route_x",
+   "pulse_state_backup"
+  ],
+  "groups": [
+   "g1",
+   "g2",
+   "g3"
+  ],
+  "datasets": [
+   "pulse_metrics",
+   "pulse_metrics_15m",
+   "pulse_metrics_1h",
+   "pulse_metrics_5m",
+   "pulse_metrics_pq",
+   "pulse_metrics_seen"
+  ],
+  "targets": [
+   "pd_ops",
+   "slack_net",
+   "system_email"
+  ]
+ }
+}

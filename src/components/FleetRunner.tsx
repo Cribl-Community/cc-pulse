@@ -42,7 +42,7 @@ type Actions = {
 
 /** One confirmation for a fleet plan, then per-lane progress with Retry and Skip on a failed lane. */
 export function FleetRunner({
-  lanes, steps, rows, open, onClose, onDone, onSettle, onPhase, onStart, status: seed = {}, demo = false, onDemoDeploy, notes = [], intro, onReviewAll, onDetails, onRunLog, children,
+  lanes, steps, rows, open, onClose, onDone, onSettle, onEnded, onPhase, onStart, status: seed = {}, demo = false, onDemoDeploy, notes = [], intro, onReviewAll, onDetails, onRunLog, children,
 }: {
   /** Spec 062 D1: opens the run view at a step (a failed lane's `failed at … — details` link). */
   onDetails?: (stepId: string) => void;
@@ -68,6 +68,8 @@ export function FleetRunner({
   onDone?: () => void;
   /** Rebuilds the plan after a run that left nothing to Retry. The lane phases clear once it resolves (kept if it rejects). */
   onSettle?: () => Promise<unknown>;
+  /** Spec 089 D3: a run (or Retry, Skip) ended with nothing left to Retry. Not called while a lane is failed. */
+  onEnded?: () => void;
   onPhase?: (state: PlanState) => void;
   /** Initial plan state, so a lane that is already failed can offer Retry and Skip on the first render. */
   status?: PlanState;
@@ -120,6 +122,7 @@ export function FleetRunner({
     setState(final);
     onDone?.();
     if (!runEnded(runLanes, runSteps, final)) return;
+    onEnded?.();
     void Promise.resolve(onSettle?.()).then(() => {
       setState((cur) => (cur === final ? {} : cur));
       setConfirmed((cur) => (cur === runSteps ? null : cur));

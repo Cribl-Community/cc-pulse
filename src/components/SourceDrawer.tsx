@@ -3,9 +3,8 @@ import { Alert, Button, Drawer, Text } from '@capra/core';
 import { listPackRoutes, runSearch } from '../lib/api';
 import { captureMismatch, examplesQuery, type SourceKeys } from '../lib/keyProbe';
 import { packReachInfo, packOfInput, type PackRoute } from '../lib/packSources';
-import { beforePackText, drawerCaptures } from '../lib/sourceDrawer';
+import { beforePackText, captureOfSource } from '../lib/sourceDrawer';
 import { hostMode } from '../lib/host';
-import type { CaptureOpts } from '../lib/capture';
 import type { Sample } from '../lib/identity';
 import type { ListenWin } from '../lib/listenStep';
 
@@ -20,27 +19,39 @@ export function SourceDrawer({ source, dataset, win, onClose }: { source: Source
   const [examples, setExamples] = useState<Examples>({});
   const [preview, setPreview] = useState<Sample[] | undefined>();
   const [message, setMessage] = useState('');
+  const [origin, setOrigin] = useState<'capture' | 'probe'>('capture');
   const pack = packOfInput(source.input);
+
+  const [again, setAgain] = useState(0);
+  const [capturing, setCapturing] = useState(true);
 
   useEffect(() => {
     let alive = true;
     void (async () => {
-      if (win) {
-        const out: Examples = {};
-        await Promise.all(source.options.filter((o) => o.matched > 0).map(async (o) => {
-          try {
-            const rows = await runSearch(examplesQuery(dataset, source.input, o.rule, win.startS, win.endS), String(win.startS), String(win.endS + 60), 120_000, 5);
-            out[o.rule] = rows.map((r) => ({ value: String(r.key_value ?? ''), events: Number(r.events) || 0 }));
-          } catch { out[o.rule] = []; }
-        }));
-        if (alive) setExamples(out);
-      }
+      if (!win) return;
+      const out: Examples = {};
+      await Promise.all(source.options.filter((o) => o.matched > 0).map(async (o) => {
+        try {
+          const rows = await runSearch(examplesQuery(dataset, source.input, o.rule, win.startS, win.endS), String(win.startS), String(win.endS + 60), 120_000, 5);
+          out[o.rule] = rows.map((r) => ({ value: String(r.key_value ?? ''), events: Number(r.events) || 0 }));
+        } catch { out[o.rule] = []; }
+      }));
+      if (alive) setExamples(out);
+    })();
+    return () => { alive = false; };
+  }, [source.input, source.worker_group]); // eslint-disable-line
+
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
       try {
-        // Demo mode: canned captures (Scalance renames host to hostname in its pack); live mode asks the worker group.
-        const grab = hostMode() === 'demo' ? (async (_g: string, input: string, o?: CaptureOpts) => (await import('../lib/demo')).demoCapture(input, o)) : undefined;
-        const caps = await drawerCaptures(source.worker_group, source.input, grab);
+        // Spec 088 D2: the capture the Sender keys step's Sample events panel shares while it is fresh (CAPTURE_FRESH_MS);
+        // Capture again takes a new one. Demo mode: canned captures; live mode asks the worker group.
+        const caps = await captureOfSource(source, { demo: hostMode() === 'demo', dataset }, again > 0);
         if (!alive) return;
         setPreview(caps.preview);
+        setOrigin(caps.origin);
+        setMessage('');
         if (pack && caps.before) {
           const hit = captureMismatch(caps.before, source.options);
           if (hit) {
@@ -50,9 +61,10 @@ export function SourceDrawer({ source, dataset, win, onClose }: { source: Source
           }
         }
       } catch { if (alive) setPreview([]); }
+      finally { if (alive) setCapturing(false); }
     })();
     return () => { alive = false; };
-  }, [source.input, source.worker_group]); // eslint-disable-line
+  }, [source.input, source.worker_group, again]); // eslint-disable-line
 
   return (
     <Drawer isOpen title={source.input} onClose={onClose} footer={<div className="row"><span className="sp" /><Button variant="secondary" onClick={onClose}>Close</Button></div>}>
@@ -66,7 +78,14 @@ export function SourceDrawer({ source, dataset, win, onClose }: { source: Source
               ? (examples[o.rule] ?? []).map((e) => <Text key={e.value} variant="body-sm-normal" color="subtle">{`${e.value} · ${e.events.toLocaleString('en-US')} events`}</Text>)
               : <Text variant="body-sm-normal" color="subtle">No example values yet.</Text>}
           </div>))}
-        {preview && <Text variant="body-sm-normal" color="subtle">{`${preview.length} event${preview.length === 1 ? '' : 's'} captured${pack ? ` after pack ${pack}` : ''}.`}</Text>}
+        <div className="row">
+          <Text variant="body-sm-semibold">Captured events</Text>
+          <span className="sp" />
+          <Button size="sm" variant="secondary" pending={capturing} onClick={() => { setCapturing(true); setAgain((n) => n + 1); }}>Capture again</Button>
+        </div>
+        {preview && <Text variant="body-sm-normal" color="subtle">{origin === 'probe'
+          ? `${preview.length} probe sample${preview.length === 1 ? '' : 's'} from the last 24 h (the capture after pack ${pack ?? ''} was empty).`
+          : `${preview.length} event${preview.length === 1 ? '' : 's'} captured${pack ? ` after pack ${pack}` : ''}.`}</Text>}
       </div>
     </Drawer>
   );

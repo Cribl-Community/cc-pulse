@@ -1,0 +1,11 @@
+import { readFileSync } from 'node:fs';
+const r = (f) => readFileSync(f, 'utf8');
+const keys = r('src/components/SetupKeys.tsx'), listen = r('src/components/SetupListen.tsx'), setup = r('src/pages/Setup.tsx');
+const t = (c, m) => { if (!c) { console.error('FAIL ' + m); process.exit(1); } };
+t(/Write a rule for this source/.test(keys) && /<SetupKeyDrawer/.test(keys), 'button and drawer');
+t(!/Write a rule in the Key Advisor/.test(keys), 'old link gone');
+t(/useState<Record<string, string\[\]>>/.test(setup) && /extraRules=\{extraRules\}/.test(setup), 'Setup holds extraRules');
+t(!/localStorage|sessionStorage/.test(setup), 'no browser storage');
+t(/extendPlan\(groups, \{[^}]*extra: extraRules/.test(listen), 'extend passes extra');
+for (const f of [keys, listen, r('src/components/SetupKeyDrawer.tsx')]) t(!/keyPlan/.test(f), 'no keyPlan');
+console.log('setupwiring ok');

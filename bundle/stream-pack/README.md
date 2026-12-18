@@ -49,12 +49,20 @@ every rule of `PULSE_PROBE_RULES` and emits `pulse.keyprobe` (dims `worker_group
 `worker`; `_value` = events), one per (input, rule, key value) per 60 s. The window turns itself off when the time is
 up: `PULSE_PROBE_UNTIL` 0 (the default) costs one comparison per event.
 
+It also counts every probed event, named or not: one `pulse.keytotal` row (dims `worker_group`, `input`, `worker`;
+`_value` = events) per input per 60 s. The app divides each key's events by this count, so the share of events a key
+names does not depend on the heartbeat period.
+
 ## Samples for the Key Advisor
 The Key Advisor in the Pulse app uses a **live capture** from the Cribl group (a short, on-demand sample of raw events).
 For a source behind a source pack, a capture sees the events before that pack, so during a probe window
 `pulse_keyprobe` also sends up to 5 events per 60 s of each such source as `pulse.keysample` (`_raw` cut at 2 KB).
 
 ## Changelog
+### 1.6.0
+- Listen mode: `pulse.keytotal`, the count of every probed event per input per 60 s (spec 090). Before, the app took
+  that count from the heartbeat, which is wrong when `PULSE_HB_PERIOD_S` is 900 or 3600.
+
 ### 1.5.0 — 2026-12-16
 - Heartbeat period: `PULSE_HB_PERIOD_S` (60, 900 or 3600, default 60), three Suppress functions, `hb_period_s` on every
   heartbeat (spec 083).

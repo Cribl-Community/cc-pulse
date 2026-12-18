@@ -37,6 +37,7 @@ Pulse works with Stream, Search, Lake, and Cribl.Cloud and hybrid worker groups.
 * [The screens](screens.md): Setup, Overview, Incidents and the sender page.
 * [Policies](policies.md): maintenance windows, acknowledgements, mutes, HA clusters and classification rules.
 * [Thresholds](thresholds.md): learned cadence and tolerance, and overrides.
+* [Retire a sender](retire-a-sender.md): Retire… for a sender that is gone for good, and what happens if it sends again.
 * [Ask Pulse](ask-pulse.md): asking questions, and the AI providers.
 
 ### Alerts
@@ -59,6 +60,7 @@ Pulse works with Stream, Search, Lake, and Cribl.Cloud and hybrid worker groups.
 * [Upgrading, backups and load switches](upgrading.md): reviewing changes, backups and switching loads.
 * [Permissions and security](permissions.md): the Cribl API grants and external access.
 * [Data and storage](data-storage.md): the datasets, the app's storage and removing Pulse.
+* [Removing Pulse](remove-pulse.md): where Remove Pulse is, what it removes and what is left in place, and how to undo it.
 
 ### Troubleshooting
 

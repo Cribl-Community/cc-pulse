@@ -29,7 +29,7 @@ let fail = 0;
 const t = (msg, ok) => { if (ok !== true) { fail++; console.log(`FAIL ${msg}`); } else console.log(`ok ${msg}`); };
 const SL = 'coalesce(hb_period_s, 60)';
 const defs = (o) => K.savedSearches(S.normalizeSettings(o));
-const searches = (o) => Object.fromEntries(defs(o).filter((d) => d.id !== 'pulse_seen').map((d) => [d.id, d.query]));
+const searches = (o) => Object.fromEntries(defs(o).filter((d) => d.id !== 'pulse_seen').map((d) => [d.id, d.query.replaceAll(K.RETIRE_KQL + '\n', '')])); // spec 087: the retire block is the only change to main
 const DS = S.normalizeSettings({}).dataset;
 
 t('SLOT is exported', K.SLOT === SL);

@@ -1,0 +1,185 @@
+{
+ "note": "Settings combos from specs/088 searches-main.json (synthetic settings only, no queries). test-remove-ids generates every Pulse id from them.",
+ "combos": {
+  "standard-auto": {
+   "searchLoad": "standard",
+   "rollup": "auto"
+  },
+  "standard-auto-legacy": {
+   "searchLoad": "standard",
+   "rollup": "auto",
+   "learning": {
+    "GRACE_S": 300
+   },
+   "notify": {
+    "quietM": 30,
+    "remindH": 4
+   }
+  },
+  "standard-off": {
+   "searchLoad": "standard",
+   "rollup": "off"
+  },
+  "standard-off-legacy": {
+   "searchLoad": "standard",
+   "rollup": "off",
+   "learning": {
+    "GRACE_S": 300
+   },
+   "notify": {
+    "quietM": 30,
+    "remindH": 4
+   }
+  },
+  "standard-auto-since": {
+   "searchLoad": "standard",
+   "rollup": "auto",
+   "periodSince": 1797400000
+  },
+  "fast-auto": {
+   "searchLoad": "fast",
+   "rollup": "auto"
+  },
+  "fast-auto-legacy": {
+   "searchLoad": "fast",
+   "rollup": "auto",
+   "learning": {
+    "GRACE_S": 300
+   },
+   "notify": {
+    "quietM": 30,
+    "remindH": 4
+   }
+  },
+  "fast-off": {
+   "searchLoad": "fast",
+   "rollup": "off"
+  },
+  "fast-off-legacy": {
+   "searchLoad": "fast",
+   "rollup": "off",
+   "learning": {
+    "GRACE_S": 300
+   },
+   "notify": {
+    "quietM": 30,
+    "remindH": 4
+   }
+  },
+  "fast-auto-since": {
+   "searchLoad": "fast",
+   "rollup": "auto",
+   "periodSince": 1797400000
+  },
+  "hourly-auto": {
+   "searchLoad": "hourly",
+   "rollup": "auto"
+  },
+  "hourly-auto-legacy": {
+   "searchLoad": "hourly",
+   "rollup": "auto",
+   "learning": {
+    "GRACE_S": 300
+   },
+   "notify": {
+    "quietM": 30,
+    "remindH": 4
+   }
+  },
+  "hourly-off": {
+   "searchLoad": "hourly",
+   "rollup": "off"
+  },
+  "hourly-off-legacy": {
+   "searchLoad": "hourly",
+   "rollup": "off",
+   "learning": {
+    "GRACE_S": 300
+   },
+   "notify": {
+    "quietM": 30,
+    "remindH": 4
+   }
+  },
+  "hourly-auto-since": {
+   "searchLoad": "hourly",
+   "rollup": "auto",
+   "periodSince": 1797400000
+  },
+  "sixhourly-auto": {
+   "searchLoad": "sixhourly",
+   "rollup": "auto"
+  },
+  "sixhourly-auto-legacy": {
+   "searchLoad": "sixhourly",
+   "rollup": "auto",
+   "learning": {
+    "GRACE_S": 300
+   },
+   "notify": {
+    "quietM": 30,
+    "remindH": 4
+   }
+  },
+  "sixhourly-off": {
+   "searchLoad": "sixhourly",
+   "rollup": "off"
+  },
+  "sixhourly-off-legacy": {
+   "searchLoad": "sixhourly",
+   "rollup": "off",
+   "learning": {
+    "GRACE_S": 300
+   },
+   "notify": {
+    "quietM": 30,
+    "remindH": 4
+   }
+  },
+  "sixhourly-auto-since": {
+   "searchLoad": "sixhourly",
+   "rollup": "auto",
+   "periodSince": 1797400000
+  },
+  "daily-auto": {
+   "searchLoad": "daily",
+   "rollup": "auto"
+  },
+  "daily-auto-legacy": {
+   "searchLoad": "daily",
+   "rollup": "auto",
+   "learning": {
+    "GRACE_S": 300
+   },
+   "notify": {
+    "quietM": 30,
+    "remindH": 4
+   }
+  },
+  "daily-off": {
+   "searchLoad": "daily",
+   "rollup": "off"
+  },
+  "daily-off-legacy": {
+   "searchLoad": "daily",
+   "rollup": "off",
+   "learning": {
+    "GRACE_S": 300
+   },
+   "notify": {
+    "quietM": 30,
+    "remindH": 4
+   }
+  },
+  "daily-auto-since": {
+   "searchLoad": "daily",
+   "rollup": "auto",
+   "periodSince": 1797400000
+  },
+  "fast-auto-pq": {
+   "searchLoad": "fast",
+   "rollup": "auto",
+   "dataset": "pulse_metrics_pq"
+  }
+ }
+}

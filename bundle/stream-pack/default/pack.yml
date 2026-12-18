@@ -1,6 +1,6 @@
 id: cribl-pulse
 displayName: Pulse - asset heartbeat
-version: 1.5.0
+version: 1.6.0
 author: Simon Duchene
 description: |
   Emits one heartbeat metric (pulse.heartbeat) per (worker_group, input, asset) every 60, 900 or 3600 s

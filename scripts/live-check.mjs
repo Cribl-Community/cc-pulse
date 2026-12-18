@@ -117,7 +117,7 @@ async function apiLayer(ctx) {
   const k = await bundle('src/lib/kql.ts');
   const list = [
     ['entity', k.entityQuery(s)], ['source', k.sourceQuery(s)], ['activity', k.activityQuery(s)], ['fleet', k.fleetQuery(s)],
-    ['gaps', k.gapsQuery(s)], ['retired', k.retiredQuery(s)],
+    ['gaps', k.gapsQuery(s)],
     ...k.savedSearches(s).map((x) => [x.id, x.query]),
   ];
   const results = {};

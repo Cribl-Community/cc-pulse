@@ -6,6 +6,7 @@ import { conflictFiles, editsIn, unpackCrbl, type PackEdit } from './packEdits';
 import { cadenceOf, chainStepS, groupPeriod, longRouteKeepLastN, longRouteWindowS, normalizeLoad, routeKeepLastN, routeWindowS } from './cadence';
 import { seenDataset, rollupDataset, rollupDatasetOf, rollupMaxLagS, rollupPrimeS, rollupPrimeText, rollupReadiness, rollupSpanOf, rollupVerdict, utcMinute, type RollupVerdict } from './rollup';
 import { loadClusters, loadInventory, loadRules, publishInventory, publishNames } from './inventory';
+import { pruneOverrides } from './retire';
 import { loadWindows, publishWindows } from './maintenance';
 import { defaultEvents, loadSettings, saveSettings, validDestination, type AppSettings } from './settings';
 import { channelRows, disabledSaved } from './channels';
@@ -21,7 +22,7 @@ import { lookupCsv } from './lookupCsv';
 import { saveKeyChange } from './keyChange';
 import { withBackup } from './backup';
 import { bundledPack, stagePack } from './packFile';
-import { PROBE_DEFAULT_MIN, PROBE_EXTEND_MIN, PROBE_MAX_MIN, probeVars } from './keyProbe';
+import { PROBE_DEFAULT_MIN, PROBE_EXTEND_MIN, PROBE_MAX_MIN, probeRulesFor, probeVars } from './keyProbe';
 import { probeInputsFor } from './novelty';
 import { chosenSources, markDeployedKnown } from './noveltyKnown';
 
@@ -29,7 +30,7 @@ export { routeFilterFor };
 export { listTargets } from './channelsApi';
 
 export const PACK_ID = 'cribl-pulse';
-export const PACK_VERSION = '1.5.0';
+export const PACK_VERSION = '1.6.0';
 export const ROUTE_ID = 'pulse_observer';
 const SEARCH = '/m/default_search';
 
@@ -357,10 +358,21 @@ const routeSteps = (group: string, inputs: string[], s: AppSettings, message: st
 const sourcesLabel = (inputs: string[]) => inputs.join(', ') || 'all sources';
 
 /** Spec 080 D11: the listen window, app KV setup/listen. */
-export type ListenWindow = { startS: number; endS: number; groups?: string[]; inputs?: string[] }; // groups: the Setup guide's listened groups (a reload resumes on them)
+export type ListenWindow = { startS: number; endS: number; groups?: string[]; inputs?: string[]; rules?: Record<string, string[]> }; // groups: the Setup guide's listened groups (a reload resumes on them)
 export const LISTEN_KEY = 'setup/listen';
 export const loadListenWindow = () => kvGet<ListenWindow | null>(LISTEN_KEY, null);
 export const saveListenWindow = (w: ListenWindow) => kvPut(LISTEN_KEY, w);
+
+/** The window a later plan (extend, probe a rule) saves on top of: the record now in KV when it is the same window
+ *  (same start), so the rules other plans stored there for other groups are kept, else the window in hand. Setup's
+ *  in-memory copy can be stale (spec 090 A2/B3: the rules must survive every plan). */
+async function currentWindow(w: ListenWindow | null): Promise<ListenWindow | null> {
+  const cur = await loadListenWindow().catch(() => null);
+  const ok = !!cur && typeof cur.startS === 'number' && typeof cur.endS === 'number';
+  if (!w) return ok ? cur : null;
+  if (!ok || cur!.startS !== w.startS) return w;
+  return { ...w, ...cur!, rules: { ...w.rules, ...cur!.rules } };
+}
 
 /** The new end of the listen window: +10 min, never past 60 min from the start. */
 export const extendedEndS = (w: ListenWindow): number => Math.min(w.endS + PROBE_EXTEND_MIN * 60, w.startS + PROBE_MAX_MIN * 60);
@@ -398,10 +410,14 @@ const probeVarsSteps = (group: string, until: () => number, rules?: () => Promis
 /** Spec 080: the Stream-only Listen plan. Pack, Lake dataset, destination, route, probe variables, commit/deploy: no
  *  saved search, alert or roll call. The Listen step runs before anything is deployed, so the route's output (the Lake
  *  destination) and the dataset that listenQuery reads are created here when missing, as the Deploy plan does; without
- *  them the pulse.keyprobe and heartbeat rows have nowhere to land. The `dataset` step is shared by every group. */
-export function listenPlan(groups: string[], inputs: string[], s: AppSettings, o: { nowS?: number; keys?: Record<string, Record<string, string>> } = {}): Step[] {
+ *  them the pulse.keyprobe and heartbeat rows have nowhere to land. The `dataset` step is shared by every group.
+ *  `window`: the record to fill and save, when several plans (Setup's Listen, one per group) share one window: each
+ *  probe-vars step adds its group's rules to it, so the listen-window step saves every group's rules. */
+export function listenPlan(groups: string[], inputs: string[], s: AppSettings, o: { nowS?: number; keys?: Record<string, Record<string, string>>; window?: ListenWindow;
+  /** Review fix: rules written in Setup's drawer, by group, probed first (as extendPlan does). */
+  extra?: Record<string, string[]> } = {}): Step[] {
   const startS = o.nowS ?? Math.floor(Date.now() / 1000);
-  const win: ListenWindow = { startS, endS: startS + PROBE_DEFAULT_MIN * 60 };
+  const win: ListenWindow = o.window ?? { startS, endS: startS + PROBE_DEFAULT_MIN * 60 };
   const filter = routeFilterFor(inputs, s.routeFilter);
   const steps: Step[] = [{ id: 'dataset', title: `Lake dataset ${s.dataset}`,
     detail: 'Parquet + Search v2, 30 days — created only if missing (an existing dataset keeps its format)', run: () => ensureDataset(s.dataset) }];
@@ -411,12 +427,27 @@ export function listenPlan(groups: string[], inputs: string[], s: AppSettings, o
       { id: `pack-${g}`, title: `Install / upgrade pack ${PACK_ID} ${PACK_VERSION}`, detail: `group ${g}`, run: () => uploadPack(g) },
       { id: `dest-${g}`, title: `Destination ${s.destination}`, detail: `group ${g}: cribl_lake → ${s.dataset}, 60 s file roll`, needs: ['dataset'], run: () => ensureDestination(g, s) },
       { id: `route-${g}`, title: `Route ${ROUTE_ID}`, detail: `group ${g}: top of routing table, final=false, filter: ${filter}`, volatile: true, needs: [`pack-${g}`, `dest-${g}`], run: () => upsertRoute(g, filter, s) },
-      probeVarsSteps(g, () => win.endS, async () => probeVars(startS, PROBE_DEFAULT_MIN, Object.values(await keysOf())).PULSE_PROBE_RULES),
+      probeVarsSteps(g, () => win.endS, async () => {
+        const r = probeRulesFor(await keysOf(), o.extra?.[g] ?? []);
+        win.rules = { ...win.rules, [g]: r };
+        return r;
+      }),
       ...commitSteps(g, `Pulse: listen on ${sourcesLabel(inputs)}`).map((st) => ({ ...st, id: `${st.id}-${g}`, ...(st.needs ? { needs: st.needs.map((n) => `${n}-${g}`) } : {}) })),
     );
   }
   steps.push({ id: 'listen-window', title: 'Remember the listen window', detail: `app KV ${LISTEN_KEY}`, run: async () => { await saveListenWindow(win); return `${win.startS} to ${win.endS}`; } });
   return steps;
+}
+
+/** The Setup guide's Listen plan over every ticked group, each with its own sources: one listenPlan per group sharing
+ *  the window record `win` (its groups let a reload resume on them). The shared Lake dataset step once at the start,
+ *  listenPlan's own listen-window step once at the end, so KV setup/listen gets every group's `rules` (spec 090 A2). */
+export function setupListenPlan(targets: { group: string; inputs: string[] }[], s: AppSettings, win: ListenWindow,
+  o: { keys?: Record<string, Record<string, string>>; extra?: Record<string, string[]> } = {}): Step[] {
+  const all = targets.map((t) => listenPlan([t.group], t.inputs, s, { nowS: win.startS, keys: o.keys, window: win, extra: o.extra }));
+  const datasetStep = all[0]?.find((st) => st.id === 'dataset');
+  const windowStep = all[0]?.find((st) => st.id === 'listen-window');
+  return [...(datasetStep ? [datasetStep] : []), ...all.flatMap((p) => p.filter((st) => st.id !== 'listen-window' && st.id !== 'dataset')), ...(windowStep ? [windowStep] : [])];
 }
 
 /** Input ids look like "syslog:in_syslog:tcp"; the pack matches the full id, then "type:id", then "id". */
@@ -427,9 +458,13 @@ export const keyFor = (keys: Record<string, string>, input: string) => keys[inpu
 /** Spec 080 D7: Measure keys (5 min) on an existing install. The Listen plan's var PATCH (PULSE_PROBE_UNTIL = now + 5 min,
     PULSE_PROBE_RULES) and commit/deploy on each group, and nothing else: no pack, route, saved search or alert. The last
     step records the window (with the groups) in app KV setup/listen, so the Sender keys table reads it. */
-export function measurePlan(groups: string[], o: { nowS?: number; keys?: Record<string, Record<string, string>>; inputs?: string[] } = {}): Step[] {
+export function measurePlan(groups: string[], o: { nowS?: number; keys?: Record<string, Record<string, string>>; inputs?: string[];
+  /** Review fix: rules written in Setup's drawer, by group. With them the window records each group's rules. */
+  extra?: Record<string, string[]>;
+  /** Spec 089: the record to fill and save, when a re-run's Listen shares one window across plans. */
+  window?: ListenWindow } = {}): Step[] {
   const startS = o.nowS ?? Math.floor(Date.now() / 1000);
-  const win: ListenWindow = { startS, endS: startS + PROBE_DEFAULT_MIN * 60, groups: [...groups], ...(o.inputs ? { inputs: [...o.inputs] } : {}) };
+  const win: ListenWindow = o.window ?? { startS, endS: startS + PROBE_DEFAULT_MIN * 60, groups: [...groups], ...(o.inputs ? { inputs: [...o.inputs] } : {}) };
   const steps: Step[] = [];
   for (const g of groups) {
     const keysOf = async () => o.keys?.[g] ?? await loadKeys(g);
@@ -446,7 +481,9 @@ export function measurePlan(groups: string[], o: { nowS?: number; keys?: Record<
           if (cur.untilS > startS) until = Math.max(cur.untilS, win.endS);
         }
         const specs = inputs.length ? inputs.map((i) => keyFor(keys, i)) : Object.values(keys);
-        const v = probeVars(startS, PROBE_DEFAULT_MIN, specs, inputs);
+        const extra = o.extra?.[g] ?? [];
+        const v = probeVars(startS, PROBE_DEFAULT_MIN, [...extra, ...specs], inputs);
+        if (o.extra) win.rules = { ...win.rules, [g]: v.PULSE_PROBE_RULES };
         await setPackVar(g, PACK_ID, 'PULSE_PROBE_UNTIL', 'number', String(until), 'Probe every sender key until this time (set by the Pulse app)');
         await setPackVar(g, PACK_ID, 'PULSE_PROBE_INPUTS', 'array', JSON.stringify(v.PULSE_PROBE_INPUTS), 'Sources to probe; empty means every source (set by the Pulse app)');
         await setPackVar(g, PACK_ID, 'PULSE_PROBE_RULES', 'array', JSON.stringify(v.PULSE_PROBE_RULES), 'Sender key rules to probe (set by the Pulse app)');
@@ -463,11 +500,30 @@ export function measurePlan(groups: string[], o: { nowS?: number; keys?: Record<
   return steps;
 }
 
+/** Spec 089 AC2: the Setup guide's Listen in a re-run. A ticked deployed group gets measurePlan's probe steps only
+ *  (probe-vars, commit, deploy: no pack, destination or route); a ticked new group gets setupListenPlan's steps. The
+ *  `dataset` step once, only with a new group; one listen-window step last, saving the shared `win` with every
+ *  group's rules (drawer rules first). A group not in `targets` gets no step. */
+export function rerunListenPlan(targets: { group: string; inputs: string[] }[], deployed: readonly string[], s: AppSettings,
+  win: ListenWindow, o: { keys?: Record<string, Record<string, string>>; extra?: Record<string, string[]> } = {}): Step[] {
+  const plans = targets.map((t) => deployed.includes(t.group)
+    ? measurePlan([t.group], { nowS: win.startS, keys: o.keys, extra: o.extra ?? {}, window: win })
+    : setupListenPlan([t], s, win, o));
+  const shared = (id: string) => plans.flatMap((p) => p.filter((st) => st.id === id));
+  const datasetStep = shared('dataset')[0];
+  const windowStep = shared('listen-window').pop();
+  const body = plans.flatMap((p) => p.filter((st) => st.id !== 'dataset' && st.id !== 'listen-window'));
+  return [...(datasetStep ? [datasetStep] : []), ...body, ...(windowStep ? [windowStep] : [])];
+}
+
 /** Spec 080: listen 10 min more. A pack-var PATCH of PULSE_PROBE_UNTIL, then commit/deploy. Only while the window is
  *  open: once it has ended, its end + 10 min may already be past and the probe would stay off, so the step fails
  *  before writing anything and the user starts a new window instead. `nowS` is for tests (default: the clock). */
-export function extendPlan(groups: string[], o: { window?: ListenWindow; nowS?: number } = {}): Step[] {
+export function extendPlan(groups: string[], o: { window?: ListenWindow; nowS?: number; extra?: Record<string, string[]>;
+  /** Called with the record the last step saved in KV setup/listen (new end and every group's rules). */
+  onWindow?: (w: ListenWindow) => void } = {}): Step[] {
   let win: ListenWindow | null = o.window ?? null;
+  const rulesOf: Record<string, string[]> = {};
   // Worked out once, on the first write, so every group and the KV record get the same end (a slow deploy that runs
   // past the old end does not fail the last step after the variable was already set).
   let until: number | undefined;
@@ -483,16 +539,53 @@ export function extendPlan(groups: string[], o: { window?: ListenWindow; nowS?: 
     steps.push({ ...probeVarsSteps(g, next), run: async () => {
       win = win ?? await loadListenWindow();
       const u = next();
+      const r = probeRulesFor(await loadKeys(g), o.extra?.[g] ?? []);
       await setPackVar(g, PACK_ID, 'PULSE_PROBE_UNTIL', 'number', String(u), 'Probe every sender key until this time (set by the Pulse app)');
+      await setPackVar(g, PACK_ID, 'PULSE_PROBE_RULES', 'array', JSON.stringify(r), 'Sender key rules to probe (set by the Pulse app)');
+      rulesOf[g] = r;
       return `probing until ${u}`;
     } });
     steps.push(...commitSteps(g, 'Pulse: listen 10 min more').map((st) => ({ ...st, id: `${st.id}-${g}`, ...(st.needs ? { needs: st.needs.map((n) => `${n}-${g}`) } : {}) })));
   }
   steps.push({ id: 'listen-window', title: 'Remember the listen window', detail: `app KV ${LISTEN_KEY}`, run: async () => {
     win = win ?? await loadListenWindow();
-    const w = { ...win!, endS: next() };
-    await saveListenWindow(w); return `until ${w.endS}`; } });
+    const endS = next();
+    const base = (await currentWindow(win)) ?? win!;
+    const w = { ...base, endS, rules: { ...base.rules, ...rulesOf } };
+    await saveListenWindow(w); o.onWindow?.(w); return `until ${w.endS}`; } });
   return steps;
+}
+
+/** Probe with extra rules while the window is open: writes PULSE_PROBE_RULES, commits, deploys, records the rules. */
+export function probeRulePlan(group: string, extra: string[], o: { window?: ListenWindow; nowS?: number;
+  /** The clock read when the first step runs (the drawer passes the real one): the plan waits for a confirmation, and a
+   *  window that ended meanwhile can't measure anything. Without it there is no run-time check. */
+  clock?: () => number;
+  /** Called with the record the last step saved in KV setup/listen (this group's new rules, the others kept). */
+  onWindow?: (w: ListenWindow) => void } = {}): Step[] {
+  const now = o.nowS ?? Math.floor(Date.now() / 1000);
+  if (o.window && now >= o.window.endS) return [];
+  let rules: string[] = [];
+  return [
+    { id: `probe-vars-${group}`, title: `Probe rules on ${group}`, volatile: true, detail: `pack variable PULSE_PROBE_RULES on ${group}`,
+      run: async () => {
+        // Review fix: the user confirms the plan later; a window that ended meanwhile can't measure anything.
+        const cur = o.clock ? await currentWindow(o.window ?? null) : null;
+        if (cur && o.clock && o.clock() >= cur.endS) throw new Error('The listen window has ended. Listen again to measure this rule.');
+        rules = probeRulesFor(await loadKeys(group), extra);
+        await setPackVar(group, PACK_ID, 'PULSE_PROBE_RULES', 'array', JSON.stringify(rules), 'Sender key rules to probe (set by the Pulse app)');
+        return `${rules.length} rules`;
+      } },
+    ...commitSteps(group, 'Pulse: probe more sender key rules').map((st) => ({ ...st, id: `${st.id}-${group}`, ...(st.needs ? { needs: st.needs.map((n) => `${n}-${group}`) } : {}) })),
+    { id: 'listen-window', title: 'Remember the probe rules', detail: `app KV ${LISTEN_KEY}`, run: async () => {
+      const w = await currentWindow(o.window ?? null);
+      if (!w) throw new Error('No listen window is recorded');
+      const saved = { ...w, rules: { ...w.rules, [group]: rules } };
+      await saveListenWindow(saved);
+      o.onWindow?.(saved);
+      return `${rules.length} rules`;
+    } },
+  ];
 }
 
 /** The saved keys with the chosen ones applied over them (by source input), and the inputs whose rule changed.
@@ -658,7 +751,7 @@ function rememberStep(group: string, input: string, spec: string, prev: { v: str
 }
 
 /* ---------- overrides (KV is the master copy, lookup pulse_overrides.csv is what KQL reads) ---------- */
-export type Override = { input: string; asset: string; action: 'mute' | 'threshold' | 'ack'; max_gap_s: number; until?: string; ack_seen?: number; note?: string };
+export type Override = { input: string; asset: string; action: 'mute' | 'threshold' | 'ack' | 'retire'; max_gap_s: number; until?: string; ack_seen?: number; note?: string };
 export const loadOverrides = () => kvGet<Override[]>('overrides', []);
 
 /** The header and rows of pulse_overrides.csv for these overrides at `now` (ms). Pure (spec 043 §3 compares it). */
@@ -678,8 +771,9 @@ export async function publishOverrides(list: Override[]) {
 }
 
 export async function setOverride(o: Override | { input: string; asset: string; remove: true }) {
-  const list = (await loadOverrides()).filter((x) => !(x.input === o.input && x.asset === o.asset));
+  let list = (await loadOverrides()).filter((x) => !(x.input === o.input && x.asset === o.asset));
   if (!('remove' in o)) list.push(o);
+  list = pruneOverrides(list, Math.floor(Date.now() / 1000));
   await kvPut('overrides', list);
   await publishOverrides(list);
   return list;
@@ -688,12 +782,13 @@ export async function setOverride(o: Override | { input: string; asset: string; 
 /** Batch form of setOverride: one read, one kvPut, one publish. Same input+asset is replaced. */
 export async function setOverrides(batch: Override[]) {
   const list = await loadOverrides();
-  const merged = list.filter((x) => !batch.some((o) => o.input === x.input && o.asset === x.asset));
+  let merged = list.filter((x) => !batch.some((o) => o.input === x.input && o.asset === x.asset));
   const seen = new Set<string>();
   for (let i = batch.length - 1; i >= 0; i--) {
     const k = `${batch[i].input}\u0000${batch[i].asset}`;
     if (!seen.has(k)) { seen.add(k); merged.push(batch[i]); }
   }
+  merged = pruneOverrides(merged, Math.floor(Date.now() / 1000));
   await kvPut('overrides', merged);
   await publishOverrides(merged);
   return merged;

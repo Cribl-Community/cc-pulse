@@ -42,10 +42,12 @@ assert.doesNotMatch(pack13, /1\.2 or later/);
 
 const id = readFileSync(join(root, 'src/pages/Identity.tsx'), 'utf8');
 const start = id.indexOf('function KeyAdvisor');
-const adv = id.slice(start, id.indexOf('\nfunction ', start + 10));
+// Spec 090 B1: the capture and sample half of the Advisor lives in KeyRuleEditor.tsx, rendered inside KeyAdvisor.
+const editor = readFileSync(join(root, 'src/components/KeyRuleEditor.tsx'), 'utf8');
+const adv = id.slice(start, id.indexOf('\nfunction ', start + 10)) + editor;
 assert.ok(start >= 0 && adv.length > 0, 'KeyAdvisor slice found');
 
-const fx = adv.slice(adv.indexOf('useEffect(() =>'), adv.indexOf('const cands = useMemo'));
+const fx = editor.slice(editor.indexOf('useEffect(() =>'), editor.indexOf('const cands = useMemo'));
 const scanBlock = fx.split('if (scanSamples !== undefined)')[1]?.split('if (import.meta.env.DEV && demo)')[0] ?? '';
 assert.ok(scanBlock.length > 0, 'scanSamples branch is present');
 const guardAt = scanBlock.indexOf('scanSamplesFinal(scanSamples)');

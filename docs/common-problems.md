@@ -25,6 +25,25 @@ Open **Settings → Setup → Health check** first. It shows which lane (Stream,
 * Heartbeats take about 15 minutes to arrive. If Overview still shows *No senders yet* after that, check that the worker group deployed successfully and that the watched sources receive events.
 * If the lanes look fine but the first alert is late, remember that a new install learns for a day before incident alerts run. The Alerts page shows *Learning* until then. On *Every hour* an alert comes about 2 hours after a sender goes silent, so wait for that before you assume the alert is broken.
 
+### QuickConnect sources
+
+[QuickConnect](https://docs.cribl.io/stream/quickconnect/) connects a Cribl source straight to its Destinations, so its events skip Routes. Pulse watches sources through the `pulse_observer` route, so it cannot see the senders of a QuickConnect source until that source is on Routes.
+
+* **Setup and Deploy.** A QuickConnect source is locked in the sources drawer and is left out of the count. When the other sources of a group are watched, the row reads *Watches every source except N on QuickConnect*.
+* **Was watched, now QuickConnect.** A source you chose earlier that is now QuickConnect shows *was watched, now QuickConnect* in the drawer. It stays ticked until you untick it.
+* **Health check.** Each deployed worker group has a `stream.quickconnect.<group>` row. It warns when the group has QuickConnect sources, with an *Open sources* fix. It is never a failure.
+* **New sources.** A new QuickConnect source is listed with its Destinations, not with a *Watch it* button.
+
+**The safe order of the fix:**
+
+1. **Add a Route first.** In Stream, add a Route that sends the source to the same Destinations.
+2. **Switch the source to Routes.** Open the source, go to *Connected Destinations*, and choose *Send to Routes*.
+3. **Commit and deploy** the worker group.
+
+> **Warning:** switching the source before you add the Route drops its QuickConnect connections, and its events stop reaching Destinations until the Route is in place.
+
+Pulse never changes the source itself. Every change is made by you in Stream.
+
 ### Download diagnostics
 
 *Download diagnostics…* (Setup → the Cribl Search alerts card's ⋯ menu, the Health check header, and the error page) builds one zip to send for support. It only reads. It does not include secrets or notification-target configs. *Copy summary* puts the one-page summary on the clipboard. See [Diagnostics](diagnostics.md).

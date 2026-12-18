@@ -24,6 +24,24 @@ const ALERT_GUARD_WHY =
 
 export const RELEASES: Release[] = [
   {
+    version: '0.2.45',
+    date: '2026-12-18',
+    summary: 'Run the setup guide again, retire a sender for good, choose a custom sender key from Setup, a QuickConnect warning, and Remove Pulse.',
+    changes: [
+      { where: 'settings', what: 'Setup → Run the setup guide again walks the five steps on an existing install. Deployed groups listen with the probe only; each source starts from the key Pulse uses today; Deploy lists every sender key change, or says there is nothing to deploy.', action: 'none' },
+      { where: 'settings', what: 'Sender keys in Setup show the names each key gives and sample events, and a Use this rule drawer picks a custom key for a source without leaving Setup. The share of events a key names is counted from every probed event, not from heartbeats.', action: 'none' },
+      { where: 'settings', what: 'Pack sources (a source inside another pack) show their senders in Setup and Sender names: capture now reads them before post-processing.', action: 'none' },
+      { where: 'settings', what: 'Setup and Deploy warn when a source uses QuickConnect: its events skip the Routes, so Pulse cannot hear its senders. Such sources are locked out of the source picker, and a row reads every source except N.', action: 'none' },
+      { where: 'settings', what: 'Retire on a sender drops it for good: it leaves the Overview, the Senders board, the known senders and the daily brief, and its open incident expires as retired. Retire old names after a sender key change now retires the old names instead of muting them. A mute from an earlier version stays until it ends; to unmute one early, choose Unmute on its sender page.', action: 'none' },
+      { where: 'settings', what: 'Settings → General → Remove Pulse removes Search and Stream after a typed confirmation. Datasets and notification targets are never deleted. Search can be restored from Backups…. policies.yml gains 5 DELETE grants.', action: 'none' },
+      { where: 'search', id: 'pulse_state', what: 'Leaves out a retired sender (a retire override acknowledged after its last event), so it no longer tiles or counts.', action: 'deploy-search' },
+      { where: 'search', id: 'pulse_seen', what: 'Drops retired senders from <dataset>_seen, so Pulse stops remembering them.', action: 'deploy-search' },
+      { where: 'search', id: 'pulse_roll_call', what: 'Once a day: the daily brief no longer lists retired senders.', action: 'deploy-search' },
+      { where: 'pack', what: 'Pack 1.6.0 counts every probed event per source in Listen mode (pulse.keytotal), so the share of events a key names is right on every heartbeat period. Deploy worker groups to pick up the pack.', action: 'deploy-groups' },
+    ],
+    readsOld: true,
+  },
+  {
     version: '0.2.42',
     date: '2026-12-17',
     summary: 'Pulse remembers every sender for 30 days: a sender that stops is listed as not seen since …, and its incident stays open until Pulse forgets it. Once a day is "seen today or not".',

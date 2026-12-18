@@ -96,7 +96,8 @@ try {
 const id = readFileSync(join(root, 'src/pages/Identity.tsx'), 'utf8');
 const startKa = id.indexOf('function KeyAdvisor');
 const page = id.slice(0, startKa);
-const adv = id.slice(startKa, id.indexOf('\nfunction ', startKa + 10));
+// Spec 090 B1: the rule box lives in KeyRuleEditor.tsx, rendered inside KeyAdvisor (the editor is read last).
+const adv = id.slice(startKa, id.indexOf('\nfunction ', startKa + 10)) + readFileSync(join(root, 'src/components/KeyRuleEditor.tsx'), 'utf8');
 
 assert.doesNotMatch(page, /current=\{savedKeys\?\.\[open\.group\] \?\? \{\}\}/, 'the Advisor is not opened with current = {} while keys are loading');
 assert.match(page, /current=\{savedKeys \? \(savedKeys\[open\.group\] \?\? \{\}\) : undefined\}/, 'a missing load passes undefined, not an empty map');

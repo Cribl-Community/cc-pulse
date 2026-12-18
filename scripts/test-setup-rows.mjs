@@ -30,11 +30,13 @@ const rows = Object.fromEntries(R.buildRows(fleet, c).map((r) => [r.name, r]));
 ok(!rows.lab.selectable && rows.lab.actions.join() === 'no workers — nothing to deploy to', 'lab not selectable');
 ok(rows['04-2025'].actions.join() === 'not in this deploy', '04-2025 not in this deploy');
 ok(rows['prod-eu'].pulse.label === 'Pulse 1.2.0 · update' && rows['prod-eu'].pulse.tone === 'warning', 'prod-eu pulse tag');
-ok(rows['prod-eu'].actions.includes('upgrade pack → 1.5.0'), 'prod-eu upgrade pack');
-ok(rows['prod-us'].actions.includes('install pack 1.5.0'), 'prod-us install pack');
+ok(rows['prod-eu'].actions.includes('upgrade pack → 1.6.0'), 'prod-eu upgrade pack');
+ok(rows['prod-us'].actions.includes('install pack 1.6.0'), 'prod-us install pack');
 ok(rows['04-2025'].pulse.tone === 'success' && rows['prod-us'].pulse.label === 'not installed' && rows['prod-us'].pulse.tone === 'neutral', 'other pulse tags');
 ok(rows['prod-eu'].sources === '3 of 5', 'prod-eu 3 of 5');
-ok(rows['prod-us'].sources === 'All sources (4)', 'prod-us All sources (4)');
+ok(rows['prod-us'].sources === 'Watches every source except 1 on QuickConnect', 'prod-us: Watches every source except 1 on QuickConnect');
+ok(rows['prod-us'].total === 4 && rows['prod-us'].watched === 4, 'prod-us: the QuickConnect source is not counted or watched');
+ok(rows['04-2025'].sources === 'All sources (1)', '04-2025 (no QuickConnect source) still reads All sources (1)');
 ok(/^(?:\d+(?:\.\d)?k|\d+) ev\/s$/.test(rows['prod-eu'].volume) && /^(?:~\d+\.\d{2}|< 0\.01) core$/.test(rows['prod-eu'].cpu), 'volume and cpu text');
 
 const c2 = { ...c, picks: { ...c.picks, 'prod-eu': [...c.picks['prod-eu'], 'in_s3_cloudtrail'] } };

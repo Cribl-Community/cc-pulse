@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
-import { runSearch } from '../lib/api';
+import { runSearch, type Row } from '../lib/api';
+import { loadOverrides, type Override } from '../lib/deploy';
+import { applyOverride } from '../lib/overrideApply';
 import { notSeenRows, readSeen, type NotSeenRow } from '../lib/notSeen';
 import type { SeenRow } from '../lib/seen';
 import { usePulse } from '../state';
 
 /** Spec 084 D11b: known senders missing from the snapshot (withKnown over the _seen read). Reads again when the
  *  snapshot refreshes; a read younger than CENSUS_TTL_S is reused (in memory), so a refresh costs no search. Demo: demo.seenRows. */
-export function useNotSeen(nowS: number): { rows: NotSeenRow[]; error?: string } {
+export function useNotSeen(nowS: number): { rows: NotSeenRow[]; error?: string; reload: () => void } {
   const { entities, settings, demo, updatedAt } = usePulse();
   const [seen, setSeen] = useState<SeenRow[]>([]);
   const [error, setError] = useState<string>();
@@ -23,6 +25,19 @@ export function useNotSeen(nowS: number): { rows: NotSeenRow[]; error?: string }
     });
     return () => { live = false; };
   }, [demo, settings, stamp]);
-  const rows = useMemo(() => notSeenRows(entities, seen, nowS), [entities, seen, demo, nowS]);
-  return { rows, error };
+  // Retire overrides, read again after a write (reload): the retired rows leave the list through applyOverride.
+  const [overrides, setOverrides] = useState<Override[]>([]);
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (demo) return;
+    let live = true;
+    void loadOverrides().then((o) => { if (live) setOverrides(Array.isArray(o) ? o : []); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [demo, tick]);
+  const rows = useMemo(() => {
+    const all = notSeenRows(entities, seen, nowS);
+    return overrides.filter((o) => o.action === 'retire')
+      .reduce((acc, o) => applyOverride(acc as unknown as Row[], o, settings.learning, nowS * 1000) as unknown as NotSeenRow[], all);
+  }, [entities, seen, demo, nowS, overrides, settings.learning]);
+  return { rows, error, reload: () => setTick((n) => n + 1) };
 }

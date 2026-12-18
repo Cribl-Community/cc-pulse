@@ -30,10 +30,11 @@ ok(eu.workers === 6 && eu.pulse === '1.2.0' && eu.mode === 'selected', 'prod-eu:
 ok(JSON.stringify(eu.sources.map((s) => [s.id, s.type, s.evs, s.picked, !!s.isNew])) ===
   JSON.stringify([['in_syslog', 'syslog', 4200, true, false], ['in_splunk_hec', 'splunk_hec', 1800, true, false], ['in_kafka_app', 'kafka', 9000, true, true], ['in_s3_cloudtrail', 's3', 300, false, false]]), 'prod-eu sources');
 ok(eu.packSources.length === 1 && eu.packSources[0].id === 'in_pan_syslog' && eu.packSources[0].pack === 'cc-paloalto' && eu.packSources[0].type === 'syslog' && eu.packSources[0].evs === 2500, 'prod-eu pack source');
-ok(g['prod-us'].workers === 8 && !g['prod-us'].pulse && g['prod-us'].mode === 'all' && g['prod-us'].sources.length === 4, 'prod-us');
+ok(g['prod-us'].workers === 8 && !g['prod-us'].pulse && g['prod-us'].mode === 'all' && g['prod-us'].sources.length === 5
+  && g['prod-us'].sources.filter((s) => !s.quickConnect).length === 4, 'prod-us: 4 sources plus the QuickConnect qc_webhooks');
 const ep = g['edge-paris'];
 ok(ep.workers === 2 && !ep.pulse && ep.mode === 'selected' && ep.sources.map((s) => s.id).join() === 'in_iot,in_syslog_edge,in_windows_events' && ep.sources.filter((s) => s.picked).length === 1, 'edge-paris: Pick 1 of 3');
-ok(g['04-2025'].workers === 2 && g['04-2025'].pulse === '1.5.0' && g['04-2025'].selected === false, '04-2025');
+ok(g['04-2025'].workers === 2 && g['04-2025'].pulse === '1.6.0' && g['04-2025'].selected === false, '04-2025');
 ok(g.lab.workers === 0 && g.lab.sources.length === 0 && g.lab.packSources.length === 0, 'lab');
 const s = d.search;
 ok(s.dataset && s.targets.length > 0 && typeof s.schedules === 'boolean' && s.saved > 0 && s.lookups > 0 && s.outdated > 0, 'search status present');

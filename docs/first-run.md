@@ -40,6 +40,20 @@ Pulse shows one of three setup states:
 
 On the first visit in the *Not deployed* state, Pulse opens a short setup guide. To show it again, open **Settings → General** and click *Show the setup guide*.
 
+### Run the setup guide again
+
+On a deployed install, the Setup overview has a **Run the setup guide again** button. It appears on the Setup overview only, not on the Stream or Search views. Use it to change the worker groups, sources, sender keys, refresh period or channels with the same guide you saw on the first run.
+
+The guide starts from what runs today: the groups and sources Pulse watches, its sender keys, refresh period and channels. Nothing is changed until you confirm a step:
+
+* **Choose worker groups.** The groups that Pulse already runs on are ticked, with their watched sources. Each unticked deployed group stays as it is: the guide never removes Pulse from a group, and it leaves unticked deployed groups exactly as they are. Groups that have no Pulse yet start unticked.
+* **Listen.** A new group gets the full Listen step: it installs the pack and route, then listens for senders. **Listen on a deployed group is probe-only.** It only sets the probe on that group to find its senders and changes no pack, destination or route.
+* **Sender keys.** Each source starts on the key Pulse uses today. When the recommended key differs, the row says *Today Pulse uses `<key>`* and you can pick the recommended key to switch.
+* **Set up alerts.** Shows the same settings as the Search tab, including the quiet period. Opening it writes nothing.
+* **Deploy.** Before anything is applied, the confirmation lists each key change as `group/input: old → new`, and shows the steps that will run. Nothing is applied until you confirm. If nothing has changed, the button reads **Nothing to deploy** and is disabled.
+
+The re-run ends when you click **Skip the guide** or **Cancel** on the Listen step, when a Deploy succeeds, or when you choose **Finish** after *Nothing to deploy*. A failed Deploy keeps the re-run open, so you can **Retry** from the guide. After the re-run ends, Setup returns to the overview.
+
 **Is Pulse working?** Open **Settings → Setup → Health check**. It groups its checks into lanes (stream, lake, search, alerts and Sender names) and shows each one as passing, a warning or a problem. **Check again** re-runs the checks on demand. The health check only reads Cribl's state. It starts no search job.
 
 **Nothing to maintain.** There is no host list. Pulse learns which senders send to each Cribl source and how often. New senders are added automatically.

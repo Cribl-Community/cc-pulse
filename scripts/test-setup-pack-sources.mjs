@@ -41,6 +41,12 @@ ok(diff('src/lib/api.ts').split('\n').filter((l) => /^[-+][^-+]/.test(l)).every(
     "  - { object: '/m/*/p/*/routes/*', actions: ['GET'] }",
     "  - { object: '/m/default_search/search/jobs', actions: ['GET'] }", // spec 033 F10: measured cost line
     "  - { object: '/m/*/system/capture', actions: ['POST'] }", // spec 071 F4: Key Advisor live capture
+    // spec 085 F2: Remove Pulse's 5 DELETE grants (check-085 pins them to exactly these)
+    "  - { object: '/m/default_search/search/saved/*', actions: ['DELETE'] }",
+    "  - { object: '/m/default_search/notifications/*', actions: ['DELETE'] }",
+    "  - { object: '/m/default_search/system/lookups/*', actions: ['DELETE'] }",
+    "  - { object: '/m/*/packs/*', actions: ['DELETE'] }",
+    "  - { object: '/m/*/system/outputs/*', actions: ['DELETE'] }",
   ]);
   const changes = diff('config/policies.yml').split('\n')
     .filter((l) => /^[+-](?![+-]{2})/.test(l))
@@ -121,14 +127,14 @@ const KEY = 'syslog:cc-paloalto.in_pan_syslog';
 const PACK = 'cc-paloalto';
 const DS = 'pulse_metrics_pq';
 const DEST = 'pulse_lake_pq';
-const pulsePack = [{ id: 'cribl-pulse', version: '1.5.0' }];
+const pulsePack = [{ id: 'cribl-pulse', version: '1.6.0' }];
 const bothPacks = [...pulsePack, { id: PACK }];
 const pan = [{ id: 'in_pan_syslog', type: 'syslog' }];
 const hidden = [{ id: 'hidden', type: 'syslog' }];
 const yesRoutes = [{ id: 'to-group', filter: 'true', targetContext: 'group', output: '__group' }];
 const noRoutes = [{ id: 'keep', filter: 'true', output: 'pan_out' }];
 const maybeRoutes = [{ id: 'pan_fwd', filter: 'sourcetype==="pan"', targetContext: 'group', output: '__group' }];
-const rec = (group, inputs) => ({ group, inputs, filter: '', at: '2026-11-01T00:00:00Z', pack: '1.5.0', dataset: DS, destination: DEST });
+const rec = (group, inputs) => ({ group, inputs, filter: '', at: '2026-11-01T00:00:00Z', pack: '1.6.0', dataset: DS, destination: DEST });
 const group = (id) => ({ id, workerCount: 2 });
 
 function fixture(version) {

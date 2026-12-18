@@ -74,7 +74,9 @@ const sha = (x) => createHash('sha256').update(x).digest('hex').slice(0, 20);
 const OLD_CRIT = 'iff(isempty(tostring(criticality)), "3", tostring(criticality))';
 // Spec 084 D16: the expired wording changed; put the old one back (24 h window) before hashing.
 const unD16 = (v) => v.replaceAll(' forgotten after 30 days; Pulse', ' left the 24 h window; Pulse');
-const unD3 = (v) => (typeof K.CRIT_KQL === 'string' ? unD16(v).replaceAll(K.CRIT_KQL, OLD_CRIT).replaceAll(JSON.stringify(K.CRIT_KQL).slice(1, -1), JSON.stringify(OLD_CRIT).slice(1, -1)) : v);
+// Spec 087 F1: the two retire blocks are the only change; take them out (plain and JSON-escaped) before hashing.
+const unR = (v) => [K.RETIRE_KQL, K.SEEN_RETIRE_KQL].reduce((a, b) => (typeof b === 'string' ? a.replaceAll(b + '\n', '').replaceAll(JSON.stringify(b).slice(1, -1) + '\\n', '') : a), v);
+const unD3 = (v0) => { const v = unR(v0); return (typeof K.CRIT_KQL === 'string' ? unD16(v).replaceAll(K.CRIT_KQL, OLD_CRIT).replaceAll(JSON.stringify(K.CRIT_KQL).slice(1, -1), JSON.stringify(OLD_CRIT).slice(1, -1)) : v); };
 const hashes = () => Object.fromEntries(Object.entries(variants).map(([vn, s]) =>
   [vn, Object.fromEntries(Object.entries(outputs(s)).map(([k, v]) => [k, sha(unD3(v))]))]));
 

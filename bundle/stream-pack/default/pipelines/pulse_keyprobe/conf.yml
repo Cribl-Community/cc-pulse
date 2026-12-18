@@ -2,21 +2,23 @@ output: default
 streamtags: []
 groups: {}
 asyncFuncTimeout: 1000
-description: "Listen mode (specs 080, 082): every sender key rule of PULSE_PROBE_RULES, measured on a copy of each event while PULSE_PROBE_UNTIL is in the future, plus up to 5 raw samples per pack source per 60 s"
+description: "Listen mode (specs 080, 082, 090): every sender key rule of PULSE_PROBE_RULES, measured on a copy of each event while PULSE_PROBE_UNTIL is in the future, the count of every probed event per source per 60 s, plus up to 5 raw samples per pack source per 60 s"
 functions:
   - id: comment
     filter: "true"
     conf:
       comment: |
-        pulse_keyprobe v1.5 (specs 080, 082). Fed by route pulse_keyprobe (final: false) only while
+        pulse_keyprobe v1.6 (specs 080, 082, 090). Fed by route pulse_keyprobe (final: false) only while
         Date.now()/1000 < C.vars.PULSE_PROBE_UNTIL, for the sources in PULSE_PROBE_INPUTS (empty = all).
         One row per (input, rule, key value) per 60 s becomes metric pulse.keyprobe (_value = events; dims
         worker_group, input, rule, key_value, worker). Sources behind a source pack (__srcPack) also send up to
         5 events per 60 s as pulse.keysample (_raw cut at 2 KB), for the Key Advisor.
+        Every probed event is also counted: one row per input per 60 s becomes metric pulse.keytotal (_value = events;
+        dims worker_group, input, worker). It is the denominator of "events named", whatever PULSE_HB_PERIOD_S is (090).
         The resolver lines are pulse_heartbeat's (keep in sync; scripts/test-identity.mjs checks both).
   - id: code
     filter: "true"
-    description: "Every probed rule's value (__probe = [{ r, v }]), plus a sample marker for pack sources. Must stay in sync with src/lib/identity.ts"
+    description: "Every probed rule's value (__probe = [{ r, v }]), a total marker for every event, plus a sample marker for pack sources. Must stay in sync with src/lib/identity.ts"
     conf:
       maxNumOfIterations: 5000
       activeLogSampleRate: 1000
@@ -73,11 +75,12 @@ functions:
           }
           out.push({ r, v });
         }
+        out.push({ r: '', v: '', t: 1 });
         if (__e.__srcPack) out.push({ r: '', v: '', s: 1, ip: __e.__srcIpPort ? ipOf(__e.__srcIpPort) : '' });
         __e.__probe = out;
   - id: unroll
     filter: "true"
-    description: One event per probed rule (and one per sample marker); an event no rule names leaves here
+    description: One event per probed rule, one total marker per event (spec 090) and one per sample marker
     conf:
       srcExpr: __probe
       dstField: __probe
@@ -86,7 +89,7 @@ functions:
     description: Nothing to send
     conf: {}
   - id: suppress
-    filter: "!__probe.s"
+    filter: "!__probe.s && !__probe.t"
     description: 1 event per (input, rule, key value) per 60 s (PROBE_SLOT_S)
     conf:
       keyExpr: "`${__inputId}|${__probe.r}|${__probe.v}`"
@@ -94,6 +97,17 @@ functions:
       suppressPeriodSec: 60
       dropEventsMode: true
       maxCacheSize: 200000
+      cacheIdleTimeoutPeriods: 2
+      numEventsIdleTimeoutTrigger: 10000
+  - id: suppress
+    filter: "__probe.t === 1"
+    description: 1 event per input per 60 s; its suppressCount is the number of probed events (spec 090)
+    conf:
+      keyExpr: "`${__inputId}`"
+      allow: 1
+      suppressPeriodSec: 60
+      dropEventsMode: true
+      maxCacheSize: 10000
       cacheIdleTimeoutPeriods: 2
       numEventsIdleTimeoutTrigger: 10000
   - id: suppress
@@ -108,7 +122,7 @@ functions:
       cacheIdleTimeoutPeriods: 2
       numEventsIdleTimeoutTrigger: 10000
   - id: eval
-    filter: "!__probe.s"
+    filter: "!__probe.s && !__probe.t"
     description: Metric-shaped probe row
     conf:
       add:
@@ -142,6 +156,38 @@ functions:
         - input
         - rule
         - key_value
+        - worker_group
+        - worker
+        - sourcetype
+  - id: eval
+    filter: "__probe.t === 1"
+    description: Metric-shaped total row (spec 090)
+    conf:
+      add:
+        - name: _metric
+          value: "'pulse.keytotal'"
+        - name: _metric_type
+          value: "'gauge'"
+        - name: _value
+          value: (1 + (Number(suppressCount) || 0))
+        - name: input
+          value: "__inputId || 'unknown'"
+        - name: _time
+          value: Math.floor(Date.now() / 1000)
+        - name: worker_group
+          value: C.vars.PULSE_WORKER_GROUP
+        - name: worker
+          value: C.os.hostname()
+        - name: sourcetype
+          value: "'pulse:keytotal'"
+      remove:
+        - "*"
+      keep:
+        - _time
+        - _metric
+        - _metric_type
+        - _value
+        - input
         - worker_group
         - worker
         - sourcetype

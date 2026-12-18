@@ -6,7 +6,9 @@ import type { Step } from './deploy';
 import type { PlanState, StepError } from './plan';
 
 /** The run view's statuses: `waiting` before the step ran, `not run` once the run ended without it. */
-export type RunStatus = 'waiting' | 'running' | 'done' | 'failed' | 'skipped' | 'not run';
+export type RunStatus = 'waiting' | 'running' | 'done' | 'failed' | 'skipped' | 'not run'
+  /** Spec 085: left in place on purpose (a pack or destination something else uses); not a failure. */
+  | 'kept';
 export type RunLogStep = { id: string; lane: string; title: string; status: RunStatus; ms?: number; msg?: string; err?: StepError;
   startedAt?: string; optional?: true };
 export type RunLog = { app: string; startedAt: string; endedAt?: string;

@@ -64,6 +64,14 @@ policies:
   - { object: '/m/default_search/notifications/*', actions: ['GET', 'PATCH'] }
   - { object: '/m/default_search/system/lookups', actions: ['GET', 'POST', 'PUT'] }
   - { object: '/m/default_search/system/lookups/*', actions: ['GET', 'PATCH'] }
+  # Spec 085 (Remove Pulse): DELETE on exactly these 5 objects, used only by removeObject in src/lib/remove.ts, which
+  # refuses any id outside Pulse's families (removeIds.ts), any pack but cribl-pulse, and any other path.
+  # Never on a Lake dataset or a notification target (D8).
+  - { object: '/m/default_search/search/saved/*', actions: ['DELETE'] }
+  - { object: '/m/default_search/notifications/*', actions: ['DELETE'] }
+  - { object: '/m/default_search/system/lookups/*', actions: ['DELETE'] }
+  - { object: '/m/*/packs/*', actions: ['DELETE'] }
+  - { object: '/m/*/system/outputs/*', actions: ['DELETE'] }
   # D2 allows create only: POST on the collection, never PATCH/PUT/DELETE on a target.
   - { object: '/notification-targets', actions: ['GET', 'POST'] }
   - { object: '/notification-targets/*', actions: ['GET'] }       # spec 016: the list is empty without it

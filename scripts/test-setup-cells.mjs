@@ -115,15 +115,16 @@ try {
   const dest = await textNode('prod-eu', 'destination');
   ok(!!dest && dest.tag && dest.tagSize !== 'sm' && dest.fontSize >= 12, `prod-eu destination tag is at least 12px (${dest ? dest.fontSize : 'missing'}px, size ${dest?.tagSize})`);
 
-  const allSrc = await box(rowOf('prod-us').getByText(/^All sources \(\d+\)$/).first());
-  ok(!!allSrc && allSrc.height <= 24, `prod-us All sources (4) is one line (${allSrc ? Math.round(allSrc.height) : '?'}px)`);
+  // Spec 086 D9: prod-us has a QuickConnect source, so its All row reads the every-except text; 04-2025 keeps All sources (1).
+  const allSrc = await box(rowOf('04-2025').getByText(/^All sources \(\d+\)$/).first());
+  ok(!!allSrc && allSrc.height <= 24, `04-2025 All sources (1) is one line (${allSrc ? Math.round(allSrc.height) : '?'}px)`);
 
   const [pickB, nOfM] = [await box(rowOf('prod-eu').getByText('Pick', { exact: true }).first()), await box(rowOf('prod-eu').getByText(/^\d+ of \d+$/).first())];
   const dy = pickB && nOfM ? Math.abs(centreY(pickB) - centreY(nOfM)) : NaN;
   ok(!!pickB && !!nOfM && dy <= 6, `prod-eu n of m sits on Pick's line (${Number.isFinite(dy) ? Math.round(dy) : '?'}px)`);
 
   const update = await textNode('prod-eu', 'Pulse 1.2.0 · update');
-  const current = await textNode('04-2025', 'Pulse 1.5.0');
+  const current = await textNode('04-2025', 'Pulse 1.6.0');
   const missing = await textNode('prod-us', 'not installed');
   ok(!!update && update.tag && update.tagColor === 'warning', `an update version is a warning Tag (${update?.tagColor})`);
   ok(!!current && current.tag && current.tagColor === 'success', `the current version is a success Tag (${current?.tagColor})`);

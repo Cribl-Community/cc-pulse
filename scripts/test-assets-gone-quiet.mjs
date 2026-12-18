@@ -1,6 +1,6 @@
-// R4: the Assets "Gone quiet" table uses senderLabel for the Sender column, not the raw asset field.
-// The received name sits beside the display name in Text body-xs-normal color subtle, and the link stays
-// on the received name (D4). A sender with no display name is the received name alone.
+// Spec 087 D17: the Senders page no longer has the "Gone quiet for longer than the detection window" Section
+// nor its 7-day retiredQuery search: those senders appear in the main not-seen table as "not seen since …".
+// (Before 087 this suite checked R4, the Gone quiet Sender column; R4 now lives on the not-seen table.)
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -12,12 +12,15 @@ const ok = (cond, msg) => { console.log(`${cond ? '✔' : '✘'} ${msg}`); if (!
 const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '');
 
 const src = strip(readFileSync(join(root, 'src/pages/Assets.tsx'), 'utf8'));
-const quiet = src.slice(src.indexOf('title="Gone quiet'), src.indexOf('<AssetInfoDrawer'));
-ok(quiet.includes('aria-label="Senders gone quiet"'), 'found the Gone quiet table');
-ok(/senderLabel\(String\(r\.asset\),\s*inventory\)/.test(quiet), 'Gone quiet Sender column goes through senderLabel on the received name');
-ok(!/\{ id: 'asset', label: 'Sender' \s*\}/.test(quiet), 'Gone quiet Sender column is not the raw asset field');
-ok(/color="subtle"/.test(quiet) && /variant="body-xs-normal"/.test(quiet), 'Gone quiet shows the received name in Text body-xs-normal color subtle');
-ok(/to=\{\`\/senders\/\$\{enc\(String\(r\.asset\)\)\}\`\}/.test(quiet), 'Gone quiet links stay on the received name');
+ok(!/Gone quiet for longer than the detection window/.test(src), 'Assets.tsx has no Gone quiet Section');
+ok(!/Senders gone quiet/.test(src), 'Assets.tsx has no Senders gone quiet table');
+ok(!/retiredQuery/.test(src), 'Assets.tsx does not use retiredQuery');
+ok(!/'-7d'/.test(src) && !/"-7d"/.test(src), 'Assets.tsx runs no -7d search');
+ok(!/Look back 7 days/.test(src), 'Assets.tsx has no Look back 7 days button');
+const notSeen = src.slice(src.indexOf('aria-label="Senders not seen"'));
+ok(/senderLabel\(r\.asset,\s*inventory\)/.test(notSeen), 'the not-seen table Sender column goes through senderLabel (R4 moved here)');
+const kql = readFileSync(join(root, 'src/lib/kql.ts'), 'utf8');
+ok(!/retiredQuery/.test(kql), 'kql.ts no longer defines retiredQuery');
 
 const entry = join(root, 'node_modules/.tmp-assets-gone-quiet-entry.mjs');
 const out = join(root, 'node_modules/.tmp-assets-gone-quiet-bundle.mjs');
@@ -35,16 +38,6 @@ const fakes = {
       "export const STATE_COLOR = { missing: 'danger', late: 'warning', delayed: 'warning', covered: 'info', acked: 'info', ok: 'success', learning: 'info', maintenance: 'default', muted: 'default' };",
       'export const usePulse = () => globalThis.__pulse;',
     ].join('\n') }));
-    // The table is behind "Look back 7 days". Seed that state so the first paint is the table.
-    b.onLoad({ filter: /\/src\/pages\/Assets\.tsx$/ }, () => {
-      const text = readFileSync(join(root, 'src/pages/Assets.tsx'), 'utf8');
-      const next = text.replace(
-        'const [retired, setRetired] = useState<Row[]>();',
-        'const [retired, setRetired] = useState(globalThis.__retired);',
-      );
-      if (next === text) throw new Error('retired useState not found');
-      return { contents: next, loader: 'tsx' };
-    });
   },
 };
 await build({ entryPoints: [entry], bundle: true, platform: 'node', format: 'esm', jsx: 'automatic', logLevel: 'error', outfile: out, plugins: [fakes],
@@ -56,10 +49,6 @@ let P;
 try { P = await import(`${out}?t=${Date.now()}`); } finally { rmSync(entry, { force: true }); rmSync(out, { force: true }); }
 
 const inventory = { '10.1.2.3': { name: 'fw-paris-01' } };
-globalThis.__retired = [
-  { worker_group: 'prod-eu', input: 'syslog:in_syslog:tcp', asset: '10.1.2.3', last_seen: Date.now() / 1000 - 3 * 86400, key_src: 'host' },
-  { worker_group: 'prod-eu', input: 'syslog:in_syslog:tcp', asset: 'plain-host', last_seen: Date.now() / 1000 - 2 * 86400, key_src: 'host' },
-];
 globalThis.__pulse = {
   fleet: [], inventory, rawInventory: inventory, loading: false, updatedAt: new Date(), ledger: undefined,
   settings: { learning: { LOOKBACK: '-24h' } }, demo: true, error: undefined, refresh: async () => {},
@@ -69,16 +58,10 @@ globalThis.fetch = async () => new Response('{}', { status: 200, headers: { 'con
 
 const unescape = (s) => s.replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 const html = unescape(P.renderToStaticMarkup(P.h(P.MemoryRouter, { initialEntries: ['/assets'] }, P.h(P.Assets))));
-const table = html.slice(html.indexOf('aria-label="Senders gone quiet"'));
-ok(table.length > 40, 'Gone quiet table rendered');
-
-const named = table.match(/<a\b[^>]*href="([^"]*10\.1\.2\.3[^"]*)"[^>]*>fw-paris-01<\/a>(?:\s*)<span\b[^>]*>(10\.1\.2\.3)<\/span>/);
-ok(!!named, 'Gone quiet: fw-paris-01 is the link text and 10.1.2.3 sits beside it');
-ok(!!named && /body-xs-normal/.test(named[0]) && /foreground-subtle/.test(named[0]), 'Gone quiet: the received name is Text body-xs-normal color subtle');
-ok(!!named && named[1].includes('/senders/10.1.2.3') && !named[1].includes('fw-paris'), 'Gone quiet: the link stays on the received name');
-ok(!/<a\b[^>]*href="[^"]*10\.1\.2\.3[^"]*"[^>]*>10\.1\.2\.3<\/a>/.test(table), 'Gone quiet: a named sender is not printed as the raw key');
-ok(/<a\b[^>]*href="[^"]*plain-host[^"]*"[^>]*>plain-host<\/a>/.test(table), 'Gone quiet: a sender with no display name is the received name');
-ok(!/<a\b[^>]*href="[^"]*plain-host[^"]*"[^>]*>plain-host<\/a>\s*<span\b[^>]*>plain-host<\/span>/.test(table), 'Gone quiet: no display name means no second caption');
+ok(html.includes('Senders'), 'the Senders page renders');
+ok(!html.includes('Gone quiet'), 'rendered Senders page has no Gone quiet Section');
+ok(!html.includes('aria-label="Senders gone quiet"'), 'rendered Senders page has no gone-quiet table');
+ok(!html.includes('Look back 7 days'), 'rendered Senders page has no Look back 7 days button');
 
 if (fail) process.exit(1);
 console.log('assets-gone-quiet: ok');

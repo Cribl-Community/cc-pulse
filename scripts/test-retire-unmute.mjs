@@ -32,7 +32,7 @@ try {
   const list = oldNameOverrides(names, change, 86400);
   assert.ok(list.length > 0, 'oldNameOverrides returns overrides');
   for (const o of list) {
-    assert.equal(o.action, 'mute', `${o.asset}: Retire writes a mute`);
+    assert.equal(o.action, 'retire', `${o.asset}: Retire writes a retire override`);
     assert.ok(!('remove' in o), `${o.asset}: Retire never removes an override`);
   }
   const notice = read('src/components/KeyChangeNotice.tsx');

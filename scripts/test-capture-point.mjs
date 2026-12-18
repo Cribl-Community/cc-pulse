@@ -17,6 +17,18 @@ const today = { filter: '__inputId === "syslog:p.s"', level: 1, duration: 10, ma
 assert.equal(C.captureBody('syslog:p.s', { point: { pack: 'p' } }).filter, '__inputId === "syslog:p.s" && __srcPack === "p"');
 assert.equal(C.captureBody('syslog:p.s', { point: { pack: 'p' } }).level, 1);
 assert.equal(C.captureBody('syslog:p.s', { point: { pack: 'p', level: 2 } }).level, 2);
+assert.ok(C.captureBody('syslog:p.s', { point: { pack: 'p', level: 2 } }).filter.endsWith(" && !String(_metric).startsWith('pulse.')"));
+assert.ok(!C.captureBody('syslog:p.s', { point: { pack: 'p', level: 1 } }).filter.includes('_metric'));
+{
+  /* The filter is a Stream expression: it keeps real events and drops Pulse's own rows. */
+  const f = C.captureBody('syslog:p.s', { point: { pack: 'p', level: 2 } }).filter;
+  const run = (e) => new Function('__inputId', '__srcPack', '_metric', `return (${f});`)(e.__inputId, e.__srcPack, e._metric);
+  assert.equal(run({ __inputId: 'syslog:p.s', __srcPack: 'p' }), true);
+  assert.equal(run({ __inputId: 'syslog:p.s', __srcPack: 'p', _metric: 'cpu.load' }), true);
+  assert.equal(run({ __inputId: 'syslog:p.s', __srcPack: 'p', _metric: 'pulse.keysample' }), false);
+  assert.equal(run({ __inputId: 'syslog:p.s', __srcPack: 'p', _metric: 'pulse.keyprobe' }), false);
+  assert.equal(run({ __inputId: 'syslog:p.s', __srcPack: 'q' }), false);
+}
 assert.deepEqual(C.captureBody('syslog:p.s'), today);
 assert.deepEqual(C.captureBody('syslog:p.s', { point: { pack: 'p' }, before: true }), today);
 assert.deepEqual(C.captureBody('syslog:p.s', { point: { level: 3 } }), today);

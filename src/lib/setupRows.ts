@@ -2,6 +2,7 @@
 import { PACK_VERSION, type Deployment } from './deploy';
 import { fleetPlan, type Target } from './fleetPlan';
 import { packInputKey } from './packSources';
+import { everyExceptText } from './quickConnect';
 import { utcMinute, warmupEndsS, type RollupVerdict } from './rollup';
 import { DEFAULT_SETTINGS, type AppSettings } from './settings';
 import type { FleetData, FleetGroup, FleetSource } from './demo';
@@ -144,15 +145,21 @@ const pulseTag = (g: FleetGroup): { label: string; tone: Tone } =>
 
 export function buildRows(fleet: FleetData, c: Choices, settings: AppSettings = DEFAULT_SETTINGS): Row[] {
   return fleet.groups.map((g): Row => {
-    const total = all(g).length;
+    // Spec 086: a QuickConnect source bypasses Routes, so Pulse never watches it: it is not in the count or the
+    // watched list (as on the live rows in Setup.tsx).
+    const total = all(g).filter((s) => !s.quickConnect).length;
     const mode = modeOf(g, c);
-    const watched = watchedOf(g, c);
+    const watched = watchedOf(g, c).filter((s) => !s.quickConnect);
+    const qc = all(g).filter((s) => s.quickConnect).length;
+    // An earlier deploy that picked inputs keeps them; with none (no record, or an all-sources one), say what All skips.
+    const earlierInputs = !!g.pulse && g.mode !== 'all' && all(g).some((s) => s.picked);
+    const everyExcept = mode === 'all' && !earlierInputs ? everyExceptText(qc) : undefined;
     const selectable = g.workers > 0;
     const selected = selectable && c.selected.includes(g.id);
     const evs = watched.reduce((n, s) => n + s.evs, 0);
     return {
       key: g.id, name: g.id, workers: g.workers, selectable, selected, pulse: pulseTag(g), mode,
-      sources: !selectable ? '—' : mode === 'all' ? `All sources (${total})` : `${watched.length} of ${total}`,
+      sources: !selectable ? '—' : everyExcept ?? (mode === 'all' ? `All sources (${total})` : `${watched.length} of ${total}`),
       watched: watched.length, total,
       volume: selectable ? formatVolume(evs) : '—',
       cpu: selectable ? formatCpu(evs * CPU_PER_EVS) : '—',

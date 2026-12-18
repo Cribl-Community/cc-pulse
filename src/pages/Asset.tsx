@@ -2,9 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Alert, Button, EMPTY_CELL_PLACEHOLDER, EmptyState, Modal, NumberField, Skeleton, Table, Text, ToggleButtonGroup } from '@capra/core';
 import { Copilot } from '@capra/icons';
+import { RetireModal } from '../components/RetireModal';
 import { AssetInfoDrawer } from '../components/AssetInfoDrawer';
 import { useSnapshotGap } from '../components/useSnapshotGap';
 import { useHistoryOnOpen } from '../components/useHistoryOnOpen';
+import { useNotSeen } from '../components/useNotSeen';
+import { notSeenLabel } from '../lib/notSeen';
 import { ActivityChart } from '../components/charts';
 import { normalizeLoad, senderPeriod } from '../lib/cadence';
 
@@ -40,8 +43,13 @@ export function Asset() {
   const { fleet, inventory, activity, settings, applyOverride, loading, updatedAt, ledger, win: hw, truncated } = usePulse();
   const gap = useSnapshotGap(); // R1: a rejected snapshot with no rows says nothing about this asset
   const [confirmAck, setConfirmAck] = useState(false);
+  const [retiring, setRetiring] = useState(false);
   const mine = useMemo(() => fleet.filter((e) => e.asset === asset).sort((a, b) => STATE_ORDER.indexOf(a.state) - STATE_ORDER.indexOf(b.state)), [fleet, asset]);
   const e = mine.find((x) => x.input === params.get('input') && (!params.get('group') || x.group === params.get('group'))) ?? mine[0];
+  // Known senders missing from the snapshot (_seen, spec 084): read always (hooks before the early return); readSeen reuses a fresh read.
+  const nowS = useMemo(() => Math.floor(Date.now() / 1000), [updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { rows: notSeen, reload: reloadNotSeen } = useNotSeen(nowS);
+  const goneMine = useMemo(() => notSeen.filter((r) => r.asset === asset), [notSeen, asset]);
   const info = inventory[asset];
   const named = senderLabel(asset, inventory);
   // Last crumb only: Page promotes it to the single heading and leaves it out of the trail.
@@ -63,10 +71,20 @@ export function Asset() {
     entitySeries(settings, e, span, bins).then(setSeries).catch(() => setSeries(new Array(bins).fill(0))); }, [e?.key, span]); // eslint-disable-line
   useEffect(() => { if (e) setTol(e.tolerance_s || 900); }, [e?.key, e?.tolerance_s]); // eslint-disable-line
 
-  if (!e) return (<Page timed crumbs={[{ label: 'Senders', to: '/senders' }, { label: senderHeading }]} description={`Not seen ${phrase}`}>
+  // R2 (D15): a sender that has left the snapshot is still known from _seen (the Not seen lists link here), and
+  // gone-for-good senders are the main case for Retire…, so its own page offers it too.
+  const gone = !e ? goneMine.find((r) => r.input === params.get('input') && (!params.get('group') || r.worker_group === params.get('group'))) ?? goneMine[0] : undefined;
+  if (!e) return (<Page timed crumbs={[{ label: 'Senders', to: '/senders' }, { label: senderHeading }]} description={`Not seen ${phrase}`}
+    actions={gone && !gap ? <div className="row"><Button variant="secondary" size="sm" onClick={() => setRetiring(true)}>Retire…</Button></div> : undefined}>
+    {msg && <div className="span-12"><Alert appearance={msg.ok ? 'success' : 'danger'} title={msg.ok ? 'Saved' : 'Failed'}>{msg.text}</Alert></div>}
     <div className="span-12">{loading && !updatedAt ? <Skeleton /> : gap
       ? <EmptyState title={gap.title} description={gap.description} size="md">{gap.cta}</EmptyState>
-      : <EmptyState title={`${senderPlain(asset, inventory)} has not sent anything ${phrase}`} description="It may have been retired, renamed, or Pulse is not deployed on its source." size="md" />}</div></Page>);
+      : gone
+        ? <EmptyState title={`${senderPlain(asset, inventory)} has not sent anything ${phrase}`} description={`Sent to ${srcName(gone.input)} on ${gone.worker_group}, ${notSeenLabel(gone.last_seen, nowS, scope.tz)}. If it is gone for good, retire it so Pulse stops expecting it.`} size="md" />
+        : <EmptyState title={`${senderPlain(asset, inventory)} has not sent anything ${phrase}`} description="It may have been retired, renamed, or Pulse is not deployed on its source." size="md" />}</div>
+    {gone && <RetireModal isOpen={retiring} senders={[{ input: gone.input, asset: gone.asset, last_seen: gone.last_seen }]} names={[senderPlain(asset, inventory)]}
+      onClose={() => setRetiring(false)} onDone={(ok) => { if (ok) reloadNotSeen(); setMsg(ok ? { ok, text: `${senderPlain(asset, inventory)} retired.` } : { ok, text: 'Could not retire the sender.' }); }} />}
+  </Page>);
 
   const why = diagnose(e, fleet, settings.learning, inventory);
   const siblings = fleet.filter((x) => x.group === e.group && x.input === e.input && x.key !== e.key)
@@ -98,6 +116,7 @@ export function Asset() {
         {e.state === 'acked' && <Button variant="secondary" size="sm" pending={busy === 'unmute'} onClick={() => void act('unmute')}>Remove acknowledgement</Button>}
         {e.state === 'muted' ? <Button variant="secondary" size="sm" pending={busy === 'unmute'} onClick={() => void act('unmute')}>Unmute</Button>
           : <Button variant="secondary" size="sm" pending={busy === 'mute'} onClick={() => void act('mute', 4)}>Mute 4 h</Button>}
+        <Button variant="secondary" size="sm" onClick={() => setRetiring(true)}>Retire…</Button>
         <Button variant="secondary" size="sm" onClick={() => nav(`/settings/thresholds?asset=${encodeURIComponent(e.key)}`)}>Tune threshold</Button>
         <Button variant="primary" size="sm" onClick={() => setEditing(true)}>Edit sender info</Button></div>}>
 
@@ -155,6 +174,8 @@ export function Asset() {
             { id: 'state', label: 'State', render: (v) => <StateTag state={v} /> }, { id: 'silent_s', label: 'Silent', render: (v) => fmtDur(v) },
             { id: 'spark', label: 'Activity', render: (_, m) => <ActivitySpark values={activity[m.key]} silentS={m.silent_s} /> }])} /></Section>}
 
+      <RetireModal isOpen={retiring} senders={[{ input: e.input, asset: e.asset, last_seen: e.last_seen }]} names={[senderPlain(asset, inventory)]}
+        onClose={() => setRetiring(false)} onDone={(ok) => setMsg(ok ? { ok, text: `${senderPlain(asset, inventory)} retired.` } : { ok, text: 'Could not retire the sender.' })} />
       <AssetInfoDrawer asset={asset} isOpen={editing} onClose={() => setEditing(false)} />
       <Modal isOpen={confirmAck} title={`Acknowledge ${senderPlain(asset, inventory)}?`} confirmButtonText="Acknowledge" onClose={() => setConfirmAck(false)} onConfirm={() => { setConfirmAck(false); void act('ack'); }}>
         <Text>No more alerts for this silence. It ends on its own when {senderPlain(asset, inventory)} sends again, or after a day. Pulse updates the lookup pulse_overrides.csv.</Text></Modal>

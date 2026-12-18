@@ -14,6 +14,18 @@ export { ROLLUP_SPAN, TAIL_S, ROLLUP_MAX_LAG_S } from './rollup';
    Lookups the body needs — all published by the app: pulse_overrides, pulse_assets, pulse_names, pulse_maintenance. */
 
 /** Display name when set, else the received asset key (D5). */
+/** Spec 087 'Query changes': byte-exact blocks. */
+export const RETIRE_KQL = [
+  '| extend retired = ov_on and action == "retire" and last_seen <= todouble(ack_seen) + 1',
+  '| where retired == false',
+  '| project-away retired',
+].join('\n');
+export const SEEN_RETIRE_KQL = [
+  '| lookup pulse_overrides.csv on input, asset',
+  '| extend retired = isnotnull(action) and action == "retire" and last_seen <= todouble(ack_seen) + 1',
+  '| where retired == false',
+  '| project worker_group, input, asset, first_seen, last_seen',
+].join('\n');
 export const LABEL_KQL = 'iff(isempty(display_name), asset, display_name)';
 
 /** Spec 033: every cron and window below follows the refresh period. A settings object without searchLoad (a caller
@@ -208,6 +220,7 @@ ${fold}
 | extend vol_ratio = iff(span_min >= 180 and events > 0, round(events_1h * span_min / (60.0 * events), 2), 1.0)
 | lookup pulse_overrides.csv on input, asset
 | extend ov_on = isnotnull(action) and action != "none" and (isnull(until_s) or todouble(until_s) <= 0 or todouble(until_s) > now())
+${RETIRE_KQL}
 | extend tolerance_s = iff(ov_on and action == "threshold" and todouble(max_gap_s) > 0, todouble(max_gap_s), ${slotted(s) ? 'iff(expected_gap_s <= 1.5 * coalesce(slot_s, 60) and coalesce(slot_s, 60) > 60, 2 * coalesce(slot_s, 60), max_of(' + L.MIN_GAP + ', min_of(' + L.K + ' * expected_gap_s, ' + L.MAX_GAP + ')))' : `max_of(${L.MIN_GAP}, min_of(${L.K} * expected_gap_s, ${L.MAX_GAP}))`})
 | lookup pulse_assets.csv on asset
 | extend raw_state = case(${slotted(s) ? `active_min * coalesce(slot_s, 60) < ${L.LEARN_MIN * 60}` : `active_min < ${L.LEARN_MIN}`}, "learning", silent_s > tolerance_s, "missing", silent_s > ${slotted(s) ? 'iff(expected_gap_s <= 1.5 * coalesce(slot_s, 60) and coalesce(slot_s, 60) > 60, 1.5 * coalesce(slot_s, 60), 0.6 * tolerance_s)' : '0.6 * tolerance_s'}, "late", "ok")
@@ -428,12 +441,6 @@ export const samplesQuery = (s: AppSettings, input: string) => `dataset="${s.dat
 | sort by _time desc
 | limit 300
 | project _time, worker_group, input, raw_sample, fields_json, src_ip`;
-
-/** Assets seen in the last 7 days that are absent from the detection window (spec 009). */
-export const retiredQuery = (s: AppSettings) => `${hb(s)}
-| summarize last_seen=max(_time), first_seen=min(_time), events=sum(_value), key_src=max(asset_src) by worker_group, input, asset
-| where last_seen < now() - ${lookbackSeconds(s.learning.LOOKBACK)}
-| sort by last_seen desc`;
 
 /** Spec 074 D4, Count now: one source's senders since the key change (read-only, never saved). */
 export const keyCountQuery = (s: AppSettings, group: string, input: string, sinceS: number) => `${hb(s)} worker_group==${q(group)} input==${q(input)}
@@ -970,6 +977,7 @@ export const seenQuery = (s: AppSettings): string => {
 | union (${seenReadClause(s.dataset)}
   | project worker_group, input, asset, first_seen, last_seen)
 | summarize first_seen = min(first_seen), last_seen = max(last_seen) by worker_group, input, asset
+${SEEN_RETIRE_KQL}
 | where now() - last_seen <= ${ROLL_CALL_FORGET_D * 86400}
 | extend run_at = now()
 | export to lake ${seenDataset(s.dataset)}`;

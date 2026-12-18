@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Alert, Button, Modal, Table, Tag, Text, Toast } from '@capra/core';
+import { quickConnectText } from '../lib/quickConnect';
 import { measurePlan } from '../lib/deploy';
 import { measureKeysPath } from '../lib/nav';
 import type { NewItem } from '../lib/novelty';
@@ -82,7 +83,7 @@ export function NewSince({ items, acknowledge, undo, demo, nowS, inputOf }: {
   const ackBtn = (i: NewItem) => <Button size="sm" variant="tertiary" onClick={() => { void ack([i]); }}>{ackLabel(i)}</Button>;
 
   const actions = (i: NewItem) => {
-    if (i.kind === 'source') return <div className="row">{measureBtn(i)}{!i.watched && <Button size="sm" variant="secondary" onClick={() => watch(i.group)}>Watch it</Button>}{ackBtn(i)}</div>;
+    if (i.kind === 'source') return <div className="row">{measureBtn(i)}{!i.watched && i.reason === 'quickconnect' && <Text variant="body-sm-normal" color="subtle">{quickConnectText([])}</Text>}{!i.watched && i.reason !== 'quickconnect' && <Button size="sm" variant="secondary" onClick={() => watch(i.group)}>Watch it</Button>}{ackBtn(i)}</div>;
     if (i.kind === 'sender') return <div className="row"><Link className="lk" to={assetPath({ asset: i.asset, input: inputOf(i), group: i.group })}>Open</Link>{ackBtn(i)}</div>;
     if (i.kind === 'burst') return <div className="row">{measureBtn(i)}<Link className="lk" to={`/sender-names?source=${encodeURIComponent(`${i.group}|${i.input}`)}`}>Sender names</Link>{ackBtn(i)}</div>;
     return <div className="row">{ackBtn(i)}</div>;

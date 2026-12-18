@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Button, CustomTooltipTrigger, Drawer, EMPTY_CELL_PLACEHOLDER, FilterToolbar, IconButton, Menu, SelectPillter, Table, Text, Tooltip } from '@capra/core';
+import { RetireModal } from '../components/RetireModal';
+import { Button, Checkbox, CustomTooltipTrigger, Drawer, EMPTY_CELL_PLACEHOLDER, FilterToolbar, IconButton, Menu, SelectPillter, Table, Text, Tooltip } from '@capra/core';
 import { EllipsisVertical, FilterOutlined } from '@capra/icons';
 import { RestartBanner } from '../components/RestartBanner';
 import { AssetInfoDrawer } from '../components/AssetInfoDrawer';
@@ -8,15 +9,14 @@ import { SetupPulseButton } from '../components/SetupPulseButton';
 import { useSnapshotGap } from '../components/useSnapshotGap';
 import { useHistoryOnOpen } from '../components/useHistoryOnOpen';
 import { CritTag, Metric, Page, Section, StateTag, enc } from '../components/ui';
-import { runSearch, type Row } from '../lib/api';
 import { DRAWER_KEYS, NONE, UNASSIGNED, activeCount, assetRows, emptyFilters, filterAssets, filtersToParams, optionValues, parseFilters, sourceOf, withFilter,
   type AssetFilters, type AssetRow, type ListKey } from '../lib/assetFilters';
 import { healthOf } from '../lib/history';
 import { describeRule } from '../lib/identity';
-import { classesOf, retiredQuery } from '../lib/kql';
+import { classesOf } from '../lib/kql';
 import { classOf, classTagLabel } from '../lib/classRules';
 import { CRIT, critOf } from '../lib/inventory';
-import { senderLabel } from '../lib/senderNames';
+import { senderLabel, senderPlain } from '../lib/senderNames';
 import { STATE_ORDER, STATE_LABEL, fmtDur, fmtPct } from '../lib/model';
 import { cols, rowsOf, vis } from '../lib/table';
 import { usePulse } from '../state';
@@ -27,8 +27,7 @@ import { notSeenLabel } from '../lib/notSeen';
 
 type Opt = { label: string; value: string };
 const COLS = ['asset', 'crit', 'state', 'team', 'owner', 'cluster', 'sources', 'avail', 'silent', 'actions'];
-const RETIRED_COLS = ['asset', 'input', 'worker_group', 'last', 'edit'];
-const NOT_SEEN_COLS = ['asset', 'input', 'worker_group', 'since'];
+const NOT_SEEN_COLS = ['pick', 'asset', 'input', 'worker_group', 'since'];
 
 /** A single-line cell: long values are cut with an ellipsis and the full text is in a tooltip. Empty → EMPTY_CELL_PLACEHOLDER. */
 function Truncated({ text }: { text?: string }) {
@@ -40,7 +39,7 @@ export function Assets() {
   useScopeUrlOnMount();
   useHistoryOnOpen(); // Once a day: the Available column needs the gap ledger (spec 033 §5)
   const { scope } = useTimeScope();
-  const { fleet, inventory, loading, updatedAt, ledger, settings, demo, error, refresh, win, setup } = usePulse();
+  const { fleet, inventory, loading, updatedAt, ledger, settings, error, refresh, win, setup } = usePulse();
   const gap = useSnapshotGap(); // R1: rejected snapshot, no rows: say why and offer Compute now, not "No assets yet"
   const [params, setParams] = useSearchParams();
   const f = useMemo(() => parseFilters(params), [params]);
@@ -51,14 +50,10 @@ export function Assets() {
   const [edit, setEdit] = useState<string>();
   // Spec 084 D11b: known senders (_seen) missing from the snapshot. `now` is state so render stays pure.
   const [nowS] = useState(() => Date.now() / 1000);
-  const notSeen = useNotSeen(nowS).rows;
-
-  const [retired, setRetired] = useState<Row[]>();
-  const [retErr, setRetErr] = useState<string>();
-  const [retBusy, setRetBusy] = useState(false);
-  async function loadRetired() { setRetErr(undefined); setRetBusy(true);
-    try { setRetired(demo ? [{ worker_group: 'prod-eu', input: 'syslog:in_syslog:tcp', asset: 'sw-old-core-01', last_seen: Date.now() / 1000 - 3 * 86400, key_src: 'host' }] : await runSearch(retiredQuery(settings), '-7d', 'now', 180_000, 2000)); }
-    catch (e) { setRetErr(e instanceof Error ? e.message : String(e)); setRetired([]); } finally { setRetBusy(false); } }
+  const { rows: notSeen, reload: reloadNotSeen } = useNotSeen(nowS);
+  const [pick, setPick] = useState<string[]>([]);
+  const [retireOpen, setRetireOpen] = useState(false);
+  const ticked = notSeen.filter((r) => pick.includes(r.key));
 
   const rows = useMemo<AssetRow[]>(() => assetRows(fleet, inventory), [fleet, inventory]);
   const shown = useMemo(() => filterAssets(rows, f, inventory), [rows, f, inventory]);
@@ -139,9 +134,14 @@ export function Assets() {
           </div>
         </Drawer.InlineLayout>
       </Section>
-      {notSeen.length > 0 && <Section title={`Not seen (${notSeen.length})`} description="known senders from the last 30 days that are not in the latest snapshot">
+      {notSeen.length > 0 && <Section title={`Not seen (${notSeen.length})`} description="known senders from the last 30 days that are not in the latest snapshot"
+        action={<Button size="sm" variant="secondary" disabled={!ticked.length} onClick={() => setRetireOpen(true)}>Retire…</Button>}>
+        <RetireModal isOpen={retireOpen} senders={ticked.map((r) => ({ input: r.input, asset: r.asset, last_seen: r.last_seen }))} names={ticked.map((r) => senderPlain(r.asset, inventory))}
+          onClose={() => setRetireOpen(false)} onDone={(ok) => { if (ok) { setPick([]); reloadNotSeen(); } }} />
         <div className="assets-table"><Table density="compact" appearance="flat" aria-label="Senders not seen" items={rowsOf(notSeen.map((r) => ({ id: r.key, ...r })), NOT_SEEN_COLS)} visibleColumns={vis(NOT_SEEN_COLS)}
           columns={cols([
+            { id: 'pick', label: '', render: (_, r: { key: string; asset: string }) =>
+              <Checkbox checked={pick.includes(r.key)} aria-label={`Select ${r.asset}`} onChange={() => setPick((p) => (p.includes(r.key) ? p.filter((k) => k !== r.key) : [...p, r.key]))} /> },
             { id: 'asset', label: 'Sender', render: (_, r: { asset: string }) => {
               const named = senderLabel(r.asset, inventory);
               return <><Link className="lk lk-cell" to={`/senders/${enc(r.asset)}`}>{named.label}</Link>{named.received ? <>{' '}<Text variant="body-xs-normal" color="subtle">{named.received}</Text></> : null}</>;
@@ -151,24 +151,6 @@ export function Assets() {
             { id: 'since', label: 'Last seen', render: (_, r: { last_seen: number }) => notSeenLabel(r.last_seen, nowS, scope.tz) },
           ])} /></div>
       </Section>}
-      <Section title="Gone quiet for longer than the detection window" description={`seen in the last 7 days but not in the last ${settings.learning.LOOKBACK.replace('-', '')}: alerted once, now out of sight`}
-        action={<Button size="sm" variant="secondary" pending={retBusy} onClick={() => void loadRetired()}>{retired ? 'Refresh' : 'Look back 7 days'}</Button>}
-        error={retErr} onRetry={() => void loadRetired()}>
-        {!retired ? <Text color="subtle">Senders silent for more than a day drop out of the live view. Run a 7-day search to list them before you decide to retire or chase them.</Text>
-          : !retired.length ? <Text color="subtle">Nothing went quiet for longer than a day.</Text>
-          : <div className="assets-table"><Table density="compact" appearance="flat" aria-label="Senders gone quiet" items={rowsOf(retired.map((r, i) => ({ id: i, ...r })), RETIRED_COLS)} visibleColumns={vis(RETIRED_COLS)}
-            columns={cols([
-              { id: 'asset', label: 'Sender', render: (_, r) => {
-                const named = senderLabel(String(r.asset), inventory);
-                return <><Link className="lk lk-cell" to={`/senders/${enc(String(r.asset))}`}>{named.label}</Link>{named.received ? <>{' '}<Text variant="body-xs-normal" color="subtle">{named.received}</Text></> : null}</>;
-              } },
-              { id: 'input', label: 'Source', render: (v) => <Truncated text={sourceOf(String(v))} /> },
-              { id: 'worker_group', label: 'Worker group' },
-              { id: 'last', label: 'Last seen', render: (_, r) => `${fmtDur(Date.now() / 1000 - Number(r.last_seen))} ago` },
-              { id: 'edit', label: '', render: (_, r) => <Button size="sm" variant="tertiary" onClick={() => setEdit(String(r.asset))}>Edit</Button> },
-            ])} /></div>}
-      </Section>
-      <AssetInfoDrawer asset={edit ?? ''} isOpen={!!edit} onClose={() => setEdit(undefined)}
-        quiet={(retired ?? []).map((r) => ({ asset: String(r.asset ?? ''), input: String(r.input ?? '') }))} />
+      <AssetInfoDrawer asset={edit ?? ''} isOpen={!!edit} onClose={() => setEdit(undefined)} />
     </Page>);
 }

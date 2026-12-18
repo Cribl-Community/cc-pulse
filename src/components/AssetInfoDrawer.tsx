@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Drawer, Modal, SelectField, Text, TextArea, TextField } from '@capra/core';
-import { runSearch } from '../lib/api';
+import { useNotSeen } from './useNotSeen';
 import { CRIT, saveAssetInfo, type AssetInfo, type Criticality } from '../lib/inventory';
-import { retiredQuery } from '../lib/kql';
 import { knownSeen, nameConflict, stampLastInput } from '../lib/senderNames';
 import { usePulse } from '../state';
 
@@ -17,24 +16,14 @@ export function AssetInfoDrawer({ asset, isOpen, onClose, quiet = [] }: {
   /** Gone-quiet rows already loaded on the Senders page (asset, input). */
   quiet?: { asset: string; input: string }[];
 }) {
-  const { demo, rawInventory: inventory, setInventory, clusters, rules, entities, settings } = usePulse();
-  const [loadedQuiet, setLoadedQuiet] = useState<{ asset: string; input: string }[]>([]);
-  useEffect(() => {
-    if (!isOpen || demo || !settings) return;
-    const ac = new AbortController();
-    runSearch(retiredQuery(settings), '-7d', 'now', 180_000, 2000, { signal: ac.signal })
-      .then((rows) => {
-        if (ac.signal.aborted) return;
-        setLoadedQuiet(rows.flatMap((r) => {
-          const a = String(r.asset ?? '').trim();
-          const input = String(r.input ?? '').trim();
-          return a && input ? [{ asset: a, input }] : [];
-        }));
-      })
-      .catch(() => { if (!ac.signal.aborted) setLoadedQuiet([]); });
-    const stop = () => ac.abort();
-    return stop;
-  }, [isOpen, demo, settings]);
+  const { demo, rawInventory: inventory, setInventory, clusters, rules, entities } = usePulse();
+  // Gone-quiet names: 084's _seen "not seen since …" list (no raw scan).
+  const { rows: notSeen } = useNotSeen(useMemo(() => Math.floor(Date.now() / 1000), [isOpen])); // eslint-disable-line react-hooks/exhaustive-deps
+  const loadedQuiet = useMemo(() => notSeen.flatMap((r) => {
+    const a = String(r.asset ?? '').trim();
+    const input = String(r.input ?? '').trim();
+    return a && input ? [{ asset: a, input }] : [];
+  }), [notSeen]);
   const seen = useMemo(() => knownSeen(
     entities.map((x) => ({ asset: String(x.asset), input: String(x.input) })),
     [...quiet, ...loadedQuiet],

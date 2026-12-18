@@ -52,6 +52,7 @@ export function stateOf(r: Row, L: Learning, o: Override | undefined, nowMs: num
  *  fields, threshold → the new tolerance and the state it implies. Rows it doesn't cover are returned as they are. */
 export function applyOverride(rows: Row[], change: OverrideChange, L: Learning, nowMs: number): Row[] {
   const o = 'remove' in change ? undefined : change;
+  if (o && o.action === 'retire') return rows.filter((r) => !(covers(r, o) && num(r.last_seen) <= num(o.ack_seen) + 1));
   return rows.map((r) => (covers(r, change) ? stateOf(r, L, o, nowMs) : r));
 }
 

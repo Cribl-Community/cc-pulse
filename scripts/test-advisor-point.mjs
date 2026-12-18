@@ -20,10 +20,12 @@ const C = await bundle('src/lib/capture.ts', 'ap-capture');
 assert.equal(PS.packOfInput(PS.packInputKey('syslog', 'pck-src-siemens-scalance', 'in_syslog')), 'pck-src-siemens-scalance');
 assert.equal(PS.packOfInput('syslog:in_syslog'), undefined);
 assert.equal(PS.packOfInput('http:my-pack.in.http'), 'my-pack');
-assert.deepEqual(PS.capturePointOf('syslog:p.s'), { pack: 'p' });
+assert.deepEqual(PS.capturePointOf('syslog:p.s'), { pack: 'p', level: 2 });
 assert.deepEqual(PS.capturePointOf('syslog:s'), {});
 // The Advisor's capture body: after the pack for a pack source, today's body for a global one.
-assert.equal(C.captureBody('syslog:p.s', { point: PS.capturePointOf('syslog:p.s') }).filter, '__inputId === "syslog:p.s" && __srcPack === "p"');
+// Level 2 (080 T0-2: level 1 with __srcPack returns nothing); Pulse's own pulse.* rows are left out there.
+assert.equal(C.captureBody('syslog:p.s', { point: PS.capturePointOf('syslog:p.s') }).filter, `__inputId === "syslog:p.s" && __srcPack === "p" && !String(_metric).startsWith('pulse.')`);
+assert.equal(C.captureBody('syslog:p.s', { point: PS.capturePointOf('syslog:p.s') }).level, 2);
 assert.equal(C.captureBody('syslog:s', { point: PS.capturePointOf('syslog:s') }).filter, '__inputId === "syslog:s"');
 
 /* D14 probe-sample rows (pulse.keysample: raw events, own fields at top level). */
@@ -67,7 +69,7 @@ assert.equal(res.get('b').verdict.status, 'none');
 assert.equal(res.get('c').verdict.status, 'none');
 
 /* The page: Advisor passes the point, D14 never captures before the pack, Check shows Measure keys. */
-const page = readFileSync(join(root, 'src/pages/Identity.tsx'), 'utf8');
+const page = readFileSync(join(root, 'src/pages/Identity.tsx'), 'utf8') + readFileSync(join(root, 'src/components/KeyRuleEditor.tsx'), 'utf8');
 assert.ok(/captureEvents\(src\.group, src\.input, opts/.test(page) && /durationS: 10, maxEvents: 100, point \}/.test(page) && /durationS: 25, maxEvents: 100, point \}/.test(page), 'Advisor capture passes point');
 assert.ok(!/before:\s*true/.test(page), 'no before-pack capture in the Advisor');
 assert.ok(/if \(srcPack && sending\) \{ await loadProbeSamples/.test(page), 'empty after-pack capture of a sending source reads probe samples');

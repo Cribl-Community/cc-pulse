@@ -93,15 +93,16 @@ const assets = read('src/pages/Assets.tsx');
 const card = identity.slice(identity.indexOf('export function SenderNamesCard'), identity.indexOf('const now = Date.now()'));
 ok(/knownSeen\(/.test(drawer) && /nameConflict\(inventory, seen, asset/.test(drawer),
   'the asset drawer builds seen with knownSeen and still calls nameConflict');
-ok(/quiet/.test(drawer) && /loadedQuiet/.test(drawer) && /retiredQuery\(/.test(drawer),
-  'the drawer includes gone-quiet rows passed in and loaded from the 7-day search');
+ok(/quiet/.test(drawer) && /loadedQuiet/.test(drawer) && /useNotSeen\(/.test(drawer) && !/retiredQuery/.test(drawer),
+  'the drawer includes gone-quiet rows passed in and read from the _seen not-seen list');
 ok(/knownSeen\(/.test(card) && /quiet/.test(card) && /rawInventory/.test(card),
   'the Identity card builds seen from entities, quiet rows, and inventory');
-ok(/retiredQuery\(/.test(identity.slice(0, identity.indexOf('export function SenderNamesCard'))),
-  'Identity loads gone-quiet rows for the card');
-const gone = assets.slice(assets.indexOf('Gone quiet'), assets.indexOf('<AssetInfoDrawer'));
-ok(/Edit/.test(gone) && /setEdit\(String\(r\.asset\)\)/.test(gone), 'the Gone quiet table can open the sender editor');
-ok(/quiet=\{/.test(assets) && /retired/.test(assets.slice(assets.indexOf('<AssetInfoDrawer'))),
-  'Assets passes the gone-quiet rows into the drawer');
+ok(/useNotSeen\(/.test(identity.slice(0, identity.indexOf('export function SenderNamesCard'))) && !/retiredQuery/.test(identity),
+  'Identity reads gone-quiet rows for the card from the _seen not-seen list');
+// Spec 087 D17: the Gone quiet Section is gone; the drawer reads gone-quiet names from _seen itself.
+ok(!/Gone quiet/.test(assets) && !/retiredQuery/.test(assets) && !/'-7d'/.test(assets),
+  'Assets has no Gone quiet Section and runs no 7-day retiredQuery search');
+ok(!/quiet=\{/.test(assets.slice(assets.indexOf('<AssetInfoDrawer'))),
+  'Assets no longer passes gone-quiet rows into the drawer (it reads _seen itself)');
 
 process.exit(fail ? 1 : 0);

@@ -8,7 +8,7 @@ import { EllipsisVertical } from '@capra/icons';
 import { cols, rowsOf, vis } from '../lib/table';
 import { durationText, errorText, prettyBody, runOutcome, type RunLog, type RunLogStep, type RunStatus } from '../lib/runLog';
 
-const TONE: Record<RunStatus, TagColor> = { waiting: 'default', running: 'info', done: 'success', failed: 'danger', skipped: 'warning', 'not run': 'default' };
+const TONE: Record<RunStatus, TagColor> = { waiting: 'default', running: 'info', done: 'success', failed: 'danger', skipped: 'warning', 'not run': 'default', kept: 'info' };
 const COLS = ['n', 'title', 'status', 'duration', 'result', 'actions'];
 
 const domId = (kind: 'row' | 'err', id: string) => `run-${kind}-${id.replace(/[^A-Za-z0-9_-]/g, '_')}`;

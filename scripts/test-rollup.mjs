@@ -120,8 +120,9 @@ for (const ds of ['pulse_metrics', 'my_custom_ds']) {
   const snap = readFileSync(join(root, 'scripts/fixtures/body-off.kql'), 'utf8'); // captured from body() before F5
   const off = { dataset: 'pulse_metrics', learning: L, rollup: 'off' }, auto = { ...off, rollup: 'auto' };
   const bOff = K.body(off), bAuto = K.body(auto);
-  t('body off is byte-identical to the pre-F5 snapshot', () => bOff === snap);
-  t('body without a rollup field reads raw (same as off)', () => K.body({ dataset: 'pulse_metrics', learning: L }) === snap);
+  const noRetire = (x) => x.replaceAll(K.RETIRE_KQL + '\n', ''); // spec 087: the retire block is the only change
+  t('body off is byte-identical to the pre-F5 snapshot', () => noRetire(bOff) === snap);
+  t('body without a rollup field reads raw (same as off)', () => noRetire(K.body({ dataset: 'pulse_metrics', learning: L })) === snap);
   t('body off reads only the raw dataset', () => !/_5m|\bunion\b|arg_max/.test(bOff));
   const cut = 'bin(now() - 1800, 300)';
   const [head, tail] = bAuto.split('| union (');
@@ -199,7 +200,7 @@ for (const ds of ['pulse_metrics', 'my_custom_ds']) {
     && /fm=min\(fm\)/.test(l.gaps.rollup) && /pl=max\(pl\)/.test(l.gaps.rollup) && /split\("0,300", ","\)/.test(l.gaps.rollup));
   t('gaps rollup: one scan, no global sort, prev, values or eventstats', () => !/\bsort\b|prev\(|values\(|eventstats/.test(l.gaps.rollup)
     && /\| mv-expand sh/.test(l.gaps.rollup) && !/\| union /.test(l.gaps.rollup));
-  t('entityActivity/samples/retired unchanged', () => K.entityActivityQuery(auto, 'i', 'a').startsWith('dataset="pulse_metrics" _metric=="pulse.heartbeat" input=="i"') && !/_5m/.test(K.entityActivityQuery(auto, 'i', 'a') + K.samplesQuery(auto, 'i') + K.retiredQuery(auto)));
+  t('entityActivity/samples unchanged', () => K.entityActivityQuery(auto, 'i', 'a').startsWith('dataset="pulse_metrics" _metric=="pulse.heartbeat" input=="i"') && !/_5m/.test(K.entityActivityQuery(auto, 'i', 'a') + K.samplesQuery(auto, 'i')));
 }
 
 // F7: the Deploy plan creates <dataset>_5m in the raw dataset's format

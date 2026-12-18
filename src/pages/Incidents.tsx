@@ -8,7 +8,10 @@ import { useSnapshotGap } from '../components/useSnapshotGap';
 import { useHistoryOnOpen } from '../components/useHistoryOnOpen';
 import { Drill, Metric, Page, Section, StateTag, assetPath, srcName, type RankedRow } from '../components/ui';
 import { installThemeBridge, type HostTheme } from '../host-theme';
-import { flappers, healthOf, incidentsOf, type Health, type Ledger, type Incident } from '../lib/history';
+import { byNewest, expiredIncidents, expiredLedgerQuery, flappers, healthOf, incidentsOf, type Health, type Ledger, type Incident } from '../lib/history';
+import { runSearch, type Row } from '../lib/api';
+import { loadOverrides, type Override } from '../lib/deploy';
+import { expiredOverride, retiredNote } from '../lib/retire';
 import { hourlyByReason, maxHourly, REASON_LABEL, REASONS, type HourBucket, type Reason } from '../lib/incidents';
 import { useTab } from '../lib/layout';
 import { fmtDur, fmtPct, isLive, type Entity } from '../lib/model';
@@ -48,7 +51,31 @@ export function Incidents() {
   const pulse = usePulse(), { incidents: list, availability: avail } = pulse;
   // spec 014 §5: no delta while history loads, without a ledger, or when the ledger was truncated.
   const hide = deltaHidden(pulse), vs = deltaHint(win);
-  const incDelta = hide ? undefined : delta(list.length, pulse.prevIncidents.length, 'count');
+  // Spec 087 D18: read the retire overrides once for the page (read-only, never in demo). A retired sender left the
+  // snapshot, so the incident ledger expired its open incident. Only those expiries the ledger really wrote (its
+  // `expired` rows, read only while a retire override exists) are shown, with the override's note.
+  const [overrides, setLoaded] = useState<Override[]>([]);
+  useEffect(() => {
+    if (pulse.demo) return;
+    let live = true;
+    loadOverrides().then((l) => { if (live) setLoaded(Array.isArray(l) ? l : []); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [pulse.demo]);
+  const anyRetire = overrides.some((o) => o.action === 'retire');
+  const fromH = Math.floor(pulse.prevWin.from / 3600) * 3600; // the previous window too, for the delta
+  const [expRows, setExpRows] = useState<Row[]>([]);
+  useEffect(() => {
+    if (pulse.demo || !anyRetire) { setExpRows([]); return; }
+    let live = true;
+    runSearch(expiredLedgerQuery(fromH), String(fromH - 3600), 'now', 60_000, 5000)
+      .then((r) => { if (live) setExpRows(r); }).catch(() => undefined);
+    return () => { live = false; };
+  }, [pulse.demo, anyRetire, fromH]);
+  const expired = useMemo(() => expiredIncidents(expRows, fleet, overrides, win), [expRows, fleet, overrides, win]);
+  const prevExpired = useMemo(() => expiredIncidents(expRows, fleet, overrides, pulse.prevWin), [expRows, fleet, overrides, pulse.prevWin]);
+  // The count, its delta and the hourly chart include the expired incidents the feed lists.
+  const total = list.length + expired.length;
+  const incDelta = hide ? undefined : delta(total, pulse.prevIncidents.length + prevExpired.length, 'count');
   const availDelta = hide ? undefined : delta(avail, pulse.prevAvailability, 'ratio');
   const flap = useMemo(() => (ledger ? flappers(fleet, ledger, win) : []), [fleet, ledger, win]);
   const shared = list.filter((i) => i.entities.length > 1).length;
@@ -57,7 +84,7 @@ export function Incidents() {
     <Page timed crumbs={[{ label: 'Incidents' }]} description={`Every silence that went past its tolerance ${phrase}. Silences that started together on one source are merged.`}
       tabs={TABS} defaultTab="timeline">
       <RestartBanner />
-      <Metric span={3} label={withRange('Incidents', scope)} value={ledger ? list.length : '—'} loading={busy} hint={`${list.filter((i) => i.ongoing).length} still open`}
+      <Metric span={3} label={withRange('Incidents', scope)} value={ledger ? total : '—'} loading={busy} hint={`${list.filter((i) => i.ongoing).length} still open`}
         delta={incDelta} deltaHint={vs}
         tag={list.some((i) => i.ongoing) ? { label: `${list.filter((i) => i.ongoing).length} open`, color: 'danger' } : undefined} />
       <Metric span={3} label="Shared causes" value={ledger ? shared : '—'} loading={busy} hint="several senders stopped within 2 min" />
@@ -67,7 +94,7 @@ export function Incidents() {
         delta={availDelta} deltaHint={vs}
         tag={avail !== undefined && avail >= 0.999 ? { label: 'Healthy', color: 'success' } : undefined} />
 
-      {tab === 'timeline' && <Timeline list={list} inventory={inventory} loading={busy} error={error} onRetry={refresh} />}
+      {tab === 'timeline' && <Timeline list={list} expired={expired} overrides={overrides} inventory={inventory} loading={busy} error={error} onRetry={refresh} />}
       {tab === 'least-available' && <LeastAvailable fleet={fleet} ledger={ledger} inventory={inventory} loading={busy} error={error} onRetry={refresh} />}
       {tab === 'flapping' && <Flapping flap={flap} settings={settings} inventory={inventory} loading={busy} error={error} onRetry={refresh} />}
     </Page>);
@@ -76,7 +103,8 @@ export function Incidents() {
 /* ---------- Timeline: "Incidents over <range>" chart + the feed (spec 013 §9) ---------- */
 type SectionIO = { loading: boolean; error?: unknown; onRetry: () => void };
 
-function Timeline({ list, inventory, loading, error, onRetry }: { list: Incident[]; inventory: Inventory } & SectionIO) {
+function Timeline({ list: own, expired, overrides, inventory, loading, error, onRetry }: { list: Incident[]; expired: Incident[]; overrides: Override[]; inventory: Inventory } & SectionIO) {
+  const list = useMemo(() => (expired.length ? [...own, ...expired].sort(byNewest) : own), [own, expired]);
   const [show, setShow] = useState<'all' | 'open'>('all');
   const cta = usePulse().setup === 'not-deployed' ? <SetupPulseButton /> : undefined;
   const gap = useSnapshotGap(); // R1: rejected snapshot, no rows: no incident list is not "every silence stayed within tolerance"
@@ -96,7 +124,7 @@ function Timeline({ list, inventory, loading, error, onRetry }: { list: Incident
       empty={!loading && !error && !shown.length ? gap ?? { title: show === 'open' ? 'No open incident' : `No incident ${phrase}`, description: 'Every silence stayed within its learned tolerance.', cta } : false}>
       <div className="feed">{days.map((d) => <div key={d}>
         <div className="feed-day">{d}</div>
-        {shown.filter((i) => day(i.start) === d).map((i) => <Event key={i.id} i={i} inventory={inventory} />)}</div>)}</div>
+        {shown.filter((i) => day(i.start) === d).map((i) => <Event key={i.id} i={i} inventory={inventory} overrides={overrides} />)}</div>)}</div>
     </Section>
   </>);
 }
@@ -123,9 +151,25 @@ function HourlyChart({ buckets }: { buckets: HourBucket[] }) {
   </div>);
 }
 
-function Event({ i, inventory }: { i: Incident; inventory: Inventory }) {
+function Event({ i, inventory, overrides = [] }: { i: Incident; inventory: Inventory; overrides?: Override[] }) {
   const tz = useTimeScope().scope.tz, clock = (t: number) => formatClock(t, tz);
   const lead = i.entities[0], many = i.entities.length > 1;
+  if (i.event === 'expired') {
+    // Spec 087 D18: the ledger expired this incident (its sender was retired and left the snapshot while silent).
+    // `start` is when it expired; `since` is when the silence began, which can be days earlier.
+    const note = retiredNote(expiredOverride(i, overrides));
+    const since = i.since ?? i.start;
+    return (<div className="feed-ev">
+      <time>{clock(i.start)}</time>
+      <span className="feed-dot st-ok" />
+      <div className="feed-main">
+        <Text><SenderLink e={lead} inv={inventory} className="lk" /> went silent, then left the snapshot</Text>
+        <Text variant="body-xs-normal" color="subtle">{srcName(lead.input)} on {lead.group}, silent since {formatDay(since, tz)} {clock(since)}, closed after {fmtDur(i.secs)}</Text>
+        {note ? <Text variant="body-xs-normal" color="subtle">{note}</Text> : null}
+      </div>
+      <StateTag state="muted" label="Expired" />
+    </div>);
+  }
   const nameList = i.entities.slice(0, 3).map((e, j) => <span key={e.key}>{j ? ', ' : null}<SenderMark asset={e.asset} inv={inventory} /></span>);
   const more = i.entities.length > 3 ? ` and ${i.entities.length - 3} more` : '';
   return (<div className="feed-ev">

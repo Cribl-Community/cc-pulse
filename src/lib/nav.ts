@@ -72,9 +72,9 @@ export function groupsOfSearch(search: string): string[] {
 
 /** The Setup view to show. Listen and Sender keys are guide-only, except that Sender keys with `?groups=` (the
     Measure keys results) is shown outside the guide too. Anything else falls back to Stream (guided) or Overview. */
-export function resolveSetupView(search: string, guided: boolean): SetupView {
+export function resolveSetupView(search: string, guided: boolean, rerun = false): SetupView {
   const raw = new URLSearchParams(search).get('view');
   if (!isSetupView(raw)) return guided ? 'stream' : 'overview';
-  if (guided || !GUIDE_ONLY_VIEWS.includes(raw)) return raw;
+  if (guided || rerun || !GUIDE_ONLY_VIEWS.includes(raw)) return raw;
   return raw === 'keys' && groupsOfSearch(search).length > 0 ? 'keys' : 'overview';
 }

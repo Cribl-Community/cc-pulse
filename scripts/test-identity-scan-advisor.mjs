@@ -10,7 +10,9 @@ const id = readFileSync(join(root, 'src/pages/Identity.tsx'), 'utf8');
 
 const startKa = id.indexOf('function KeyAdvisor');
 const page = startKa >= 0 ? id.slice(0, startKa) : id;
-const adv = startKa >= 0 ? id.slice(startKa, id.indexOf('\nfunction ', startKa + 10)) : '';
+// Spec 090 B1: the capture and sample half of the Advisor lives in KeyRuleEditor.tsx, rendered inside KeyAdvisor.
+const editor = readFileSync(join(root, 'src/components/KeyRuleEditor.tsx'), 'utf8');
+const adv = (startKa >= 0 ? id.slice(startKa, id.indexOf('\nfunction ', startKa + 10)) : '') + editor;
 
 assert.ok(page.includes('openAdvisor'), 'openAdvisor helper opens the Key Advisor');
 assert.ok(page.includes('advisorScanSamples'), 'scan samples for the advisor are kept in state');
@@ -40,7 +42,7 @@ assert.ok(adv.includes("setOrigin('check')"), 'scan open sets check origin');
 assert.ok(adv.includes('Check sample from'), 'check origin line names the check');
 assert.ok(adv.includes('(not stored)'), 'check samples marked not stored');
 
-const fx = adv.slice(adv.indexOf('useEffect(() =>'), adv.indexOf('const cands = useMemo'));
+const fx = editor.slice(editor.indexOf('useEffect(() =>'), editor.indexOf('const cands = useMemo'));
 assert.ok(/if\s*\(scanSamples\s*!==\s*undefined\)/.test(fx), 'scan samples branch runs on open');
 const scanBranch = fx.split('if (scanSamples !== undefined)')[1]?.split('if (import.meta.env.DEV && demo)')[0] ?? '';
 assert.doesNotMatch(scanBranch, /captureEvents/, 'scan open does not call captureEvents');

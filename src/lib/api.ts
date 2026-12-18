@@ -91,6 +91,19 @@ export async function kvPut(key: string, value: unknown, encrypted = false) {
   }
 }
 
+/** Spec 085 D9: removes one of the app's own KV keys (app-scoped, granted automatically; T0-5: 204, no tombstone).
+ *  A key that is already gone (404) counts as done. The only DELETE in this file; called from remove.ts only. */
+export async function kvDelete(key: string): Promise<void> {
+  const method = 'DELETE';
+  const res = await fetch(apiBase() + '/kvstore/' + key, { method })
+    .catch((e: unknown) => { recordApiError(method, `/kvstore/${key}`, 0, kvReason(method, key, 0, thrown(e))); throw e; });
+  if (!res.ok && res.status !== 404) {
+    const text = await res.text().catch(() => '');
+    recordApiError(method, `/kvstore/${key}`, res.status, kvReason(method, key, res.status, text));
+    throw new ApiError(res.status, `/kvstore/${key}`, `KV delete failed (${res.status})`, method, text);
+  }
+}
+
 /* ---------- Search jobs ---------- */
 export type Row = Record<string, unknown>;
 const S = '/m/default_search/search';
@@ -134,7 +147,7 @@ export async function listGroups(): Promise<Group[]> {
   const gs = items<Group & { type?: string }>(await api('/master/groups?fields=id,workerCount,onPrem,isFleet,type'));
   return gs.filter((g) => !g.isFleet && g.type !== 'lake_search' && !/search|outpost/.test(g.id));
 }
-export type Input = { id: string; type: string; disabled?: boolean; port?: number };
+export type Input = { id: string; type: string; disabled?: boolean; port?: number; sendToRoutes?: boolean; connections?: { output?: string; pipeline?: string }[] };
 export const listInputs = async (g: string) =>
   items<Input>(await api(`/m/${g}/system/inputs`)).filter((i) => !i.disabled && !['cribl', 'criblmetrics', 'system_metrics', 'system_state'].includes(i.type));
 export type LakeDataset = { id: string; format?: 'json' | 'parquet' | 'ddss' };

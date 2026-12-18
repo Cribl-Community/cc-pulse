@@ -1,0 +1,235 @@
+{
+  "note": "Spec 090: one listenQuery result on group 04-2025 (PULSE_HB_PERIOD_S 3600, pack 1.6.0, key totals) and wg-old (3600, pack 1.5.0, no key totals). Values from the org on 2026-12-17 (datagen_pan_pack, in_weird_dg), in_custom and in_old synthetic. kv:devid was saved after listening started, so the window rules do not hold it.",
+  "periods": {
+    "04-2025": 3600,
+    "wg-old": 3600
+  },
+  "keys": {
+    "04-2025": {
+      "datagen:pulse-lab-srcpack.in_weird_dg": "json:origin.node",
+      "syslog:in_custom": "kv:devid"
+    },
+    "wg-old": {}
+  },
+  "window": {
+    "startS": 1797535500,
+    "endS": 1797536100,
+    "groups": [
+      "04-2025",
+      "wg-old"
+    ],
+    "rules": {
+      "04-2025": [
+        "json:origin.node",
+        "host",
+        "field:hostname",
+        "field:host.name",
+        "field:hostName",
+        "field:ComputerName",
+        "field:Computer",
+        "field:computer_name",
+        "field:device_name",
+        "field:dvchost",
+        "field:devname",
+        "field:agent.hostname",
+        "syslog",
+        "kv:devname",
+        "kv:dvchost",
+        "ip",
+        "json:host",
+        "json:hostname",
+        "json:host.name"
+      ]
+    }
+  },
+  "rows": [
+    {
+      "part": "totals",
+      "worker_group": "04-2025",
+      "input": "datagen:pack-sec-src-pan-datagen.datagen_pan_pack",
+      "asset_src": "syslog",
+      "events": 12,
+      "slots": 1,
+      "slot_list": [
+        1797535500
+      ]
+    },
+    {
+      "part": "probe",
+      "worker_group": "04-2025",
+      "input": "datagen:pack-sec-src-pan-datagen.datagen_pan_pack",
+      "rule": "syslog",
+      "senders": 1,
+      "events": 2420,
+      "sender_slots": 6,
+      "port_values": 0,
+      "ip_values": 0
+    },
+    {
+      "part": "keytotals",
+      "worker_group": "04-2025",
+      "input": "datagen:pack-sec-src-pan-datagen.datagen_pan_pack",
+      "events": 2420,
+      "slots": 6
+    },
+    {
+      "part": "names",
+      "worker_group": "04-2025",
+      "input": "datagen:pack-sec-src-pan-datagen.datagen_pan_pack",
+      "rule": "syslog",
+      "key_value": "PA-VM",
+      "events": 2420
+    },
+    {
+      "part": "totals",
+      "worker_group": "04-2025",
+      "input": "datagen:pulse-lab-srcpack.in_weird_dg",
+      "asset_src": "none",
+      "events": 144,
+      "slots": 3,
+      "slot_list": [
+        1797535500,
+        1797535560,
+        1797535620
+      ]
+    },
+    {
+      "part": "probe",
+      "worker_group": "04-2025",
+      "input": "datagen:pulse-lab-srcpack.in_weird_dg",
+      "rule": "json:origin.node",
+      "senders": 12,
+      "events": 2880,
+      "sender_slots": 72,
+      "port_values": 0,
+      "ip_values": 0
+    },
+    {
+      "part": "keytotals",
+      "worker_group": "04-2025",
+      "input": "datagen:pulse-lab-srcpack.in_weird_dg",
+      "events": 2880,
+      "slots": 6
+    },
+    {
+      "part": "names",
+      "worker_group": "04-2025",
+      "input": "datagen:pulse-lab-srcpack.in_weird_dg",
+      "rule": "json:origin.node",
+      "key_value": "dvc~PLC_NORTH_01",
+      "events": 300
+    },
+    {
+      "part": "names",
+      "worker_group": "04-2025",
+      "input": "datagen:pulse-lab-srcpack.in_weird_dg",
+      "rule": "json:origin.node",
+      "key_value": "dvc~PLC_SOUTH_02",
+      "events": 280
+    },
+    {
+      "part": "names",
+      "worker_group": "04-2025",
+      "input": "datagen:pulse-lab-srcpack.in_weird_dg",
+      "rule": "json:origin.node",
+      "key_value": "dvc~PLC_EAST_03",
+      "events": 260
+    },
+    {
+      "part": "totals",
+      "worker_group": "04-2025",
+      "input": "syslog:in_custom",
+      "asset_src": "host",
+      "events": 600,
+      "slots": 6,
+      "slot_list": [
+        1797535500,
+        1797535560,
+        1797535620,
+        1797535680,
+        1797535740,
+        1797535800
+      ]
+    },
+    {
+      "part": "probe",
+      "worker_group": "04-2025",
+      "input": "syslog:in_custom",
+      "rule": "host",
+      "senders": 3,
+      "events": 600,
+      "sender_slots": 18,
+      "port_values": 0,
+      "ip_values": 0
+    },
+    {
+      "part": "keytotals",
+      "worker_group": "04-2025",
+      "input": "syslog:in_custom",
+      "events": 600,
+      "slots": 6
+    },
+    {
+      "part": "names",
+      "worker_group": "04-2025",
+      "input": "syslog:in_custom",
+      "rule": "host",
+      "key_value": "sw-a",
+      "events": 220
+    },
+    {
+      "part": "names",
+      "worker_group": "04-2025",
+      "input": "syslog:in_custom",
+      "rule": "host",
+      "key_value": "sw-b",
+      "events": 200
+    },
+    {
+      "part": "names",
+      "worker_group": "04-2025",
+      "input": "syslog:in_custom",
+      "rule": "host",
+      "key_value": "sw-c",
+      "events": 180
+    },
+    {
+      "part": "totals",
+      "worker_group": "wg-old",
+      "input": "syslog:in_old",
+      "asset_src": "host",
+      "events": 900,
+      "slots": 1,
+      "slot_list": [
+        1797535500
+      ]
+    },
+    {
+      "part": "probe",
+      "worker_group": "wg-old",
+      "input": "syslog:in_old",
+      "rule": "host",
+      "senders": 2,
+      "events": 5400,
+      "sender_slots": 12,
+      "port_values": 0,
+      "ip_values": 0
+    },
+    {
+      "part": "names",
+      "worker_group": "wg-old",
+      "input": "syslog:in_old",
+      "rule": "host",
+      "key_value": "old-1",
+      "events": 2800
+    },
+    {
+      "part": "names",
+      "worker_group": "wg-old",
+      "input": "syslog:in_old",
+      "rule": "host",
+      "key_value": "old-2",
+      "events": 2600
+    }
+  ]
+}

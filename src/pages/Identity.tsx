@@ -5,16 +5,17 @@ import { SetupPulseButton } from '../components/SetupPulseButton';
 import { useSnapshotGap } from '../components/useSnapshotGap';
 import { PlanRunner } from '../components/PlanRunner';
 import { IdTag, Metric, Page, Section, groupPath, srcName } from '../components/ui';
-import { runSearch, type Row } from '../lib/api';
-import { CaptureError, captureEvents } from '../lib/capture';
+import { type Row } from '../lib/api';
+import { KeyRuleEditor, sampleFromRow } from '../components/KeyRuleEditor';
 import { keyFor, keyPlan, loadKeys, nextKeys } from '../lib/deploy';
 import { markKeyApplied } from '../lib/noveltyKnown';
 import { settleKeyLoad, specsIfReady, type KeyLoad } from '../lib/scanKeys';
 import { refusedDisplayName, saveAssetInfo, saveInventory, type AssetInfo, type ClassRule, type Clusters, type Inventory } from '../lib/inventory';
-import { PRESETS, applyJsonFieldHint, jsonFieldHint, keyRuleHelp, candidates, describeRule, describeSpec, keyVerdict, namesWouldChange, noSamplesText, resolve, rulesFor, samplesFromCapture, scanSamplesFinal, showNoSamplesCopy, sourceIdentity, type Candidate, type KeyVerdict, type Sample } from '../lib/identity';
+import { describeRule, describeSpec, keyVerdict, namesWouldChange, sourceIdentity, type KeyVerdict, type Sample } from '../lib/identity';
 import { scanEstimate, scanRenamedTotal, scanSources, scanSummaryLine, type ScanResult } from '../lib/identityScan';
 import { beginScanRows, commitScanRows, noteScanRow, scanRows, staleScanRow, subscribeScanRows } from '../lib/scanKeep';
-import { lookbackSeconds, retiredQuery, samplesQuery } from '../lib/kql';
+import { lookbackSeconds } from '../lib/kql';
+import { useNotSeen } from '../components/useNotSeen';
 import { fmtDur, type Entity } from '../lib/model';
 import { knownSeen, nameConflict, parseNamesCsv, senderLabel, stampLastInput } from '../lib/senderNames';
 import { cols, rowsOf, vis } from '../lib/table';
@@ -24,7 +25,7 @@ import { KeyChangeNotice } from '../components/KeyChangeNotice';
 import { beforeChangeText, countedView, gapSources, keyChangeStatus, loadKeyChanges, loadKeyCounts, oldNames, oldNamesLine, pendingChangeText, splitAtChange, packCount, savedCountFor, saveKeyCount, type KeyChange, type KeyRow, type SavedCount } from '../lib/keyChange';
 import { normalizeLoad } from '../lib/cadence';
 import { capturePointOf } from '../lib/packSources';
-import { noAfterPackText, probeSamplesQuery, sampleFromProbeRow, sourceSending } from '../lib/keyProbe';
+import { sourceSending } from '../lib/keyProbe';
 import { CensusRowsSection } from '../components/CensusRows';
 import { MeasureKeysModal } from '../components/MeasureKeys';
 import { MEASURE_KEYS } from '../lib/measureKeys';
@@ -40,26 +41,13 @@ const ORPHAN_S = 86400;
 
 export function Identity() {
   const { fleet, demo, loading, error, updatedAt, refresh, setup, rawInventory, setInventory, inventory, clusters, rules, entities, settings, deployments } = usePulse();
-  const [quiet, setQuiet] = useState<{ asset: string; input: string }[]>([]);
-  useEffect(() => {
-    if (demo || !settings) {
-      setQuiet(demo ? [{ asset: 'sw-old-core-01', input: 'syslog:in_syslog:tcp' }] : []);
-      return;
-    }
-    const ac = new AbortController();
-    runSearch(retiredQuery(settings), '-7d', 'now', 180_000, 2000, { signal: ac.signal })
-      .then((rows) => {
-        if (ac.signal.aborted) return;
-        setQuiet(rows.flatMap((r) => {
-          const asset = String(r.asset ?? '').trim();
-          const input = String(r.input ?? '').trim();
-          return asset && input ? [{ asset, input }] : [];
-        }));
-      })
-      .catch(() => { if (!ac.signal.aborted) setQuiet([]); });
-    const stop = () => ac.abort();
-    return stop;
-  }, [demo, settings]);
+  // Gone-quiet names: 084's _seen "not seen since …" list (no raw scan).
+  const { rows: notSeen } = useNotSeen(useMemo(() => Math.floor(Date.now() / 1000), [updatedAt]));
+  const quiet = useMemo(() => notSeen.flatMap((r) => {
+    const asset = String(r.asset ?? '').trim();
+    const input = String(r.input ?? '').trim();
+    return asset && input ? [{ asset, input }] : [];
+  }), [notSeen]);
   const busy = loading && !updatedAt;
   const gap = useSnapshotGap(); // R1: rejected snapshot, no rows: the reason and Compute now, not "No source yet"
   const [params, setParams] = useSearchParams();
@@ -570,12 +558,6 @@ function CheckVerdictTag({ verdict }: { verdict: KeyVerdict }) {
   return extra || renamed ? <div className="stack-sm" style={{ gap: 4 }}>{tag}{extra}{renamed}</div> : tag;
 }
 
-function sampleFromRow(r: Row): Sample {
-  let fields: Record<string, unknown> = {};
-  try { fields = JSON.parse(String(r.fields_json ?? '{}')); } catch { /* keep empty */ }
-  return { raw: String(r.raw_sample ?? ''), fields, src_ip: String(r.src_ip ?? '') };
-}
-
 /** Spec 074 D2: when the counts on screen were computed (epoch s). A Compute now or a live fallback has no stateAsOf,
  *  but its rows were computed at updatedAt. */
 function countsComputedAt(source: 'snapshot' | 'live' | 'stale', asOf: number | undefined, updatedAt: Date | undefined): number | undefined {
@@ -594,36 +576,16 @@ function KeyAdvisor({ src, current, keysError = false, scanSamples, change, hasC
   src: Src; current: Record<string, string> | undefined; keysError?: boolean; scanSamples?: Sample[]; change?: KeyChange; hasCountRows?: boolean; onChange: (c: KeyChange) => void; onCounted?: (rows: KeyRow[]) => void;
   onClose: () => void; onSaved: (k: Record<string, string>) => void;
 }) {
-  const { settings, demo, refresh, deployments, stateAsOf, stateSource, updatedAt, fleet } = usePulse();
+  const { settings, demo, refresh, stateAsOf, stateSource, updatedAt, fleet } = usePulse();
   const advisorAsOf = demo ? undefined : countsComputedAt(stateSource, stateAsOf, updatedAt);
   const { scope } = useTimeScope();
   const pendingStatus = change ? keyChangeStatus({ change, stateAsOf: advisorAsOf, load: normalizeLoad(settings.searchLoad), rollCall: settings.rollCall, nowS: Math.floor(Date.now() / 1000), tz: scope.tz }) : undefined;
   const pendingWarning = change && pendingStatus && pendingStatus.phase !== 'counted' && !hasCountRows ? pendingChangeText(change, pendingStatus, scope.tz) : '';
-  const pack = useMemo(() => {
-    const rec = deployments?.find((d) => d.group === src.group);
-    const p = rec?.pack;
-    return typeof p === 'string' ? p : undefined;
-  }, [deployments, src.group]);
-  // Spec 080 D13: the source's capture point. A pack source is captured after its pack, a global source as today.
-  const point = useMemo(() => capturePointOf(src.input), [src.input]);
-  const srcPack = point.pack;
   const sending = sourceSending(src.list);
-  const [samples, setSamples] = useState<Sample[]>();
-  const [err, setErr] = useState<string>();
-  // Capture fallback copy (zero events, node-refused, any other failure). Kept off `err` so a
-  // dataset result still renders the suggestion list, and a later search failure cannot replace it.
-  const [captureMsg, setCaptureMsg] = useState<string>();
-  const [origin, setOrigin] = useState<'live' | 'dataset' | 'check' | 'probe'>();
-  // True only after live capture returned no events and the dataset query also returned none.
-  const [bothEmpty, setBothEmpty] = useState(false);
-  const [liveMeta, setLiveMeta] = useState<{ duration: number; n: number }>();
-  const [listening, setListening] = useState<{ left: number; seen: number }>();
-  const [lastCaptureS, setLastCaptureS] = useState(10);
   // current is undefined until keys/<group> has loaded. Seed the rule from that map once it arrives
   // (a Check verdict can open this drawer while the load is still in flight; keyFor({}) would show auto).
   const [seededId, setSeededId] = useState(() => (current !== undefined ? src.id : ''));
   const [spec, setSpec] = useState(() => (current !== undefined ? keyFor(current, src.input) : ''));
-  const [rulePick, setRulePick] = useState<{ text: string; list: Candidate[] }>();
   // Content, not object identity: a missing group is `?? {}`, a new object on every parent render.
   const loadedKeysKey = current === undefined ? undefined : JSON.stringify(current);
   // Keyed on the loaded keys and this source id. Not during render — that set state while painting.
@@ -634,245 +596,15 @@ function KeyAdvisor({ src, current, keysError = false, scanSamples, change, hasC
     // eslint-disable-next-line react-hooks/exhaustive-deps -- loaded keys by content (loadedKeysKey) and this source id
   }, [loadedKeysKey, src.id, src.input]);
   const specReady = current !== undefined && seededId === src.id;
-  const gen = useRef(0);
-  const timer = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
-  const stopTimer = () => { if (timer.current) { clearInterval(timer.current); timer.current = undefined; } };
-
-  const loadDataset = async (ticket: number, message: string, opts?: { captureEmpty?: boolean }) => {
-    if (ticket !== gen.current) return;
-    const captureEmpty = opts?.captureEmpty === true;
-    setCaptureMsg(message);
-    setOrigin('dataset');
-    setLiveMeta(undefined);
-    setErr(undefined);
-    setSamples(undefined);
-    setBothEmpty(false);
-    try {
-      const rows: Row[] = await runSearch(samplesQuery(settings, src.input), '-24h', 'now', 120_000, 300);
-      if (ticket !== gen.current) return;
-      setSamples(rows.map(sampleFromRow));
-      setBothEmpty(captureEmpty && rows.length === 0);
-      setErr(undefined);
-      setCaptureMsg(message);
-    } catch (e) {
-      if (ticket !== gen.current) return;
-      setSamples([]);
-      setBothEmpty(false);
-      setCaptureMsg(message);
-      setErr(e instanceof Error ? e.message : String(e));
-    }
-  };
-
-  /**
-   * Spec 080 D14: the after-pack capture was empty while the source is sending. Never capture before the pack:
-   * read the probe samples (pulse.keysample, taken where Pulse runs), or say why there are none.
-   */
-  const loadProbeSamples = async (ticket: number, pack: string) => {
-    if (ticket !== gen.current) return;
-    setOrigin('probe');
-    setLiveMeta(undefined);
-    setErr(undefined);
-    setSamples(undefined);
-    setBothEmpty(false);
-    setCaptureMsg(undefined);
-    const endS = Math.floor(Date.now() / 1000);
-    try {
-      const rows: Row[] = await runSearch(probeSamplesQuery(settings.dataset, src.input, endS - 86400, endS), '-24h', 'now', 120_000, 25);
-      if (ticket !== gen.current) return;
-      setSamples(rows.map(sampleFromProbeRow));
-      setCaptureMsg(rows.length ? undefined : noAfterPackText(pack));
-    } catch (e) {
-      if (ticket !== gen.current) return;
-      setSamples([]);
-      setCaptureMsg(noAfterPackText(pack));
-      setErr(e instanceof Error ? e.message : String(e));
-    }
-  };
-
-  const startCapture = (durationS: number) => {
-    if (import.meta.env.DEV && demo) return;
-    setLastCaptureS(durationS);
-    const ticket = ++gen.current;
-    stopTimer();
-    setSamples(undefined);
-    setErr(undefined);
-    setCaptureMsg(undefined);
-    setOrigin(undefined);
-    setLiveMeta(undefined);
-    setBothEmpty(false);
-    setListening({ left: durationS, seen: 0 });
-    const started = Date.now();
-    const tick = setInterval(() => {
-      if (ticket !== gen.current) return;
-      const left = Math.max(0, durationS - Math.floor((Date.now() - started) / 1000));
-      setListening((cur) => (ticket === gen.current && cur ? { left, seen: cur.seen } : cur));
-      if (left <= 0 && timer.current === tick) stopTimer();
-    }, 1000);
-    timer.current = tick;
-    const opts = durationS === 25 ? { durationS: 25, maxEvents: 100, point } : { durationS: 10, maxEvents: 100, point };
-    const onEvent = (count: number) => {
-      if (ticket !== gen.current) return;
-      setListening((cur) => (ticket === gen.current && cur ? { ...cur, seen: count } : cur));
-    };
-    void (async () => {
-      try {
-        const events = await captureEvents(src.group, src.input, opts, onEvent);
-        if (ticket !== gen.current) return;
-        stopTimer();
-        setListening(undefined);
-        if (events.length) {
-          setSamples(samplesFromCapture(events));
-          setLiveMeta({ duration: durationS, n: events.length });
-          setOrigin('live');
-          setCaptureMsg(undefined);
-          setErr(undefined);
-          return;
-        }
-        if (srcPack && sending) { await loadProbeSamples(ticket, srcPack); return; }
-        await loadDataset(ticket, `No events from ${src.input} in ${durationS} s.`, { captureEmpty: true });
-      } catch (e) {
-        if (ticket !== gen.current) return;
-        stopTimer();
-        setListening(undefined);
-        if (e instanceof CaptureError && e.kind === 'node-refused') {
-          await loadDataset(ticket, `A worker in ${src.group} refuses live capture (\`CRIBL_DISABLE_FEATURES=remote_capture\`).`);
-          return;
-        }
-        await loadDataset(ticket, e instanceof Error ? e.message : String(e));
-      }
-    })();
-  };
-
-  useEffect(() => {
-    if (scanSamples !== undefined) {
-      // No events passes []. That list is not final: capture again, then query dataset samples.
-      if (scanSamplesFinal(scanSamples)) {
-        ++gen.current;
-        stopTimer();
-        setListening(undefined);
-        setSamples(scanSamples);
-        setErr(undefined);
-        setCaptureMsg(undefined);
-        setOrigin('check');
-        setLiveMeta(undefined);
-        setBothEmpty(false);
-        return () => { gen.current += 1; stopTimer(); };
-      }
-    }
-    if (import.meta.env.DEV && demo) {
-      const ticket = ++gen.current;
-      stopTimer();
-      setListening(undefined);
-      setSamples(undefined);
-      setErr(undefined);
-      setCaptureMsg(undefined);
-      setOrigin(undefined);
-      setLiveMeta(undefined);
-      setBothEmpty(false);
-      void (async () => {
-        try {
-          const rows: Row[] = (await import('../lib/demo')).samples(src.input);
-          if (ticket !== gen.current) return;
-          setSamples(rows.map(sampleFromRow));
-          setErr(undefined);
-        } catch (e) {
-          if (ticket !== gen.current) return;
-          setErr(e instanceof Error ? e.message : String(e));
-          setSamples([]);
-        }
-      })();
-      return () => { gen.current += 1; stopTimer(); };
-    }
-    startCapture(10);
-    return () => { gen.current += 1; stopTimer(); };
-  }, [src.id, demo, scanSamples]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const cands = useMemo(() => (samples ? candidates(samples) : []), [samples]);
-  const jsonHint = useMemo(() => (samples && specReady ? jsonFieldHint(spec, samples) : undefined), [samples, spec, specReady]);
-  const preview = useMemo(() => (samples ?? []).slice(0, 8).map((s) => ({ s, r: resolve({ ...s.fields, _raw: s.raw, src_ip: s.src_ip }, spec) })), [samples, spec]);
-  const distinct = new Set(preview.map((p) => p.r.asset)).size;
   const steps = useMemo(() => (specReady && current ? keyPlan(src.group, src.input, spec, current) : []), [specReady, current, src, spec]);
   const changed = specReady && current !== undefined && spec !== keyFor(current, src.input);
-  const emptyCopy = noSamplesText({ input: src.input, durationS: lastCaptureS, pack });
-  const ruleList = (list: Candidate[], key: string) => (
-    <div className="stack-sm">{list.slice(0, 5).map((c) => (
-      <button key={`${key}-${c.spec}`} type="button" className={`cand ${spec === c.spec ? 'on' : ''}`} disabled={!specReady} onClick={() => setSpec(c.spec)}>
-        <span className="stack-sm" style={{ gap: 2 }}><Text variant="body-sm-semibold">{c.label}</Text>
-          <span className="mono muted">{c.examples.join(', ')}</span><Text variant="body-xs-normal" color="subtle">{c.note}</Text></span>
-        <span className="stack-sm" style={{ alignItems: 'flex-end', gap: 4 }}><span className="meter"><i style={{ width: `${Math.round(c.coverage * 100)}%` }} /></span>
-          <Text variant="body-xs-normal" color="subtle">{Math.round(c.coverage * 100)}% of events</Text></span>
-      </button>))}</div>
-  );
 
   return (
     <Drawer isOpen onClose={onClose} title={`Sender key · ${srcName(src.input)}`} width={620}>
       <div className="stack">
         <Alert appearance={src.health.health === 'strong' ? 'success' : 'warning'} title={src.health.health === 'strong' ? 'Senders are identified' : 'Sender names are not reliable'}>{src.health.why}</Alert>
-        {listening && <Text>{`Listening to ${src.input} on ${src.group} for ${listening.left} s…`}</Text>}
-        {listening && <Text variant="body-xs-normal" color="subtle">{`${listening.seen} events`}</Text>}
-        {origin === 'live' && liveMeta && <Text variant="body-xs-normal" color="subtle">{`Live, ${liveMeta.duration} s, ${liveMeta.n} events`}</Text>}
-        {origin === 'live' && <Text variant="body-xs-normal" color="subtle">{`Live sample from ${src.group} (not stored)`}</Text>}
-        {origin === 'check' && <Text variant="body-xs-normal" color="subtle">{`Check sample from ${src.group} (not stored)`}</Text>}
-        {origin === 'dataset' && <Text variant="body-xs-normal" color="subtle">Samples from the dataset, last 24 h</Text>}
-        {origin === 'probe' && srcPack && samples && samples.length > 0 && <Text variant="body-xs-normal" color="subtle">{`No live events after pack ${srcPack}. Samples from Measure keys, after the pack, last 24 h`}</Text>}
-        {captureMsg && <Alert appearance="warning">{captureMsg}{err && !(samples && samples.length) ? <div>{err}</div> : null}</Alert>}
-        {!(import.meta.env.DEV && demo) && <div className="row">
-          <Button size="sm" variant="secondary" onClick={() => startCapture(10)}>Capture again</Button>
-          <Button size="sm" variant="secondary" onClick={() => startCapture(25)}>Capture 25 s</Button>
-        </div>}
-        <Text variant="heading-xs">Suggested from {samples ? `${samples.length} samples` : 'samples'}</Text>
-        {!samples ? <Skeleton /> : samples.length ? ruleList(cands, 'suggest')
-          : err && !captureMsg ? <Alert appearance="warning" title="Samples not available">{err}</Alert>
-          : err ? null
-          : origin === 'probe' ? null
-          : showNoSamplesCopy(emptyCopy, bothEmpty) ? <Text color="subtle">{emptyCopy}</Text> : null}
-
-        <Text variant="heading-xs">Or a known format</Text>
-        <div className="chips">{PRESETS.map((p) => <button key={p.spec} className="chip" title={p.hint} disabled={!specReady} onClick={() => setSpec(p.spec)}>{p.label}</button>)}</div>
-        <TextField label="Key rule" value={specReady ? spec : ''} onChange={setSpec} disabled={!specReady} helperText={specReady ? keyRuleHelp(spec) : keysError ? 'Saved sender keys did not load.' : 'Loading saved sender keys…'} />
-        {jsonHint && <Alert appearance="warning">
-          <div className="stack-sm">
-            <Text>{jsonHint.text}</Text>
-            {jsonHint.replacement && <div><Button onClick={() => setSpec(applyJsonFieldHint(spec, jsonHint))}>{`Use ${jsonHint.replacement}`}</Button></div>}
-          </div>
-        </Alert>}
-
-        {preview.length > 0 && <div className="stack-sm"><Text variant="heading-xs">Preview on samples</Text>
-          <Text variant="body-xs-normal" color="subtle">{distinct} distinct sender{distinct === 1 ? '' : 's'} in {preview.length} samples</Text>
-          {preview.slice(0, 4).map(({ s, r }, i) => <div key={i} className="stack-sm" style={{ gap: 4 }}>
-            <div className="row"><Text variant="body-sm-semibold">{r.asset}</Text><Text variant="body-xs-normal" color="subtle">via {describeRule(r.src)}</Text></div>
-            <div className="sample mono" onMouseUp={(ev) => {
-              const rawSel = window.getSelection()?.toString() ?? '';
-              if (!rawSel.trim() || !samples?.length) return;
-              const text = rawSel.slice(0, 253);
-              let start: number | undefined;
-              const winSel = window.getSelection();
-              if (winSel?.rangeCount) {
-                const range = winSel.getRangeAt(0);
-                const pre = document.createRange();
-                pre.selectNodeContents(ev.currentTarget);
-                pre.setEnd(range.startContainer, range.startOffset);
-                start = pre.toString().length;
-              }
-              const e = { ...s.fields, _raw: s.raw, src_ip: s.src_ip };
-              setRulePick({ text, list: rulesFor({ text, start }, e, samples) });
-            }}>{highlight(s.raw.slice(0, 400), r.asset)}</div>
-            {Object.keys(s.fields).length ? <div className="chips">{Object.entries(s.fields).map(([k, v]) => {
-              const val = v === undefined || v === null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
-              if (!val) return null;
-              return <button key={k} type="button" className="chip" title={k} onClick={() => {
-                if (!samples?.length) return;
-                const text = val.slice(0, 253);
-                const e = { ...s.fields, _raw: s.raw, src_ip: s.src_ip };
-                setRulePick({ text, list: rulesFor({ text, field: k }, e, samples) });
-              }}><span className="mono">{k}=</span>{val.length > 48 ? `${val.slice(0, 45)}…` : val}</button>;
-            })}</div> : null}
-          </div>)}</div>}
-
-        {rulePick && samples?.length ? <div className="stack-sm">
-          <Text variant="heading-xs">{`Which rule finds ${rulePick.text}?`}</Text>
-          {rulePick.list.length ? ruleList(rulePick.list, 'rule') : <Text color="subtle">No rule returns exactly that value on this sample.</Text>}
-        </div> : null}
+        <KeyRuleEditor group={src.group} input={src.input} spec={spec} onSpec={setSpec} demo={demo}
+          ready={specReady} keysError={keysError} sending={sending} scanSamples={scanSamples} />
 
         {keysError && !specReady ? <Alert appearance="warning" title="Saved sender keys did not load">Apply stays off until the keys for this group load, so other sources keep their keys.</Alert>
           : specReady && current ? <>
@@ -893,10 +625,4 @@ function KeyAdvisor({ src, current, keysError = false, scanSamples, change, hasC
         <Text variant="body-xs-normal" color="subtle">Existing senders on this source keep their history under the old names.</Text>
       </div>
     </Drawer>);
-}
-
-function highlight(text: string, needle: string) {
-  if (!needle || needle === '(source)') return text;
-  const i = text.indexOf(needle);
-  return i < 0 ? text : <>{text.slice(0, i)}<span className="mark">{needle}</span>{text.slice(i + needle.length)}</>;
 }

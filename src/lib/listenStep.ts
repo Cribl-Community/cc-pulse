@@ -1,7 +1,7 @@
 // Spec 080 D6: the Listen step of Setup. Pure helpers (no React, no api import), so the step's timing and wording are testable.
 import { PROBE_DEFAULT_MIN, PROBE_MAX_MIN, PROBE_REFRESH_S, type SourceKeys } from './keyProbe';
 
-export type ListenWin = { startS: number; endS: number; groups?: string[] };
+export type ListenWin = { startS: number; endS: number; groups?: string[]; rules?: Record<string, string[]> };
 
 type Timers = { setInterval: (fn: () => void, ms: number) => unknown; clearInterval: (id: unknown) => void };
 const realTimers: Timers = {
@@ -51,6 +51,19 @@ export const canStart = (win: ListenWin | null, nowS: number): boolean => !win |
  *  are already on the window's groups and only the probe variables are set again (measurePlan), with no route rewrite. */
 export const startMode = (win: ListenWin | null, ticked: readonly string[]): 'listen' | 'measure' =>
   (!win || ticked.length ? 'listen' : 'measure');
+
+/** Spec 089: per group, a deployed group only measures again; any other group gets the full Listen plan. */
+export const startModeOf = (group: string, deployed: readonly string[]): 'listen' | 'measure' =>
+  (deployed.includes(group) ? 'measure' : 'listen');
+
+/** Spec 089: what listening does on this group, in words. */
+export const listenWhat = (group: string, deployed: readonly string[]): string =>
+  (startModeOf(group, deployed) === 'measure' ? 'probe only' : 'installs the pack and route');
+
+/** Spec 089 D6: in a re-run, a setup/listen window that started before the re-run (`startedAt`, ms) is never reused, so
+ *  the step starts with Start listening. A window started during the re-run is kept (a reload resumes it). */
+export const rerunWin = (win: ListenWin | null, startedAt: number | undefined): ListenWin | null =>
+  (win && startedAt !== undefined && win.startS < Math.floor(startedAt / 1000) ? null : win);
 
 /** The window a new Listen plan records. */
 export const newListenWindow = (nowS: number, groups?: string[]): ListenWin =>

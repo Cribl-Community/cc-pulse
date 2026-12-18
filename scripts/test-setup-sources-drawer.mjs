@@ -165,14 +165,15 @@ try {
   ok((await rowText('prod-eu')).includes('4 of 5'), 'Tick all then Apply leaves prod-eu at 4 of 5, not 5 of 5');
 
   // Pick on an All row, then Cancel: the row stays All.
-  ok((await rowText('prod-us')).includes('All sources (4)'), 'prod-us starts on All sources (4)');
+  const EVERY = 'Watches every source except 1 on QuickConnect';
+  ok((await rowText('prod-us')).includes(EVERY), `prod-us starts on ${EVERY}`);
   const usBefore = await rowText('prod-us');
   await pickOn('prod-us').click();
   const du = dialog('prod-us');
   await du.waitFor({ timeout: 5000 });
   await du.getByRole('button', { name: 'Cancel', exact: true }).click();
   await du.waitFor({ state: 'detached', timeout: 5000 });
-  ok((await rowText('prod-us')) === usBefore && usBefore.includes('All sources (4)'), 'Pick then Cancel on prod-us leaves All sources (4)');
+  ok((await rowText('prod-us')) === usBefore && usBefore.includes(EVERY), `Pick then Cancel on prod-us leaves ${EVERY}`);
 
   // Pick, Clear one, Apply on prod-us: Pick with the ticked sources and the deploy actions follow.
   await pickOn('prod-us').click();

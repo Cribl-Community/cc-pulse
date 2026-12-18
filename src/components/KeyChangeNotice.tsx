@@ -5,7 +5,8 @@ import { runSearch } from '../lib/api';
 import { keyCountQuery, lookbackSeconds } from '../lib/kql';
 import { setOverrides } from '../lib/deploy';
 import { describeRule } from '../lib/identity';
-import { formatClock, formatTs } from '../lib/timefmt';
+import { formatClock } from '../lib/timefmt';
+import { RETIRE_BODY } from '../lib/retire';
 import { SETTLE_S, afterCountText, splitAtChange, countSummary, keyChangeStatus, oldNames, oldNameOverrides, type KeyChange, type KeyRow, type RollCallAt } from '../lib/keyChange';
 import type { SearchLoad } from '../lib/cadence';
 import type { Tz } from '../lib/timefmt';
@@ -80,21 +81,17 @@ export function KeyChangeNotice({ change, sourceName, stateAsOf, load, rollCall,
   const lookbackForSplit = lookbackSeconds(settings.learning.LOOKBACK);
   const countedSplit = status.phase === 'counted' ? splitAtChange(snapshot, change, lookbackForSplit, nowS) : undefined;
   const sure = old.filter((o) => o.ticked).length;
-  const lookbackS = lookbackSeconds(settings.learning.LOOKBACK);
   // A snapshot from before the change can hold a last_seen up to a period older than the name's last heartbeat, which
-  // comes at most SETTLE_S after the change: the mute runs from there, so it never ends while the name is still listed.
-  const muteFrom = (o: KeyRow) => ({ ...o, last_seen: Math.max(Number(o.last_seen), settledS) });
-  const untilS = Math.max(0, ...old.map((o) => muteFrom(o).last_seen)) + lookbackS + 3600;
-  // The mute ends a day or more from now: the date matters, not only the clock.
-  const untilText = formatTs(untilS, tz).slice(0, 16);
-  const windowText = settings.learning.LOOKBACK.replace(/^-/, '').replace(/^(\d+)\s*([a-z]+)$/i, '$1 $2');
+  // comes at most SETTLE_S after the change: the retire's ack_seen covers up to there, so a late old-key heartbeat
+  // does not bring the name back as new.
+  const retireFrom = (o: KeyRow) => ({ ...o, last_seen: Math.max(Number(o.last_seen), settledS) });
 
   const openModal = () => { setTicked(old.filter((o) => o.ticked).map((o) => o.asset)); setWriteError(undefined); setOpen(true); };
   const flip = (a: string) => setTicked((t) => (t.includes(a) ? t.filter((x) => x !== a) : [...t, a]));
   const confirm = async () => {
     setWriting(true); setWriteError(undefined);
     try {
-      const list = oldNameOverrides(old.filter((o) => ticked.includes(o.asset)).map(muteFrom), change, lookbackS);
+      const list = oldNameOverrides(old.filter((o) => ticked.includes(o.asset)).map(retireFrom), change);
       if (!demo) await setOverrides(list); // demo: the rows on screen only, like the other demo writes
       list.forEach((o) => applyOverride(o));
       setRetired(list.length); setRetiredNames((cur) => [...cur, ...list.map((o) => o.asset)]); setOpen(false); onRetired?.();
@@ -138,7 +135,7 @@ export function KeyChangeNotice({ change, sourceName, stateAsOf, load, rollCall,
                 {`${o.asset} · last seen ${formatClock(Number(o.last_seen), tz)} · found by ${describeRule(o.key_src)}`}
               </Checkbox>
             ))}
-            <Text>{`Pulse mutes these names until they leave the ${windowText} window (until ${untilText}), so they don't alert or count as expected. This rewrites the Search lookup pulse_overrides.csv.`}</Text>
+            <Text>{`${RETIRE_BODY} There is no end date. This rewrites the Search lookup pulse_overrides.csv.`}</Text>
           </div>
         </Modal>
       )}

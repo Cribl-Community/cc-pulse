@@ -3,6 +3,7 @@ import { ErrorBoundary } from '../components/ErrorBoundary';
 import { useState, type ComponentType } from 'react';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { VersionLine } from '../components/DeployStatus';
+import { RemovePulse } from '../components/RemovePulse';
 import { useDeployStatus } from '../components/useDeployStatus';
 import { REVIEW_STATE } from '../lib/deployStatus';
 import { Alert, Button, Collapse, PasswordField, SelectField, TabNav, Text, TextField } from '@capra/core';
@@ -166,6 +167,8 @@ function General() {
         </Collapse>
       </div></Section>
       <div className="span-12 row"><Button variant="primary" onClick={() => void save()}>Save settings</Button>{saved && <Alert appearance="success" layout="inline">Saved</Alert>}<Button variant="secondary" onClick={openGuide}>Show the setup guide</Button></div>
+      {/* Spec 085 D1: the last Section of General, below Save settings. It reads nothing until its button is clicked. */}
+      <RemovePulse />
     </Page>
   );
 }

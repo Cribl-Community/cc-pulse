@@ -1,8 +1,9 @@
 // Spec 074 outside-review fixes. Run: node scripts/test-keychange-fixes.mjs
 //  - counts computed by Compute now (no stateAsOf) count as "counted" once they are newer than the settled change
 //  - a failed keychanges read throws, so saveKeyChange never overwrites other inputs' entries
-//  - Count now waits for the settle window; Retire mutes from the settle time at the earliest; muted names drop out;
+//  - Count now waits for the settle window; Retire covers the settle time at the earliest; muted names drop out;
 //    a just-retired notice stays on the Identity page
+//  - 087 R4: the 'Retire old names?' confirmation describes a retire (no timed mute, no end date)
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
@@ -52,8 +53,26 @@ try {
 
 const kn = readFileSync(join(root, 'src/components/KeyChangeNotice.tsx'), 'utf8');
 assert.match(kn, /disabled=\{busy \|\| !settled\}/, 'Count now is off until the change settles');
-assert.match(kn, /Math\.max\(Number\(o\.last_seen\), settledS\)/, 'the mute runs from the settle time at the earliest');
+assert.match(kn, /Math\.max\(Number\(o\.last_seen\), settledS\)/, 'the retire covers heartbeats up to the settle time at the earliest');
 assert.match(kn, /\.filter\(\(o\) => !muted\.has\(o\.asset\) && !retiredNames\.includes\(o\.asset\)\)/, 'names already muted are not offered again');
+
+// 087 R4 (D15): the 'Retire old names?' confirmation says what the write does. oldNameOverrides writes retire
+// overrides with no `until`, so the Modal must not describe a timed mute ("mutes these names until they leave the …
+// window (until <date>)"); it uses the shared retire wording (RETIRE_BODY) instead.
+const ovs = K.oldNameOverrides([{ asset: 'hostmiss', key_src: 'field:lab', last_seen: change.atS + 12, ticked: true }], change);
+assert.ok(ovs.length === 1 && ovs[0].action === 'retire' && ovs[0].until === undefined, 'Retire old names writes a retire with no until');
+const modalAt = kn.indexOf('title="Retire old names?"');
+assert.ok(modalAt > 0, 'KeyChangeNotice has the "Retire old names?" Modal');
+const modal = kn.slice(modalAt, kn.indexOf('</Modal>', modalAt));
+assert.doesNotMatch(modal, /\bmute/i, 'the confirmation does not say the names are muted');
+assert.doesNotMatch(modal, /\buntil\b/i, 'the confirmation names no end date (retire overrides have no until)');
+assert.doesNotMatch(modal, /window/i, 'the confirmation does not mention leaving the detection window');
+assert.match(modal, /\$\{RETIRE_BODY\}/, 'the confirmation uses the shared retire wording (RETIRE_BODY)');
+assert.match(modal, /pulse_overrides\.csv/, 'the confirmation still says it rewrites pulse_overrides.csv');
+assert.match(kn, /import \{ RETIRE_BODY \} from '\.\.\/lib\/retire'/, 'RETIRE_BODY comes from src/lib/retire.ts');
+assert.doesNotMatch(kn, /\buntilS\b|\buntilText\b|\bwindowText\b/, 'no leftover mute end-time computation (untilS, untilText, windowText)');
+const retireSrc = readFileSync(join(root, 'src/lib/retire.ts'), 'utf8');
+assert.match(retireSrc, /RETIRE_BODY = 'Pulse stops expecting them now: no alert, not counted\. If one sends again, it comes back as new\.'/, 'RETIRE_BODY is the D15 retire wording');
 const idp = readFileSync(join(root, 'src/pages/Identity.tsx'), 'utf8');
 assert.match(idp, /countsComputedAt\(stateSource, stateAsOf, updatedAt\)/, 'the notice reads when the counts were computed, not only stateAsOf');
 assert.match(idp, /!justRetired\.has\(s\.id\)/, 'a notice retired in this visit stays on screen');

@@ -159,11 +159,11 @@ export function oldNames(list: KeyRow[], change: KeyChange, nowS: number, counte
 }
 
 /** D5: one mute per old name, until it leaves the lookback window (plus an hour). */
-export function oldNameOverrides(names: KeyRow[], change: KeyChange, lookbackS: number): Override[] {
+export function oldNameOverrides(names: KeyRow[], change: KeyChange, _lookbackS?: number): Override[] {
   const keyId = change.input.split(':').slice(0, 2).join(':'); // keyIdOf, inlined: deploy.ts is a type-only import here
   return names.map((n) => ({
-    input: change.input, asset: n.asset, action: 'mute', max_gap_s: 0,
-    until: new Date((Number(n.last_seen) + lookbackS + 3600) * 1000).toISOString(),
+    input: change.input, asset: n.asset, action: 'retire', max_gap_s: 0,
+    ack_seen: Number(n.last_seen),
     note: `Old name: sender key for ${keyId} changed to ${change.spec}.`,
   }));
 }

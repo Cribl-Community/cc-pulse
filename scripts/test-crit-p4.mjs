@@ -57,7 +57,8 @@ if (frozen) { // sections 2 and 3 read the ratchet fixture's combos
 let combos = 0;
 for (const [name, o] of Object.entries(frozen.combos)) {
   combos++;
-  const now = searches(o);
+  // Spec 087: the two retire blocks are the only other change to main's text.
+  const now = Object.fromEntries(Object.entries(searches(o)).map(([id, q]) => [id, q.replaceAll(K.RETIRE_KQL + '\n', '').replaceAll(K.SEEN_RETIRE_KQL + '\n', '')]));
   const want = Object.fromEntries(Object.entries(frozen.searches[name]).map(([id, q]) => [id, q.replaceAll(frozen.crit, CRIT).replace(/ left the [\d.]+ h window; Pulse/g, ' forgotten after 30 days; Pulse')]));
   const ids = [...new Set([...Object.keys(want), ...Object.keys(now)])];
   // Spec 083 D8/D10: on Every hour / 6 hours / Once a day, pulse_rollup, pulse_state and pulse_roll_call bin on SLOT and

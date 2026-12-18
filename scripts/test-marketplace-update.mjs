@@ -40,7 +40,13 @@ const mk = /^marketplace\.cribl\.io:[\s\S]*?(?=^\S|$(?![\s\S]))/m.exec(px)?.[0] 
 t('proxies: host, one path, accept, timeout, no inject', /\/api\/v1\/apps\/dispensary/.test(mk) && /allowlist: \[accept\]/.test(mk) && /timeout: 15000/.test(mk) && !/inject/.test(mk)
   && [...mk.matchAll(/'(\/[^']*)'/g)].length === 1);
 {
-  const ALLOWED = new Set(["  - { object: '/m/*/system/capture', actions: ['POST'] }"]);
+  const ALLOWED = new Set(["  - { object: '/m/*/system/capture', actions: ['POST'] }",
+    // spec 085 F2: Remove Pulse's 5 DELETE grants (check-085 pins them to exactly these)
+    "  - { object: '/m/default_search/search/saved/*', actions: ['DELETE'] }",
+    "  - { object: '/m/default_search/notifications/*', actions: ['DELETE'] }",
+    "  - { object: '/m/default_search/system/lookups/*', actions: ['DELETE'] }",
+    "  - { object: '/m/*/packs/*', actions: ['DELETE'] }",
+    "  - { object: '/m/*/system/outputs/*', actions: ['DELETE'] }"]);
   const diff = execFileSync('git', ['diff', 'HEAD', '--', 'config/policies.yml'], { cwd: root, encoding: 'utf8' });
   const changes = diff.split('\n')
     .filter((l) => /^[+-](?![+-]{2})/.test(l))

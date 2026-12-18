@@ -5,6 +5,26 @@ GitHub Release for each version carry the matching section.
 
 ## [Unreleased]
 
+## [0.2.45] - 2026-12-18
+
+### Added
+
+- **Run the setup guide again.** Setup → *Run the setup guide again* walks the five steps on an existing install. Groups that are already deployed listen with the probe only. Each source starts from the key Pulse uses today, and Deploy lists every sender key change, or says there is nothing to deploy.
+- **Custom sender keys in Setup.** The Sender keys step shows the names each key gives and sample events. *Use this rule* opens a drawer to pick a custom key for a source without leaving Setup.
+- **Retire a sender.** Retire drops a sender for good: it leaves the Overview, the Senders board, the known senders and the daily brief, and its open incident expires as retired.
+- **QuickConnect warning.** Setup and Deploy warn when a source uses QuickConnect, because its events skip the Routes and Pulse cannot hear its senders.
+- **Remove Pulse.** Settings → General → Remove Pulse removes Pulse from Search and Stream after a typed confirmation. Datasets and notification targets are never deleted. Search can be restored from *Backups…*. `config/policies.yml` gains 5 DELETE grants for this.
+
+### Changed
+
+- `pulse_state`, `pulse_seen` and (once a day) `pulse_roll_call` leave out retired senders. Deploy Search to pick them up.
+- Pack 1.6.0: Listen mode counts every probed event per source (`pulse.keytotal`), so the share of events a key names is right on every heartbeat period. Deploy worker groups to pick it up.
+
+### Fixed
+
+- Pack sources (a source inside another pack) show their senders in Setup and Sender names.
+- The diagnostics bundle's `health.json` keeps only each source's id, type, state and connections, never its full configuration.
+
 ## [0.2.42] - 2026-12-17
 
 ### Added

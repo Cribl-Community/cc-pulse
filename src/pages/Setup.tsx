@@ -53,9 +53,10 @@ import { SetupListen } from '../components/SetupListen';
 import { SetupKeys, type KeysState } from '../components/SetupKeys';
 import { SourceDrawer } from '../components/SourceDrawer';
 import type { SourceKeys } from '../lib/keyProbe';
-import { chosenKeys, finalTarget } from '../lib/keysStep';
+import { chosenKeys, finalTarget, KEY_CHANGE_NOTE, keyChangeHead, keyChangeLines, rerunFinal } from '../lib/keysStep';
 import { sendersAfter } from '../lib/keyProbe';
-import { listenGroups } from '../lib/listenStep';
+import { listenGroups, rerunWin } from '../lib/listenStep';
+import { GUIDE_KEY, NOTHING_TO_DEPLOY, RERUN_BODY, RERUN_BUTTON, RERUN_HEADER, RERUN_START, RERUN_TITLE, STAYS_DEPLOYED, deployedNote, isGuided, nothingToDeploy, parseGuideRun, rerunLine, rerunTicks } from '../lib/setup';
 import type { SourceCensus } from '../lib/census';
 import { loadFleet, type FleetData } from '../lib/setupFleet';
 import type { FleetGroup, FleetSource } from '../lib/demo';
@@ -70,6 +71,7 @@ import { RunView } from '../components/RunView';
 import { LeaveGuard } from '../components/LeaveGuard';
 import { firstFailed, lastDeployLine, loadRunLog, type RunLog } from '../lib/runLog';
 import { packInputKey, packReachInfo, streamPackForward, type PackRoute } from '../lib/packSources';
+import { everyExceptText, isQuickConnect, markQuickConnect, nowQuickConnect } from '../lib/quickConnect';
 import { defaultSourceMode } from '../lib/routeFilter';
 import { useChanged } from '../lib/changed';
 import { cols, vis } from '../lib/table';
@@ -77,8 +79,8 @@ import { useTimeScope } from '../scopeContext';
 import { usePulse } from '../state';
 
 type Reach = 'yes' | 'maybe' | 'no';
-type Src = { key: string; label: string; tickable: boolean; pack?: string; reach?: Reach; routeId?: string; versionBlock?: boolean };
-type GroupRow = { id: string; workerCount: number; pulse?: string; own: Src[]; packIds: string[]; prev: Deployment | null };
+type Src = { key: string; label: string; tickable: boolean; pack?: string; reach?: Reach; routeId?: string; versionBlock?: boolean; quickConnect?: string[] };
+type GroupRow = { id: string; workerCount: number; pulse?: string; own: Src[]; packIds: string[]; prev: Deployment | null; qcEnabled: number; wasWatched: string[] };
 type Mode = 'all' | 'selected';
 /** `rec` is the record signature the choice was seeded from, so a reload reseeds only the groups whose record changed. */
 type Choice = { on: boolean; mode: Mode; picked: string[]; rec?: string };
@@ -92,12 +94,14 @@ const REPLACE_EDITS = 'Replace edits and upgrade the pack…';
 const REDEPLOY ='Dataset and full re-deploy\u2026';
 const NO_WORKERS = 'no workers — nothing to deploy to';
 /** Only these two deploy lines are subtle text. Every other action, including "up to date", is a Tag. */
-const SUBTLE_DEPLOY = new Set(['not in this deploy', NO_WORKERS]);
+const SUBTLE_DEPLOY = new Set(['not in this deploy', NO_WORKERS, STAYS_DEPLOYED]);
 
 /** One table row, the same shape for demo (setupRows) and live groups. Every column holds a non-empty string. */
 type View = {
   id: string; group: string; workers: string; pulse: string; tone: TagColor; sources: string; mode: Mode;
   volume: string; cpu: string; does: string; actions: string[]; isDisabled: boolean; selected: boolean;
+  /** Spec 089 D5: 'deployed' on a ticked deployed group in a re-run. */
+  note?: string;
 };
 
 const toneOf = (t: string): TagColor => (t === 'warning' || t === 'success' ? t : 'default');
@@ -197,6 +201,15 @@ function filterPicked(g: GroupRow, extra: Src[], picked: string[]): string[] {
   return picked.filter((k) => allow.has(k));
 }
 
+/**
+ * The group's own ticks after a Drawer Apply or an Include: filterPicked, but a source the record watched that now
+ * uses QuickConnect (spec 086 D5) stays while it is still ticked. Dropping it is the user's untick, never automatic.
+ */
+function keepPicked(g: GroupRow, extra: Src[], picked: string[]): string[] {
+  const allow = new Set(filterPicked(g, extra, picked));
+  return picked.filter((k) => allow.has(k) || g.wasWatched.includes(k));
+}
+
 /** A group with a record starts from that record. Pack keys stay until that group's pack list is classified. */
 function seed(g: GroupRow, fresh: Mode): Choice {
   if (!g.prev) return { on: false, mode: fresh, picked: [], rec: recSig(g) };
@@ -236,9 +249,12 @@ function loadRows(): Promise<GroupRow[]> {
       id: g.id,
       workerCount: g.workerCount ?? 0,
       pulse: packs.find((p) => p.id === PACK_ID)?.version,
-      own: inputs.map((i) => ({ key: `${i.type}:${i.id}`, label: `${i.type}:${i.id}`, tickable: true })),
+      own: markQuickConnect(inputs.map((i) => ({ id: i.id, type: i.type, picked: false, locked: false })), inputs)
+        .map((s) => ({ key: `${s.type}:${s.id}`, label: `${s.type}:${s.id}`, tickable: !s.locked, ...(s.quickConnect ? { quickConnect: s.quickConnect } : {}) })),
       packIds: packs.map((p) => p.id).filter((id) => id !== PACK_ID),
       prev,
+      qcEnabled: inputs.filter((i) => !i.disabled && isQuickConnect(i)).length,
+      wasWatched: nowQuickConnect(prev?.inputs, inputs),
     };
   })));
 }
@@ -277,6 +293,8 @@ function liveDrawerGroup(g: GroupRow, extra: Src[], fleet: { group: string; inpu
     id: s.key, type: s.key.split(':')[0], evs: evPerSec(fleet, g.id, [s.key]), picked: !!c?.picked.includes(s.key),
     ...(s.pack ? { pack: s.pack, reach: s.reach ?? 'yes' } : {}),
     ...(s.tickable ? {} : { locked: true }),
+    ...(s.quickConnect ? { quickConnect: s.quickConnect } : {}),
+    ...(g.wasWatched.includes(s.key) ? { wasWatched: true } : {}),
     ...(s.versionBlock ? { versionBlock: true } : {}),
     ...(s.routeId ? { routeId: s.routeId } : {}),
   });
@@ -288,7 +306,7 @@ function liveDrawerGroup(g: GroupRow, extra: Src[], fleet: { group: string; inpu
 
 export function Setup() {
   const { settings, fleet, inventory, refresh, deployments, setup: setupState, newestDeployment, setSettings, stateSource, stateReason, rollupVerdict, rollupOldestS, loading: pulseLoading,
-    rollupReadyAtS, rollupReady, stateReadsRollup, stateRollupOk } = usePulse();
+    run, runLoaded, startRerun, endRerun, rollupReadyAtS, rollupReady, stateReadsRollup, stateRollupOk } = usePulse();
   const { scope: timeScope } = useTimeScope();
   // Spec 063: the deployed mode (what pulse_state reads), its rollup_ok and the warm-up end, from data already loaded.
   const rv = rollupView({ setting: effectiveRollup(settings), stateReadsRollup, stateRollupOk, verdict: rollupVerdict, readyAtS: rollupReadyAtS, ready: rollupReady });
@@ -350,14 +368,22 @@ export function Setup() {
   // Spec 080 D6 step 3: what the Sender keys step read, and the keys the user picked over the recommendation, by sourceId
   // (`<group>/<input>`): the same input id on two worker groups is two sources with two choices.
   const [keysState, setKeysState] = useState<KeysState | null>(null);
+  const [extraRules, setExtraRules] = useState<Record<string, string[]>>({});
   const [keyPicks, setKeyPicks] = useState<Record<string, string>>({});
   const [detailSrc, setDetailSrc] = useState<SourceKeys | null>(null);
-  const chosenNow = keysState ? chosenKeys(keysState.sources, keyPicks) : {};
   // Spec 068 D2/D3: a first run (nothing deployed yet) is guided: Stream, Listen, Sender keys, Search, then Deploy.
-  const guided = !guideOff && !pulseLoading && !newestDeployment;
-  /** The final Deploy plan (D6 step 5) for one group: the guide only, with only the keys chosen for that group. The plan
-      merges them over the saved keys at run time. After Measure keys (D7) on an existing install there is none. */
-  const finalFor = (group: string) => finalTarget(guided, keysState?.sources, chosenNow, group);
+  // Spec 089: a re-run (app KV setup/guide, read by the provider) is guided too.
+  const rerun = parseGuideRun(run);
+  // Spec 089: in a re-run each source starts from the key Pulse uses today; on a first run, from the recommendation.
+  const chosenNow = keysState ? chosenKeys(keysState.sources, keyPicks, !!rerun) : {};
+  // Spec 089 D6 (review fix): the Sender keys step drops a first-run window in a re-run too, like the Listen step, so
+  // opening ?view=keys before listening again never shows the old window's probe data.
+  const keysWin = rerun ? rerunWin(listenWin, rerun.startedAt) : listenWin;
+  const readKeysWin = () => readListenWin().then((w) => (rerun ? rerunWin(w, rerun.startedAt) : w));
+  const guided = isGuided({ guideOff, loading: pulseLoading || runLoaded === false, newest: newestDeployment, run: rerun });
+  const [rerunAsk, setRerunAsk] = useState(false);
+  // Spec 089 D9: the keys that change in this re-run (`<group>/<input>: <old> → <new>`), for the Deploy confirmation.
+  const keyChanges = rerun && keysState ? keyChangeLines(keysState.sources, chosenNow) : [];
   /** The 078 load picker counts the senders after the choice, per source (not the last hour's heartbeats). */
   const afterCensus: SourceCensus[] | undefined = keysState?.sources.length
     ? keysState.sources.map((s) => ({ worker_group: s.worker_group, input: s.input, senders: sendersAfter([s], chosenNow).after,
@@ -443,6 +469,30 @@ export function Setup() {
       setChoices(next);
     }
   }
+  // Spec 089 D5: the groups with a deployments/<group> record (demo: the groups running Pulse). In a re-run, step 1
+  // starts from them: once per re-run, the deployed groups with workers are ticked with their watched sources (the
+  // record's inputs, as seed() reads them) and every other group starts unticked.
+  const deployedGroups = demo ? (demoFleet?.groups ?? []).filter((g) => !!g.pulse).map((g) => g.id)
+    : (rows ?? []).filter((g) => !!g.prev).map((g) => g.id);
+  /** The final Deploy plan (D6 step 5) for one group: the guide only, with only the keys chosen for that group. The plan
+      merges them over the saved keys at run time. After Measure keys (D7) on an existing install there is none. */
+  // Spec 089 D9: in a re-run a deployed group gets the final plan only when one of its sources changes its key.
+  const finalFor = (group: string) => rerunFinal(finalTarget(guided, keysState?.sources, chosenNow, group),
+    { rerun: !!rerun, deployed: deployedGroups.includes(group), group, sources: keysState?.sources, chosen: chosenNow });
+  const [seededRun, setSeededRun] = useState<number | null>(null);
+  if (rerun && seededRun !== rerun.startedAt) {
+    if (demo && demoFleet && demoChoices) {
+      const on = rerunTicks(demoFleet.groups.map((g) => ({ id: g.id, workers: g.workers, deployed: !!g.pulse })));
+      setDemoChoices({ ...demoChoices, selected: on });
+      setSeededRun(rerun.startedAt);
+    } else if (!demo && rows && choices) {
+      const on = new Set(rerunTicks(rows.map((g) => ({ id: g.id, workers: g.workerCount, deployed: !!g.prev }))));
+      const next: Record<string, Choice> = {};
+      for (const g of rows) next[g.id] = on.has(g.id) ? { ...seed(g, fresh), on: true } : { ...(choices[g.id] ?? seed(g, fresh)), on: false };
+      setChoices(next);
+      setSeededRun(rerun.startedAt);
+    }
+  }
   const choice = choices ?? {};
   const liveTargets = (rows ?? []).filter((g) => choice[g.id]?.on).map((g) => {
     const c = choice[g.id];
@@ -511,7 +561,7 @@ export function Setup() {
     const apply = (extra: Src[] | undefined) => {
       setChoices((cur) => {
         if (!cur?.[id]) return cur;
-        const picked = wantOn && extra ? filterPicked(g, extra, cur[id].picked) : cur[id].picked;
+        const picked = wantOn && extra ? keepPicked(g, extra, cur[id].picked) : cur[id].picked;
         return { ...cur, [id]: { ...cur[id], on: wantOn, picked } };
       });
     };
@@ -602,13 +652,18 @@ export function Setup() {
     const c = choice[g.id] ?? { on: false, mode: 'selected' as Mode, picked: [] as string[] };
     const all = listed(g, packExtra);
     const keys = c.mode === 'all' ? all.filter((s) => s.tickable).map((s) => s.key) : c.picked;
+    // A was-watched QuickConnect source is still in the choice until unticked (D5), so it counts, as in the Drawer.
+    const total = all.filter((s) => !s.quickConnect || g.wasWatched.includes(s.key)).length;
+    // Spec 086 D4: a group set to All (the next deploy watches every source, whatever the record held) says what All
+    // skips, as Deploy.tsx does. A group on Pick shows its own "x of y".
+    const everyExcept = c.mode === 'all' ? everyExceptText(g.qcEnabled) : undefined;
     const ev = evPerSec(fleet, g.id, keys);
     const p = pulseLabel(g.pulse);
     const none = !g.workerCount;
     const does = none ? NO_WORKERS : planText(g.id, c.on, plans.stream);
     return {
       id: g.id, group: g.id, workers: String(g.workerCount), pulse: p.label, tone: p.tone,
-      sources: none ? DASH : c.mode === 'all' ? `All sources (${all.length})` : `${c.picked.length} of ${all.length}`, mode: c.mode,
+      sources: none ? DASH : everyExcept ?? (c.mode === 'all' ? `All sources (${keys.length})` : `${c.picked.length} of ${total}`), mode: c.mode,
       volume: none ? DASH : formatVolume(ev), cpu: none ? DASH : formatCpu(ev * CPU_PER_EVS),
       does, actions: none ? [NO_WORKERS] : actionTags(does, g.pulse), isDisabled: none, selected: !none && !!c.on,
     };
@@ -626,7 +681,13 @@ export function Setup() {
     return { ...v, pulse: `Pulse ${installed} · edited on the group`, tone: 'warning',
       does: v.does.replace(/upgrade pack[^,]*/, EDITED_KEPT), actions: v.actions.map((a) => (/^(upgrade pack|pack$)/.test(a) ? EDITED_KEPT : a)) };
   };
-  const items = (demo ? demoShown : liveViews).map(markEdited)
+  // Spec 089 D5: in a re-run a ticked deployed group is marked 'deployed'; unticked, it stays as it is (no removal).
+  const markRerun = (v: View): View => {
+    const note = v.isDisabled ? undefined : deployedNote({ rerun: !!rerun, deployed: deployedGroups.includes(v.id), ticked: v.selected });
+    if (!note) return v;
+    return note === STAYS_DEPLOYED ? { ...v, does: note, actions: [note] } : { ...v, note };
+  };
+  const items = (demo ? demoShown : liveViews).map(markEdited).map(markRerun)
     .sort((a, b) => (sortDir === 'ascending' ? 1 : -1) * a.id.localeCompare(b.id));
   const groupCount = demo ? demoFleet?.groups.length ?? 0 : rows?.length ?? 0;
   const loading = demo ? demoFleet === null && !err : rows === null && !groupsErr;
@@ -684,7 +745,7 @@ export function Setup() {
     const id = drawer.id;
     if (demo) setDemoChoices((c) => c && { ...c, modes: { ...c.modes, [id]: 'pick' }, picks: { ...c.picks, [id]: ids } });
     else if (liveDrawerRow) {
-      const picked = filterPicked(liveDrawerRow, packExtra[id] ?? [], ids);
+      const picked = keepPicked(liveDrawerRow, packExtra[id] ?? [], ids);
       setChoices((c) => (c?.[id] ? { ...c, [id]: { ...c[id], mode: 'selected', picked } } : c));
     }
     setDrawer(null);
@@ -731,7 +792,12 @@ export function Setup() {
   });
   // Spec 083 D13: a deploy that switches the refresh period Search runs says, in its confirmation, that the count restarts.
   const switching = searchInPlan && !!installed && installed !== 'mixed' && installed !== normalizeLoad(settings.searchLoad);
-  const confirmLines = switching ? [...reviewLines, switchConfirmation('refresh period', Date.now())] : reviewLines;
+  // Spec 089 D9: a re-run's confirmation adds the key changes: the count, each `<group>/<input>: <old> → <new>`, the 074 sentence.
+  const keySection = keyChanges.length ? [keyChangeHead(keyChanges.length), ...keyChanges, KEY_CHANGE_NOTE] : [];
+  const confirmLines = switching ? [...reviewLines, switchConfirmation('refresh period', Date.now()), ...keySection] : [...reviewLines, ...keySection];
+  // Spec 089 D9: nothing differs from today (no Stream step, no key change, Search has nothing waiting).
+  const nothing = nothingToDeploy({ rerun: !!rerun, streamSteps: plans.stream.steps.length, invalid: plans.all.invalid.length, keyChanges: keyChanges.length,
+    search: { read: !!deployStatus && deployStatus.review.drift !== null && deployStatus.review.pending !== null, waiting: deployStatus?.waiting ?? 0, mixed: !!deployStatus?.mixed } });
   // Summary bars: demo reads the pure setupRows summary; live counts the ticked groups the same way.
   const liveTotals = (() => {
     const t = { groups: 0, sources: 0, cpu: 0 };
@@ -792,7 +858,7 @@ export function Setup() {
           },
         } : undefined}
         notes={confirmLines} onReviewAll={() => { setAsk(false); review.show(); }}
-        onClose={() => setAsk(false)} onDone={() => { rereadStatus(); void refresh(); }} onSettle={reloadRows}
+        onClose={() => setAsk(false)} onDone={() => { rereadStatus(); void refresh(); }} onSettle={reloadRows} onEnded={rerun ? endRerun : undefined}
         onDetails={(id) => openRun('live', id)} onRunLog={setLastRun}>
         {(views, { busy, log: planLog, retryFrom, skipStep, failure }) => {
           // Once a run settles, FleetRunner rebuilds the plan (every step waiting, no start time); the run the view
@@ -815,7 +881,13 @@ export function Setup() {
             <span className="sp" />
             <div className="row">
               <Button variant="secondary" onClick={() => { if (!busy) setScope(sc); openRun('live'); }}>{`Show the plan (${pl.steps.length} steps)`}</Button>
-              <Button variant="primary" disabled={st.blocked || st.upToDate || busy} onClick={() => { setScope(sc); setAsk(true); }}>{SCOPE_BUTTON[sc]}</Button>
+              {/* Spec 089 D9: a re-run with nothing to change: the button says so, and Finish ends the re-run (setup/guide = null). */}
+              {nothing && sc === 'all' && !busy
+                ? <>
+                  <Button variant="primary" disabled>{NOTHING_TO_DEPLOY}</Button>
+                  <Button variant="secondary" onClick={() => { endRerun(); go('overview'); }}>Finish</Button>
+                </>
+                : <Button variant="primary" disabled={st.blocked || st.upToDate || busy} onClick={() => { setScope(sc); setAsk(true); }}>{SCOPE_BUTTON[sc]}</Button>}
             </div>
           </div>
           <span className="ellip muted">{st.upToDate ? (sc === 'all' ? 'Everything is up to date' : 'Up to date') : pl.invalid.map((b) => `${b.group}: ${b.reason}`).join('; ')}</span>
@@ -832,15 +904,15 @@ export function Setup() {
         <div className="span-12 setup-guide-nav">
           <div>{step > 0 && <Button variant="secondary" onClick={() => go(GUIDE_STEPS[step - 1].view)}>Previous</Button>}</div>
           <div className="row">
-            <Button variant="tertiary" onClick={() => { setGuideOff(true); go('overview'); }}>{view === 'listen' ? 'Cancel' : 'Skip the guide'}</Button>
+            <Button variant="tertiary" onClick={() => { setGuideOff(true); if (rerun) endRerun(); go('overview'); }}>{view === 'listen' ? 'Cancel' : 'Skip the guide'}</Button>
             {step < GUIDE_STEPS.length - 1 && <Button variant="primary" disabled={!!o.nextDisabled} onClick={() => go(GUIDE_STEPS[step + 1].view)}>Next</Button>}
           </div>
         </div>);
           const guideNav = guideNavFor();
           return (
       <>
-      <div className="span-12 setup-title-row">
-        <Text as="h2" variant="heading-sm">Set up Pulse</Text>
+      <div className="span-12 setup-title-row" data-guide-key={GUIDE_KEY}>
+        <Text as="h2" variant="heading-sm">{rerun ? RERUN_HEADER : 'Set up Pulse'}</Text>
         <Button variant="secondary" leadingIcon={ReloadOutlined} onClick={reloadAll}>Refresh</Button>
       </div>
       {guided
@@ -848,6 +920,7 @@ export function Setup() {
           <Stepper aria-label="Setup steps">
             {GUIDE_STEPS.map((g, i) => <StepItem key={g.view} title={g.title} subtitle={g.subtitle} variant={i < step ? 'complete' : i === step ? 'current' : 'waiting'} />)}
           </Stepper>
+          {rerun && <Text variant="body-sm-normal" color="subtle">{rerunLine({ deployed: deployments?.length ?? 0, total: (demo ? demoFleet?.groups : rows)?.length ?? 0, pack: PACK_VERSION })}</Text>}
         </div>
         : <div className="span-12">
           <TabNav aria-label="Setup views" activeKey={view} items={SETUP_VIEWS.map((v) => ({ key: v.key, name: v.name, href: setupPath(v.key) }))} />
@@ -858,7 +931,14 @@ export function Setup() {
       {loadOpen && <LoadChoiceModal current={settings.searchLoad} chosen={loadChosen} rollCall={settings.rollCall}
         groups={watched.groups} sources={watched.sources} census={afterCensus} onSave={saveLoad} onClose={() => setLoadOpen(false)} />}
       {/* The version line: Running Pulse <APP_VERSION> · deployed: … · Search: … (+ Review changes when anything waits). */}
-      <div className="span-12"><VersionLine status={deployStatus} onReview={openReview} /></div>
+      <div className="span-12 row"><VersionLine status={deployStatus} onReview={openReview} />
+        {view === 'overview' && !rerun && (demo || !!newestDeployment) && <Button variant="secondary" size="sm" onClick={() => setRerunAsk(true)}>{RERUN_BUTTON}</Button>}
+      </div>
+      {rerunAsk && <Modal isOpen title={RERUN_TITLE} onClose={() => setRerunAsk(false)}
+        footer={<><Button variant="secondary" onClick={() => setRerunAsk(false)}>Cancel</Button>
+          <Button onClick={() => { setRerunAsk(false); setGuideOff(false); startRerun(); go('stream'); }}>{RERUN_START}</Button></>}>
+        <Text variant="body-md-normal">{RERUN_BODY}</Text>
+      </Modal>}
       {deployStatus?.mixed && <div className="span-12">
         <Alert appearance="danger" title="Two refresh periods are running">
           {`Two refresh periods are running (${deployStatus.mixed[0]} and ${deployStatus.mixed[1]}): Search runs both. Deploy to finish the switch.`}
@@ -927,7 +1007,7 @@ export function Setup() {
               sortDescriptor={{ column: 'group', direction: sortDir }} onSortChange={(d) => setSortDir(d.direction === 'descending' ? 'descending' : 'ascending')}
               columns={cols([
             { id: 'group', label: 'Group', allowsSorting: true, render: (_v: string, r: View) => (
-              <Text variant="body-sm-semibold">{r.id}</Text>) },
+              r.note ? <div className="row"><Text variant="body-sm-semibold">{r.id}</Text><Tag>{r.note}</Tag></div> : <Text variant="body-sm-semibold">{r.id}</Text>) },
             { id: 'workers', label: 'Workers' },
             { id: 'pulse', label: 'Pulse now', render: (_v: string, r: View) => (
               r.pulse === 'not installed' ? <Text>{r.pulse}</Text> : <Tag color={r.tone}>{r.pulse}</Tag>) },
@@ -961,13 +1041,15 @@ export function Setup() {
         <div className="span-12 stack">{guided ? null : deployBar('stream')}{guideNav}</div>
       </>}
 
-      {view === 'listen' && <SetupListen demo={demo} settings={settings} win={listenWin} onWin={setListenWin} readWin={readListenWin}
-        targets={targets.map((t) => ({ group: t.group, inputs: t.inputs }))}
+      {view === 'listen' && <SetupListen demo={demo} extraRules={extraRules} settings={settings} win={listenWin} onWin={setListenWin} readWin={readListenWin}
+        askExtend={params.get('ask') === 'extend'} onAsked={() => setParams((p) => { const n = new URLSearchParams(p); n.delete('ask'); return n; })}
+        targets={targets.map((t) => ({ group: t.group, inputs: t.inputs }))} rerun={rerun} deployed={deployedGroups}
         nav={(o) => <div className="span-12 stack">{guideNavFor(o)}</div>} />}
 
-      {view === 'keys' && <SetupKeys demo={demo} settings={settings} win={listenWin} onWin={setListenWin} readWin={readListenWin}
-        groups={measuredGroups.length ? measuredGroups : listenGroups(listenWin, targets.map((t) => t.group))} source={params.get('source') ?? undefined} picks={keyPicks} onPick={(source, rule) => setKeyPicks((p) => ({ ...p, [source]: rule }))}
-        onState={setKeysState} onDetails={setDetailSrc} nav={() => <div className="span-12 stack">{guided ? guideNav : (
+      {view === 'keys' && <SetupKeys demo={demo} writeRules={guided} extraRules={extraRules} onExtraRules={setExtraRules} settings={settings} win={keysWin} onWin={setListenWin} readWin={readKeysWin}
+        groups={measuredGroups.length ? measuredGroups : listenGroups(keysWin, targets.map((t) => t.group))} source={params.get('source') ?? undefined} picks={keyPicks} onPick={(source, rule) => setKeyPicks((p) => ({ ...p, [source]: rule }))}
+        onState={setKeysState} onDetails={setDetailSrc} rerun={!!rerun}
+        onListenMore={guided ? () => setParams((p) => { const n = new URLSearchParams(p); n.set('view', 'listen'); n.set('ask', 'extend'); return n; }) : undefined} nav={() => <div className="span-12 stack">{guided ? guideNav : (
           <Text variant="body-sm-normal" color="subtle">{`Measured on ${measuredGroups.join(', ')}. To change a source's key, open it in `}<Link className="lk" to="/sender-names">Sender names</Link>{' and choose the key there.'}</Text>)}</div>} />}
 
       {view === 'keys' && detailSrc && <SourceDrawer key={`${detailSrc.worker_group}/${detailSrc.input}`} source={detailSrc} dataset={settings.dataset} win={listenWin} onClose={() => setDetailSrc(null)} />}

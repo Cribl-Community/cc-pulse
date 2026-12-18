@@ -10,9 +10,9 @@ export const KV_PART_BYTES = 40000;
 export type KnownSource = { group: string; input: string; knownAtS: number; ackedAtS?: number; ackedBy?: string; deployedAtS?: number };
 export type KnownSources = { v: 1; seededAtS: number; items: KnownSource[] };
 export type KnownSenders = { v: 1; names: string[]; seededAtS: number; keySpec: string; off?: true };
-export type ConfiguredSource = { group: string; input: string; watched: boolean; pack?: string };
+export type ConfiguredSource = { group: string; input: string; watched: boolean; pack?: string; reason?: 'quickconnect' };
 export type NewItem =
-  | { kind: 'source'; group: string; input: string; lastSeenS: number; watched: boolean; senders: number; keySrc?: string }
+  | { kind: 'source'; group: string; input: string; lastSeenS: number; watched: boolean; senders: number; keySrc?: string; reason?: 'quickconnect' }
   | { kind: 'sender'; group: string; input: string; asset: string; lastSeenS: number; keySrc: string }
   | { kind: 'burst'; group: string; input: string; count: number; examples: string[] }
   | { kind: 'over-cap'; group: string; input: string };
@@ -103,7 +103,7 @@ export function findNew(
   }
   const sourceRows: Extract<NewItem, { kind: 'source' }>[] = [];
   const seen = new Set<string>();
-  const addSource = (group: string, input: string, cfgWatched: boolean) => {
+  const addSource = (group: string, input: string, cfgWatched: boolean, reason?: 'quickconnect') => {
     const key = sk(group, input);
     if (seen.has(key) || known.has(key)) return;
     seen.add(key);
@@ -114,6 +114,7 @@ export function findNew(
       lastSeenS: assets.reduce((m, a) => Math.max(m, a.last), 0),
       watched: assets.length > 0 || cfgWatched, senders: assets.length,
     };
+    if (reason && !row.watched) row.reason = reason;
     if (assets.length) {
       const counts = new Map<string, number>();
       for (const a of assets) counts.set(a.keySrc, (counts.get(a.keySrc) ?? 0) + 1);
@@ -121,7 +122,7 @@ export function findNew(
     }
     sourceRows.push(row);
   };
-  for (const c of configured) addSource(c.group, c.input, c.watched);
+  for (const c of configured) addSource(c.group, c.input, c.watched, c.reason);
   for (const s of bySrc.values()) addSource(s.group, s.input, true);
   sourceRows.sort((a, b) => Number(b.watched) - Number(a.watched) || b.senders - a.senders || cmp(a.group, b.group) || cmp(a.input, b.input));
 

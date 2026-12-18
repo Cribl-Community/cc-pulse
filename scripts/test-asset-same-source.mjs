@@ -66,7 +66,7 @@ globalThis.__pulse = {
   ],
   inventory, rawInventory: inventory, entities: [], activity: {},
   demo: false, clusters: {}, rules: [], setInventory: () => {},
-  loading: false, updatedAt: 1, ledger: undefined, win: { from: 1, to: 2 }, truncated: undefined,
+  loading: false, updatedAt: new Date(1), ledger: undefined, win: { from: 1, to: 2 }, truncated: undefined,
   settings: { learning: { K: 3, MIN_GAP: 300, MAX_GAP: 14400, LEARN_MIN: 10, LOOKBACK: '-24h' }, rollup: 'off', refresh: 'manual' },
   applyOverride: () => {},
 };

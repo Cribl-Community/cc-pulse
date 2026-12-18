@@ -16,7 +16,9 @@ try {
   const P = await import(join(dir, 'kp.mjs'));
   const SD = await import(join(dir, 'sd.mjs'));
 
-  const { rows, totals } = D.probeResult();
+  const all = D.probeResult();
+  const six0 = (r) => !r.input.includes('pantraffic'); // F4 adds a seventh, no-recommendation source
+  const rows = all.rows.filter(six0), totals = all.totals.filter(six0);
   const fx = JSON.parse(readFileSync(join(root, 'scripts/fixtures/080/probe-pack-sources.json'), 'utf8'));
   const six = (r) => !r.input.includes('in_syslog_new');
   ok(totals.length === 6 && rows.every((r) => fx.rows.some((f) => f.input === r.input && f.rule === r.rule && f.senders === r.senders && f.events === r.events)), 'demo rows agree with probe-pack-sources.json');

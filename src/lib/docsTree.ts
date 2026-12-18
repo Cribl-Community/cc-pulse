@@ -21,6 +21,7 @@ export const DOCS_TREE: DocGroup[] = [
       { slug: 'screens', title: 'The screens', file: 'screens.md' },
       { slug: 'policies', title: 'Policies', file: 'policies.md' },
       { slug: 'thresholds', title: 'Thresholds', file: 'thresholds.md' },
+      { slug: 'retire-a-sender', title: 'Retire a sender', file: 'retire-a-sender.md' },
       { slug: 'ask-pulse', title: 'Ask Pulse', file: 'ask-pulse.md' },
     ],
   },
@@ -52,6 +53,7 @@ export const DOCS_TREE: DocGroup[] = [
       { slug: 'upgrading', title: 'Upgrading', file: 'upgrading.md' },
       { slug: 'permissions', title: 'Permissions', file: 'permissions.md' },
       { slug: 'data-storage', title: 'Data and storage', file: 'data-storage.md' },
+      { slug: 'remove-pulse', title: 'Removing Pulse', file: 'remove-pulse.md' },
     ],
   },
   {

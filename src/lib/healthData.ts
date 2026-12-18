@@ -1,6 +1,6 @@
 // Spec 044 §4: the fetch side of the health check. Builds a HealthInput from GET requests only.
 // A 403 becomes { forbidden: <path> } and any other failure { error }; nothing here throws.
-import { api, items, ApiError } from './api';
+import { api, items, ApiError, type Input } from './api';
 import type { SearchLoad } from './cadence';
 import type { HealthInput, Slot } from './health';
 import { APP_VERSION } from './appVersion';
@@ -26,6 +26,21 @@ export function jobError(j: Record<string, unknown>): string | undefined {
   const err = [j.error, j.errorMessage, stats.error, j.statusMessage].find((x) => typeof x === 'string' && x);
   return typeof err === 'string' ? err : undefined;
 }
+/** Spec 086 review fix: only the fields the QuickConnect check reads. A source config holds auth blocks, TLS settings,
+ *  brokers and buckets, and HealthInput goes into the diagnostics bundle (health.json) as it is. */
+export function inputForHealth(i: Record<string, unknown>): Input {
+  const out: Input = { id: String(i.id ?? ''), type: String(i.type ?? '') };
+  if (i.disabled === true) out.disabled = true;
+  if (typeof i.sendToRoutes === 'boolean') out.sendToRoutes = i.sendToRoutes;
+  if (Array.isArray(i.connections)) {
+    out.connections = i.connections.map((c) => {
+      const x = (c && typeof c === 'object' ? c : {}) as Record<string, unknown>;
+      return { ...(typeof x.output === 'string' ? { output: x.output } : {}), ...(typeof x.pipeline === 'string' ? { pipeline: x.pipeline } : {}) };
+    });
+  }
+  return out;
+}
+
 /** A GET reader: `api` by default; the diagnostics bundle (spec 061) passes a memoized one so shared reads go out once. */
 export type Get = <T = unknown>(path: string) => Promise<T>;
 
@@ -167,7 +182,9 @@ export function healthSnapshot(a: SnapshotSource): HealthInput['snapshot'] {
 export async function loadHealthInput(a: HealthLoaderArgs, get: Get = api): Promise<HealthInput> {
   // Routes and destinations are read for watched (deployed) groups only; healthChecks answers the rest itself.
   const ids = a.groups.filter((g) => g.deployed).map((g) => g.id);
-  const [routeSlots, destSlots, datasets, rawSaved, jobs, rawTargets, searchDeploy, rawNotes] = await Promise.all([
+  const [inputSlots, routeSlots, destSlots, datasets, rawSaved, jobs, rawTargets, searchDeploy, rawNotes] = await Promise.all([
+    // Spec 086: the same GET /m/<g>/system/inputs the diagnostics reader already makes (it is memoized there).
+    Promise.all(ids.map((g) => slot(`/m/${g}/system/inputs`, async () => items<Record<string, unknown>>(await get(`/m/${g}/system/inputs`)).map(inputForHealth)))),
     Promise.all(ids.map((g) => slot(`/m/${g}/routes/default`, async () =>
       (items<{ routes?: { id: string; disabled?: boolean; final?: boolean }[] }>(await get(`/m/${g}/routes/default`))[0]?.routes ?? [])))),
     Promise.all(ids.map((g) => slot(`/m/${g}/system/outputs/pulse_lake`, async () => {
@@ -204,11 +221,12 @@ export async function loadHealthInput(a: HealthLoaderArgs, get: Get = api): Prom
   }
   const routes: NonNullable<HealthInput['routes']> = {};
   const dests: NonNullable<HealthInput['dests']> = {};
-  ids.forEach((g, i) => { routes[g] = routeSlots[i]; dests[g] = destSlots[i]; });
+  const inputs: NonNullable<HealthInput['inputs']> = {};
+  ids.forEach((g, i) => { routes[g] = routeSlots[i]; dests[g] = destSlots[i]; inputs[g] = inputSlots[i]; });
   return {
     nowMs: a.nowMs, groups: a.groups, bundledPackVersion: a.bundledPackVersion,
     packs: a.packs ? { data: a.packs } : undefined,
-    routes, dests, datasets, rollupMode: a.rollupMode, ...(a.rollupReadyAtMs !== undefined ? { rollupReadyAtMs: a.rollupReadyAtMs } : {}), snapshot: a.snapshot, load: a.load, ...(a.census ? { census: a.census, ...(a.censusAt !== undefined ? { censusAt: a.censusAt } : {}) } : {}), rollCall: a.rollCall,
+    routes, dests, inputs, datasets, rollupMode: a.rollupMode, ...(a.rollupReadyAtMs !== undefined ? { rollupReadyAtMs: a.rollupReadyAtMs } : {}), snapshot: a.snapshot, load: a.load, ...(a.census ? { census: a.census, ...(a.censusAt !== undefined ? { censusAt: a.censusAt } : {}) } : {}), rollCall: a.rollCall,
     saved, jobs, targets: a.targets, routeTargets: a.routeTargets, email: a.email, existingTargets: existing,
     ...(searchDeploy ? { searchDeploy: 'data' in searchDeploy ? { data: searchDeploy.data ? { app: searchDeploy.data.app, at: searchDeploy.data.at,
       // Spec 062 D4: a record written after a failed step says where it stopped.

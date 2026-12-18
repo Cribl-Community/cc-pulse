@@ -52,13 +52,16 @@ for (const [e, keys, want, wantSrc] of F) {
 const probe = (e, rules, extra = {}) => { const ev = { ...e }; new Function('__e', 'C', probeCode)(ev, { vars: { ...baseVars, PULSE_PROBE_RULES: rules, ...extra } }); return ev.__probe; };
 const RULES = [...id.AUTO, 'json:host', 'json:device.id', 'csv:2', 'kv:dev.name', 'source', 'none', 'regex:node=(\\S+)'];
 for (const [e] of F) {
-  const got = probe(e, RULES);
+  const got = probe(e, RULES).filter((x) => !x.t);
   const want = RULES.filter((r) => r !== 'none' && !r.startsWith('regex:')).map((r) => ({ r, v: id.applyRule(r, e) })).filter((x) => x.v);
   const dedup = (l) => JSON.stringify(l.map((x) => `${x.r}=${x.v}`));
   if (dedup(got) !== dedup(want)) { fail++; console.log('FAIL keyprobe', JSON.stringify(e).slice(0, 80), { got, want }); }
 }
 const smp = probe({ host: 'h1', _raw: 'x', __inputId: 'syslog:p.s', __srcPack: 'p', __srcIpPort: '10.0.0.1:514' }, ['host']);
-if (JSON.stringify(smp) !== JSON.stringify([{ r: 'host', v: 'h1' }, { r: '', v: '', s: 1, ip: '10.0.0.1' }])) { fail++; console.log('FAIL keyprobe sample', smp); }
+if (JSON.stringify(smp) !== JSON.stringify([{ r: 'host', v: 'h1' }, { r: '', v: '', t: 1 }, { r: '', v: '', s: 1, ip: '10.0.0.1' }])) { fail++; console.log('FAIL keyprobe sample', smp); }
+// Spec 090: every probed event carries one total marker, also when no rule names it.
+const none = probe({ _raw: 'no name here', __inputId: 'x:y' }, ['host']);
+if (JSON.stringify(none) !== JSON.stringify([{ r: '', v: '', t: 1 }])) { fail++; console.log('FAIL keyprobe total marker', none); }
 const low = probe({ host: 'WEB01.corp.local', __inputId: 'x:y' }, ['host'], { PULSE_ASSET_CASE: 'short' });
 if (low?.[0]?.v !== 'web01') { fail++; console.log('FAIL keyprobe short', low); }
 const short = pack({ host: 'WEB01.corp.local', __inputId: 'x:y' }, {}, { PULSE_ASSET_CASE: 'short' });

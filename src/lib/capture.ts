@@ -15,9 +15,12 @@ export function captureBody(input: string, opts?: CaptureOpts) {
   const maxEvents = opts?.maxEvents ?? 100;
   const pack = opts?.point?.pack;
   if (pack && !opts?.before) {
+    const level = (opts?.point?.level ?? 1) as 0 | 1 | 2 | 3;
+    /* From level 2 on, the capture also sees what the Pulse pack itself sends (its probe rows keep `__inputId`). */
+    const notPulse = level >= 2 ? " && !String(_metric).startsWith('pulse.')" : '';
     return {
-      filter: `__inputId === ${JSON.stringify(input)} && __srcPack === ${JSON.stringify(pack)}`,
-      level: (opts?.point?.level ?? 1) as 0 | 1 | 2 | 3,
+      filter: `__inputId === ${JSON.stringify(input)} && __srcPack === ${JSON.stringify(pack)}${notPulse}`,
+      level,
       duration,
       maxEvents,
     };

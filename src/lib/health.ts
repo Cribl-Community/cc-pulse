@@ -3,6 +3,8 @@ import { cadenceOf, recommendLoad, discoveryFromCensus, recommendRefresh, refres
 import { sourceIdentity } from './identity';
 import { utcMinute } from './rollup';
 import { CENSUS_TTL_S, type CensusRow } from './census';
+import type { Input } from './api';
+import { isQuickConnect } from './quickConnect';
 
 export type HealthStatus = 'ok' | 'warn' | 'fail' | 'unknown';
 export type HealthLane = 'stream' | 'lake' | 'search' | 'alerts' | 'identity';
@@ -22,6 +24,8 @@ export type HealthInput = {
   routes?: Record<string, Slot<{ id: string; disabled?: boolean; final?: boolean }[]>>;
   /** Per group: the pulse_lake destination, or null when missing. */
   dests?: Record<string, Slot<{ dataset?: string } | null>>;
+  /** Spec 086: per group, its inputs (GET /m/<g>/system/inputs), for stream.quickconnect. */
+  inputs?: Record<string, Slot<Input[]>>;
   datasets?: Slot<string[]>;
   rollupMode?: boolean;
   /** The snapshot Overview reads; missing = no snapshot yet. */
@@ -89,6 +93,18 @@ const min = (ms: number) => Math.round(ms / 60000);
 const DATASET = 'pulse_metrics';
 const ROLLUP = 'pulse_metrics_5m';
 
+/** Spec 086 D6: a group whose enabled sources use QuickConnect (they bypass Routes, so Pulse never sees them). Never fail. */
+export function quickConnectCheck(group: string, slot: Slot<Input[]> | undefined): HealthCheck {
+  const id = `stream.quickconnect.${group}`, t = `QuickConnect on ${group}`;
+  if (!slot) return unknown(id, 'stream', t, 'the inputs are not loaded.');
+  if (!('data' in slot)) return unknown(id, 'stream', t, why(slot));
+  const ids = slot.data.filter((i) => !i.disabled && isQuickConnect(i)).map((i) => `${i.type}:${i.id}`);
+  if (!ids.length) return mk(id, 'stream', t, 'ok', `No source on ${group} uses QuickConnect.`);
+  const list = ids.length > 3 ? `${ids.slice(0, 3).join(', ')} …and ${ids.length - 3} more.` : `${ids.join(', ')}.`;
+  const head = ids.length === 1 ? `1 source on ${group} uses QuickConnect and bypasses` : `${ids.length} sources on ${group} use QuickConnect and bypass`;
+  return mk(id, 'stream', t, 'warn', `${head} Routes: ${list}`, { label: 'Open sources', to: `/settings/setup?sourcesOf=${group}` });
+}
+
 export function healthChecks(input: HealthInput): HealthCheck[] {
   const out: HealthCheck[] = [];
   const groups = input.groups ?? [];
@@ -134,6 +150,8 @@ export function healthChecks(input: HealthInput): HealthCheck[] {
     else if (s.data.dataset !== DATASET) out.push(mk(id, 'stream', t, 'fail', `Destination pulse_lake points at ${s.data.dataset ?? 'no dataset'}, not ${DATASET}.`, { label: 'Deploy from Setup', to: SETUP }));
     else out.push(mk(id, 'stream', t, 'ok', `Destination pulse_lake writes to ${DATASET}.`));
   }
+
+  for (const g of groups) if (g.deployed) out.push(quickConnectCheck(g.id, input.inputs?.[g.id]));
 
   // ---- lake
   {

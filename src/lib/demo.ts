@@ -6,6 +6,7 @@ import type { ClassRule, Clusters, Inventory } from './inventory';
 import type { Window } from './maintenance';
 import type { Win } from './timescope';
 import { DEFAULT_SETTINGS, type AppSettings } from './settings';
+import type { NameRow } from './keyProbe';
 import { cadenceOf, type SearchLoad } from './cadence';
 import type { GuidanceInput, NudgeId } from './guidance';
 import type { HealthInput } from './health';
@@ -300,6 +301,10 @@ export const keys = (): Record<string, Record<string, string>> => ({ 'prod-eu': 
 export type FleetSource = {
   id: string; type: string; evs: number; picked: boolean; isNew?: boolean; pack?: string; staysInPack?: boolean;
   reach?: 'yes' | 'maybe' | 'no'; locked?: boolean; versionBlock?: boolean; routeId?: string;
+  /** Spec 086: a QuickConnect source (bypasses Routes); the Destinations it sends to. Always locked. */
+  quickConnect?: string[];
+  /** Spec 086 D5: chosen before, now QuickConnect. Stays ticked until the user unticks it. */
+  wasWatched?: boolean;
 };
 export type FleetGroup = {
   id: string; workers: number; pulse?: string; mode: 'all' | 'selected'; selected: boolean;
@@ -313,6 +318,17 @@ export type FleetData = { groups: FleetGroup[]; search: FleetSearch };
 const fsrc = (id: string, type: string, evs: number, picked: boolean, isNew?: boolean): FleetSource =>
   ({ id, type, evs, picked, ...(isNew ? { isNew: true } : {}) });
 
+/**
+ * Spec 086 D9: the demo's one QuickConnect source, on prod-us. It sends straight to s3_archive and bypasses Routes,
+ * so the Setup lock, the every-except text, the health warn and the new-source text all show in demo mode.
+ */
+export const DEMO_QC_GROUP = 'prod-us';
+export const DEMO_QC_INPUT = { id: 'qc_webhooks', type: 'http', sendToRoutes: false, connections: [{ output: 's3_archive' }] };
+const qcFleetSource = (): FleetSource => ({
+  id: DEMO_QC_INPUT.id, type: DEMO_QC_INPUT.type, evs: 800, picked: false, locked: true,
+  quickConnect: DEMO_QC_INPUT.connections.map((c) => c.output),
+});
+
 export function setupFleet(): FleetData {
   return {
     groups: [
@@ -320,10 +336,10 @@ export function setupFleet(): FleetData {
         sources: [fsrc('in_syslog', 'syslog', 4200, true), fsrc('in_splunk_hec', 'splunk_hec', 1800, true), fsrc('in_kafka_app', 'kafka', 9000, true, true), fsrc('in_s3_cloudtrail', 's3', 300, false)],
         packSources: [{ id: 'in_pan_syslog', type: 'syslog', evs: 2500, picked: false, pack: 'cc-paloalto', staysInPack: true, locked: true }] },
       { id: 'prod-us', workers: 8, mode: 'all', selected: true,
-        sources: [fsrc('in_syslog_us', 'syslog', 3100, true), fsrc('in_hec_us', 'splunk_hec', 2200, true), fsrc('in_kafka_us', 'kafka', 5400, true), fsrc('in_s3_us', 's3', 450, true)], packSources: [] },
+        sources: [fsrc('in_syslog_us', 'syslog', 3100, true), fsrc('in_hec_us', 'splunk_hec', 2200, true), fsrc('in_kafka_us', 'kafka', 5400, true), fsrc('in_s3_us', 's3', 450, true), qcFleetSource()], packSources: [] },
       { id: 'edge-paris', workers: 2, mode: 'selected', selected: true,
         sources: [fsrc('in_iot', 'http', 600, true), fsrc('in_syslog_edge', 'syslog', 900, false), fsrc('in_windows_events', 'wef', 350, false)], packSources: [] },
-      { id: '04-2025', workers: 2, pulse: '1.5.0', mode: 'all', selected: false,
+      { id: '04-2025', workers: 2, pulse: '1.6.0', mode: 'all', selected: false,
         sources: [fsrc('in_syslog_0425', 'syslog', 700, true)], packSources: [] },
       { id: 'lab', workers: 0, mode: 'all', selected: false, sources: [], packSources: [] },
     ],
@@ -333,12 +349,12 @@ export function setupFleet(): FleetData {
 
 /* ---------- Health check and Next steps (spec 044 T6) ---------- */
 /** The pack version bundled in the demo app: prod-eu still runs 1.2.0, so its pack row warns. */
-export const DEMO_BUNDLED_PACK = '1.5.0';
+export const DEMO_BUNDLED_PACK = '1.6.0';
 
 /**
  * The health check's input for the five demo groups, built locally (no request). It yields every status:
  * ok (edge-paris, the Lake, the saved searches), warn (prod-eu's old pack, 04-2025's route not first,
- * in-product alerts only), fail (prod-us has a deployment record but no pack, route or destination;
+ * in-product alerts only, prod-us's QuickConnect source http:qc_webhooks), fail (prod-us has a deployment record but no pack, route or destination;
  * the iot and Mist sources have unreliable names) and unknown (lab is deployed, but its routes and destination
  * answer 403; an undeployed group would not be checked for routes or destinations at all).
  */
@@ -363,6 +379,9 @@ export function demoHealthInput(nowMs: number): HealthInput {
     dests: {
       'prod-eu': { data: { dataset: 'pulse_metrics' } }, 'prod-us': { data: null }, 'edge-paris': { data: { dataset: 'pulse_metrics' } },
       '04-2025': { data: { dataset: 'pulse_metrics' } }, lab: forbidden('/m/lab/system/outputs/pulse_lake'),
+    },
+    inputs: {
+      'prod-eu': { data: [] }, 'prod-us': { data: [DEMO_QC_INPUT] }, 'edge-paris': { data: [] }, '04-2025': { data: [] }, lab: forbidden('/m/lab/system/inputs'),
     },
     datasets: { data: ['pulse_metrics', 'pulse_metrics_5m'] },
     rollupMode: false,
@@ -422,11 +441,26 @@ const PROBE_TOTALS: [string, number][] = [
   [P('checkpoint-firewall.src-checkpoint-firewall-syslog-on-prem'), 110500], [P('thales-ciphertrust-kms.src-thales-ciphertrust-kms-syslog'), 1550], [P('skyhigh-proxy.src-skyhigh-proxy-syslog'), 64000],
 ];
 
-/** The probe rows and heartbeat totals of the six customer sources on wg-prod (what listenQuery returns, once split). */
-export function probeResult(): { rows: Record<string, unknown>[]; totals: Record<string, unknown>[] } {
+/** A seventh source with no recommendation: the syslog header names 82 % of events, all as one name. */
+const PANTRAFFIC = 'syslog:in_pantraffic';
+const DEMO_NAMES: [string, string, string, number][] = [
+  [SCALANCE, 'json:host', 'sw-scalance-1', 60000], [SCALANCE, 'json:host', 'sw-scalance-2', 52000], [SCALANCE, 'json:host', 'sw-scalance-3', 48000],
+  [SCALANCE, 'json:host', 'sw-scalance-4', 30000], [SCALANCE, 'json:host', 'sw-scalance-5', 16000], [SCALANCE, 'json:host', 'sw-scalance-6', 0],
+  [P('forescout-nac.src-forescout-nac-syslog'), 'json:host', 'nac-01', 20000], [P('forescout-nac.src-forescout-nac-syslog'), 'json:host', 'nac-02', 16000],
+  [P('forescout-nac.src-forescout-nac-syslog'), 'json:host', 'nac-03', 12000],
+  [PANTRAFFIC, 'syslog', 'pan-fw-01', 82000],
+];
+
+/** The probe rows, heartbeat totals and names of the demo sources on wg-prod (what listenQuery returns, once split). */
+export function probeResult(): { rows: Record<string, unknown>[]; totals: Record<string, unknown>[]; keyTotals: { worker_group: string; input: string; events: number; slots: number }[]; names: NameRow[] } {
   return {
-    rows: PROBE.map(([input, rule, senders, events, sender_slots, port_values, ip_values]) => ({ worker_group: 'wg-prod', input, rule, senders, events, sender_slots, port_values, ip_values })),
-    totals: PROBE_TOTALS.map(([input, events]) => ({ worker_group: 'wg-prod', input, events, slots: 5, asset_src: 'ip' })),
+    keyTotals: [...PROBE_TOTALS.map(([input, events]) => ({ worker_group: 'wg-prod', input, events, slots: 5 })),
+      { worker_group: 'wg-prod', input: PANTRAFFIC, events: 100000, slots: 5 }],
+    rows: [...PROBE.map(([input, rule, senders, events, sender_slots, port_values, ip_values]) => ({ worker_group: 'wg-prod', input, rule, senders, events, sender_slots, port_values, ip_values })),
+      { worker_group: 'wg-prod', input: PANTRAFFIC, rule: 'syslog', senders: 1, events: 82000, sender_slots: 5, port_values: 0, ip_values: 0 }],
+    totals: [...PROBE_TOTALS.map(([input, events]) => ({ worker_group: 'wg-prod', input, events, slots: 5, asset_src: 'ip' })),
+      { worker_group: 'wg-prod', input: PANTRAFFIC, events: 100000, slots: 5, asset_src: 'ip' }],
+    names: DEMO_NAMES.filter((n) => n[3] > 0).map(([input, rule, key_value, events]) => ({ worker_group: 'wg-prod', input, rule, key_value, events })),
   };
 }
 
@@ -474,6 +508,13 @@ export function probeSamples(input: string): Row[] {
 
 /** Captured events for the Drawer. Scalance's pack renames host to hostname: the after capture has no host, the before one does. */
 export function demoCapture(input: string, opts?: { before?: boolean; point?: { pack?: string } }): Record<string, unknown>[] {
+  if (input === PANTRAFFIC) {
+    return Array.from({ length: 8 }, (_, i) => {
+      const _raw = i < 5 ? `<14>Dec 17 10:0${i}:00 pan-fw-01 1,2026/12/17 10:0${i}:00,TRAFFIC,end,allow`
+        : `1,2026/12/17 10:0${i}:00,TRAFFIC,end,allow,10.1.${i}.4`;
+      return { _raw, __srcIpPort: `10.30.0.${10 + i}:514` };
+    });
+  }
   if (input !== SCALANCE) return [];
   return Array.from({ length: 8 }, (_, i) => {
     const name = `sw-scalance-${i % 4 + 1}`;

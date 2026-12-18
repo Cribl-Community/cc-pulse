@@ -47,7 +47,8 @@ t('fanout per worker group: wg-prod = DEMO_WORKERS', Object.keys(f).length === 1
 
 // The Listen result the demo Setup shows (SetupListen / SetupKeys read probeResult), with the recommended keys.
 const pr = D.probeResult();
-const sources = B.sourceKeys(pr.rows, pr.totals, {});
+const six0 = (r) => !r.input.includes('pantraffic'); // the seventh demo source (F4) is not one of the six
+const sources = B.sourceKeys(pr.rows.filter(six0), pr.totals.filter(six0), {});
 t('six demo sources from the Listen result', sources.length === 6);
 const choice = B.chosenKeys(sources, {});
 const d = C.discoveryFromListen(sources, choice, B.bySource(census.rows), census.rows);

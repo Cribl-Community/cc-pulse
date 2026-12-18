@@ -31,9 +31,11 @@ export function packOfInput(input: string): string | undefined {
 }
 
 /** Spec 080 D13: where Pulse sees a source's events. A pack source is captured after its pack. */
-export function capturePointOf(input: string): { pack?: string } {
+/* Level 2 (before post-processing): spec 080 T0-2 on 4.x found that a level-1 capture filtered on `__srcPack`
+ * returns nothing, while level 2 returns the events that left the pack. */
+export function capturePointOf(input: string): { pack?: string; level?: 2 } {
   const pack = packOfInput(input);
-  return pack ? { pack } : {};
+  return pack ? { pack, level: 2 } : {};
 }
 
 /* A filter is evaluated for this source with three values: true (the route takes it),

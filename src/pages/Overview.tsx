@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { Alert, Button, CustomTooltipTrigger, EmptyState, Modal, Skeleton, Tag, Text, Toast, Tooltip } from '@capra/core';
+import { RetireModal } from '../components/RetireModal';
+import { Alert, Button, Checkbox,CustomTooltipTrigger, EmptyState, Modal, Skeleton, Tag, Text, Toast, Tooltip } from '@capra/core';
 import { RestartBanner } from '../components/RestartBanner';
 import { NewSince } from '../components/NewSince';
 import { newCount, useNoveltyCtx } from '../noveltyContext';
@@ -101,7 +102,10 @@ export function Overview() {
   const [nowS, setNowS] = useState(() => Date.now() / 1000);
   useEffect(() => { const t = setInterval(() => setNowS(Date.now() / 1000), 30000); return () => clearInterval(t); }, []);
   // Spec 084 D11b: known senders (_seen) missing from the snapshot, counted and listed as "not seen since …".
-  const notSeen = useNotSeen(nowS).rows;
+  const { rows: notSeen, reload: reloadNotSeen } = useNotSeen(nowS);
+  const [pick, setPick] = useState<string[]>([]);
+  const [retireOpen, setRetireOpen] = useState(false);
+  const ticked = notSeen.filter((r) => pick.includes(r.key));
 
   // Spec 025: where the asset state comes from, next to "Updated". A reason tooltip explains a live fallback.
   // T2: a rejected snapshot keeps the last rows for this dataset, labelled as such with their age, never as Live.
@@ -307,9 +311,10 @@ export function Overview() {
       </Section>
 
       {notSeen.length > 0 && <Section span={12} title={`Not seen (${notSeen.length})`} description="known senders from the last 30 days that are not in the latest snapshot"
-        action={<Link className="lk" to="/senders">Senders</Link>}>
+        action={<div className="row"><Button size="sm" variant="secondary" disabled={!ticked.length} onClick={() => setRetireOpen(true)}>Retire…</Button><Link className="lk" to="/senders">Senders</Link></div>}>
         <div className="attn-list">{notSeen.slice(0, 12).map((r) => (
           <div key={r.key} className="attn-row">
+            <Checkbox checked={pick.includes(r.key)} aria-label={`Select ${r.asset}`} onChange={() => setPick((p) => (p.includes(r.key) ? p.filter((k) => k !== r.key) : [...p, r.key]))} />
             <div className="attn-main">
               <div className="attn-title"><SenderLink asset={r.asset} inv={inventory} to={assetPath({ asset: r.asset, input: r.input, group: r.worker_group })} className="lk" /></div>
               <Text variant="body-xs-normal" color="subtle">{srcName(r.input)} on {r.worker_group}, {notSeenLabel(r.last_seen, nowS, scope.tz)}</Text>
@@ -317,6 +322,9 @@ export function Overview() {
           </div>))}
           {notSeen.length > 12 && <Link className="lk" to="/senders">{notSeen.length - 12} more in Senders</Link>}</div>
       </Section>}
+
+      <RetireModal isOpen={retireOpen} senders={ticked.map((r) => ({ input: r.input, asset: r.asset, last_seen: r.last_seen }))} names={ticked.map((r) => senderPlain(r.asset, inventory))}
+        onClose={() => setRetireOpen(false)} onDone={(ok) => { if (ok) { setPick([]); reloadNotSeen(); setMsg('Retired.'); } }} />
 
       <Modal isOpen={!!ack} title={ack ? `Acknowledge ${senderPlain(ack.asset, inventory)}?` : 'Acknowledge?'} confirmButtonText="Acknowledge" onConfirm={() => void doAck()} onClose={() => setAck(undefined)}>
         <Text>No more alerts for this silence. The acknowledgement ends on its own when {ack ? senderPlain(ack.asset, inventory) : ''} sends again, or after a day, so the next silence alerts normally. Pulse updates the lookup pulse_overrides.csv.</Text>

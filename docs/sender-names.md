@@ -92,7 +92,9 @@ When you change the key of a Cribl source, its senders get new names. The source
 
 **Count now** counts the senders of the changed key on demand. It is read-only: it shows a summary sentence and changes nothing in the app or in Search.
 
-**Retire old names** mutes the old sender names of the changed key, so they stop showing as missing. A muted name comes back into the list only when it leaves the 24 h window. Pulse asks you to confirm first, because this rewrites the Search lookup `pulse_overrides.csv`, and each muted name gets a note that says why. Clearing a tick in the list only leaves that name out of the mute: it does not unmute a name that is already muted. To unmute a name early, for example when you revert the key and the old name sends again, open its sender page and choose **Unmute**.
+**Retire old names** retires the old sender names of the changed key. They leave at once, on every refresh period: a retired name is not counted, not listed and never alerted. Pulse asks you to confirm first, because this rewrites the Search lookup `pulse_overrides.csv`, and each retired name gets a note that says why. Clearing a tick in the list only leaves that name out of the retire. If an old name sends again, for example when you revert the key, it comes back as new on its own: there is nothing to undo. See [Retire a sender](retire-a-sender.md).
+
+Earlier versions of Pulse muted the old names instead. Such a mute stays until it ends, and clearing a tick does not unmute a name that is already muted. To unmute one early, open its sender page and choose **Unmute**.
 
 ## During a gap
 

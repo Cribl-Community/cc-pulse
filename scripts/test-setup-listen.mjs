@@ -59,7 +59,7 @@ const split = P.splitListenRows([
 ok(split.rows.length === 1 && split.rows[0].senders === 3 && split.totals.length === 1 && split.totals[0].slots === 2, 'splitListenRows: probe rows and totals, numbers parsed');
 
 /* ── AC4: Next gated by listenReady ── */
-ok(/listenReady\(win\.startS, nowS, totals\)/.test(listenSrc) && /nav\(\{ nextDisabled: !demo && !ready \}\)/.test(listenSrc), 'Next is disabled until listenReady(startS, now, totals)');
+ok(/listenReady\(win\.startS, nowS, totals, keyTotals\)/.test(listenSrc) && /nav\(\{ nextDisabled: !demo && !ready \}\)/.test(listenSrc), 'Next is disabled until listenReady(startS, now, totals)');
 
 /* ── AC5: Listen 10 min more is confirmed; AC6 the window comes from KV setup/listen ── */
 ok(/extendPlan\(groups/.test(listenSrc) && /onClick=\{\(\) => setAsk\('extend'\)\}/.test(listenSrc) && /onConfirm=\{\(\) => \{ void run\('extend'\); \}\}/.test(listenSrc), 'Listen 10 min more only opens a confirmation; the confirm runs extendPlan');
@@ -79,7 +79,7 @@ ok(L.canStart(null, 0) && !L.canStart({ startS: 0, endS: 300 }, 299) && L.canSta
   'Start listening with no window, and again once the window has ended');
 ok(L.startMode(null, ['a']) === 'listen' && L.startMode({ startS: 0, endS: 300 }, ['a']) === 'listen' && L.startMode({ startS: 0, endS: 300, groups: ['a'] }, []) === 'measure',
   'a new window: the Listen plan on ticked groups, else the probe variables again on the window\'s groups');
-ok(/canStart\(win, nowS\) && !plan/.test(listenSrc) && /canExtend\(win, nowS\)/.test(listenSrc) && /measurePlan\(startGroups, \{ nowS: startS \}\)/.test(listenSrc)
+ok(/canStart\(win, nowS\) && !plan/.test(listenSrc) && /canExtend\(win, nowS\)/.test(listenSrc) && /measurePlan\(startGroups, \{ nowS: startS[,} ]/.test(listenSrc)
   && /newListenWindow\(startS, startGroups\)/.test(listenSrc), 'SetupListen offers Start listening on an ended window and hides Listen 10 min more');
 
 /* ── Browser pass over the real Setup ── */

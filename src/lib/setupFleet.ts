@@ -6,6 +6,7 @@ import { setupFleet, type FleetData, type FleetGroup, type FleetSearch, type Fle
 import { hostMode, hostOrigin } from './host';
 import { listTargets } from './channelsApi';
 import { loadSettings } from './settings';
+import { markQuickConnect } from './quickConnect';
 
 export type { FleetData, FleetGroup, FleetSearch, FleetSource };
 
@@ -17,7 +18,7 @@ async function readGroup(g: { id: string; workerCount?: number }): Promise<Fleet
   ]);
   const record = new Set(prev?.inputs ?? []);
   const mode = prev ? (prev.inputs.length ? 'selected' : 'all') : 'all';
-  const sources: FleetSource[] = inputs.map((i) => ({ id: i.id, type: i.type, evs: 0, picked: record.has(`${i.type}:${i.id}`) }));
+  const sources: FleetSource[] = markQuickConnect(inputs.map((i) => ({ id: i.id, type: i.type, evs: 0, picked: record.has(`${i.type}:${i.id}`) })), inputs);
   // Pack sources are not read here (031: pack inputs are read only when a group's sources are opened).
   return { id: g.id, workers: g.workerCount ?? 0, pulse: packs.find((p) => p.id === PACK_ID)?.version, mode, selected: false, sources, packSources: [] };
 }

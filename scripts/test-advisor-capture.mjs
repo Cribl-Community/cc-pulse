@@ -8,7 +8,9 @@ import assert from 'node:assert/strict';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const idp = readFileSync(join(root, 'src/pages/Identity.tsx'), 'utf8');
 const start = idp.indexOf('function KeyAdvisor');
-const adv = idp.slice(start, idp.indexOf('\nfunction ', start + 10));
+// Spec 090 B1: the rule-building half of the Advisor lives in KeyRuleEditor.tsx, rendered inside KeyAdvisor.
+const edp = readFileSync(join(root, 'src/components/KeyRuleEditor.tsx'), 'utf8');
+const adv = idp.slice(start, idp.indexOf('\nfunction ', start + 10)) + edp.slice(edp.indexOf('export function KeyRuleEditor'));
 assert.ok(start >= 0 && adv.length > 0, 'KeyAdvisor slice found');
 
 for (const s of ['captureEvents(', 'samplesQuery(', 'Capture again', 'Capture 25 s', 'Listening to', 'node-refused', 'not stored', 'Which rule finds', 'rulesFor(']) {

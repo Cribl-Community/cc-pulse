@@ -31,13 +31,13 @@ try {
   const s1 = P.sendersAfter([a, b], K.chosenKeys([a, b], {}));
   const s2 = P.sendersAfter([a, b], K.chosenKeys([a, b], { 'g/syslog:a': 'ip' }));
   ok(s1.before === 60 && s1.after === 30 && s2.after === 60, 'sendersAfter follows the selection');
-  ok(K.keysSummary(7133, 2233) === "Senders after your choice: about 2,233 (today's keys: 7,133)", 'summary wording');
-  ok(K.LISTEN_LONGER === 'Listen longer for a steadier verdict' && K.STEADY_SLOTS === 10 && K.NOT_SEEN === 'not in the events Pulse sees', 'wording and the 10-slot threshold');
+  ok(K.keysSummary(7133, 2233, 7) === "2,233 senders across 7 sources after your choice (today's keys: 7,133)", 'summary wording');
+  ok(K.STEADY_SLOTS === 10, 'the 10-slot threshold');
 
   const ui = src('src/components/SetupKeys.tsx');
-  ok(/matched === 0/.test(ui) && /<Collapse title=\{`\$\{folded\.length\} \$\{NOT_SEEN\}`\}/.test(ui), 'matched=0 rules are folded under NOT_SEEN');
-  ok(/s\.slots < STEADY_SLOTS/.test(ui) && /title=\{LISTEN_LONGER\}/.test(ui), 'Listen longer shows while slots < 10');
-  ok(/\/sender-names\?source=/.test(ui) && /Key Advisor/.test(ui), 'no recommendation: the why links to the Key Advisor on that source');
+  ok(/nothingLine\(/.test(ui) && /found no name in this source/.test(ui), 'keys that found nothing go on the nothing line');
+  ok(/s\.slots < STEADY_SLOTS/.test(ui) && /Listen (10|\$\{PROBE_EXTEND_MIN\}) min more/.test(ui) && /onListenMore/.test(ui) && /Heard for /.test(ui), 'a source heard under 10 slots has its own warning');
+  ok(/Write a rule for this source/.test(ui) && /<SetupKeyDrawer/.test(ui), 'a source offers writing a rule in the drawer (spec 090)');
   ok(/>Details<\/Button>/.test(ui) && />Refresh<\/Button>/.test(ui) && /listenQuery\(settings\.dataset/.test(ui), 'Details button per row and the same Refresh as Listen');
   ok(!/method:\s*'(POST|PUT|PATCH|DELETE)'/.test(ui) && !/kvPut|setPackVar/.test(ui), 'the step makes no non-GET call');
 

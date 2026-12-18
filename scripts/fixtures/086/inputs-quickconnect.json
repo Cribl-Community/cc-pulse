@@ -1,0 +1,84 @@
+{
+  "note": "Spec 086 public test fixture (synthetic, shaped on the T0-1 org read): QuickConnect is sendToRoutes === false; a Routes source may have no sendToRoutes field or a stale connection (splunk:in_splunk_tcp -> fallback). The full org read stays private in specs/086-quickconnect-warning/fixtures.",
+  "groups": {
+    "default": [
+      {
+        "id": "CriblMetrics",
+        "type": "criblmetrics",
+        "disabled": false,
+        "sendToRoutes": true
+      },
+      {
+        "id": "CriblLogs",
+        "type": "cribl",
+        "disabled": false,
+        "sendToRoutes": true
+      },
+      {
+        "id": "http",
+        "type": "http",
+        "disabled": true,
+        "sendToRoutes": true
+      },
+      {
+        "id": "in_splunk_tcp",
+        "type": "splunk",
+        "disabled": false,
+        "sendToRoutes": true,
+        "connections": [
+          {
+            "output": "fallback"
+          }
+        ]
+      },
+      {
+        "id": "in_syslog",
+        "type": "syslog",
+        "disabled": true,
+        "sendToRoutes": true
+      },
+      {
+        "id": "in_tcp",
+        "type": "tcp",
+        "disabled": false,
+        "sendToRoutes": true
+      },
+      {
+        "id": "in_no_field",
+        "type": "tcpjson",
+        "disabled": false
+      },
+      {
+        "id": "in_splunk_hec",
+        "type": "splunk_hec",
+        "disabled": false,
+        "sendToRoutes": true
+      },
+      {
+        "id": "firewall_syslog",
+        "type": "syslog",
+        "disabled": false,
+        "sendToRoutes": false,
+        "connections": [
+          {
+            "output": "firewall_logs"
+          }
+        ]
+      },
+      {
+        "id": "in_qc_disabled_1",
+        "type": "datagen",
+        "disabled": true,
+        "sendToRoutes": false,
+        "connections": []
+      },
+      {
+        "id": "in_qc_disabled_2",
+        "type": "datagen",
+        "disabled": true,
+        "sendToRoutes": false,
+        "connections": []
+      }
+    ]
+  }
+}

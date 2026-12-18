@@ -53,8 +53,8 @@ try {
 
   // oldNameOverrides
   const ov = C.oldNameOverrides([{ asset: 'hostmiss', key_src: 'field:lab', last_seen: change.atS + 12, ticked: true }], change, 86400);
-  assert.deepEqual(ov, [{ input: change.input, asset: 'hostmiss', action: 'mute', max_gap_s: 0,
-    until: new Date((change.atS + 12 + 86400 + 3600) * 1000).toISOString(), note: 'Old name: sender key for http:in_http_hostmiss changed to host.' }]);
+  assert.deepEqual(ov, [{ input: change.input, asset: 'hostmiss', action: 'retire', max_gap_s: 0,
+    ack_seen: change.atS + 12, note: 'Old name: sender key for http:in_http_hostmiss changed to host.' }]);
 
   // keyCountQuery
   const kq = K.keyCountQuery(S.normalizeSettings({}), '04-2025', 'http:in_http_hostmiss:cribl', 1796378820);

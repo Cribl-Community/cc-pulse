@@ -16,10 +16,11 @@ import { loadWindows, type Window } from './lib/maintenance';
 import { applyClusters, toEntity, type Entity } from './lib/model';
 import { fleetAvailability, incidentsOf, toLedger, type Incident, type Ledger } from './lib/history';
 import { binSeries, runHistoryParts } from './lib/series';
-import { newestDeployment as newestOf, setupState, type DeploymentRecord, type SetupState } from './lib/setup';
+import { GUIDE_KEY, newestDeployment as newestOf, parseGuideRun, setupState, type GuideRun, type DeploymentRecord, type SetupState } from './lib/setup';
 import { DEFAULT_AI, DEFAULT_SETTINGS, effectiveRollup, loadAi, loadSettings, type AiSettings, type AppSettings } from './lib/settings';
 import { histDue, historyShouldRun, onVisible, tickDecision } from './lib/refresh';
 import { cadenceOf } from './lib/cadence';
+import { clearConfigCache } from './lib/configSources';
 type HistKind = 'activity' | 'heartbeat' | 'gaps';
 
 /** How often the refresh timer checks whether a cycle is due, and the activity / heartbeat job timeout (2 min). */
@@ -75,6 +76,8 @@ type Ctx = {
   setup: SetupState; newestDeployment: DeploymentRecord | null; reloadSetup: () => Promise<void>;
   /** Spec 043: the deployments/<group> records (undefined until read, or when the list failed). */
   deployments?: DeploymentRecord[];
+  /** Spec 089: the re-run of the setup guide (null when none), whether it was read, and the two ways to change it. */
+  run: GuideRun | null; runLoaded: boolean; startRerun: () => void; endRerun: () => void;
 };
 const PulseCtx = createContext<Ctx | null>(null);
 export const usePulse = () => useContext(PulseCtx)!;
@@ -347,11 +350,28 @@ export function PulseProvider({ children }: { children: ReactNode }) {
     finally { liveBusy.current--; lastRefresh.current = Date.now(); setLoading(false); } // a failed cycle also waits a full interval
   }, [DEMO]);
   const [deployments, setDeployments] = useState<DeploymentRecord[]>();
+  // Spec 089: a re-run of the setup guide (app KV setup/guide). Demo keeps it in memory only and never writes.
+  const [guideRun, setGuideRun] = useState<GuideRun | null>(null);
+  const [guideLoaded, setGuideLoaded] = useState(DEMO);
+  const startRerun = useCallback(() => {
+    const startedAt = Date.now();
+    setGuideRun({ rerun: true, startedAt });
+    if (!DEMO) void kvPut(GUIDE_KEY, { rerun: true, startedAt }).catch(() => undefined);
+  }, [DEMO]);
+  const endRerun = useCallback(() => {
+    setGuideRun(null);
+    if (!DEMO) void kvPut(GUIDE_KEY, null).catch(() => undefined);
+  }, [DEMO]);
+  useEffect(() => {
+    if (DEMO) return;
+    kvGet<unknown>(GUIDE_KEY, null).then((v) => setGuideRun(parseGuideRun(v))).catch(() => undefined).finally(() => setGuideLoaded(true));
+  }, [DEMO]);
   const [kvListFailed, setKvListFailed] = useState(false);
   const [setupLoaded, setSetupLoaded] = useState(DEMO);
   /** Reads only: the keys POST, then a GET per key. A failed key list is kept as a flag. */
   const reloadSetup = useCallback(async () => {
     if (DEMO) return;
+    clearConfigCache(); // an absent deployments/<g> means not deployed: no stale cached listing
     try {
       // deployments/search (spec 043) is the Search record, not a worker group's.
       const keys = (await kvKeys('deployments/')).filter((k) => k !== 'deployments/search');
@@ -484,6 +504,7 @@ export function PulseProvider({ children }: { children: ReactNode }) {
     rollupVerdict: effectiveRollup(settings) === 'auto' ? rollupVerdict : undefined, rollupOldestS: effectiveRollup(settings) === 'auto' && stateReadsRollup ? rollupOldestS : undefined,
     rollupReadyAtS: effectiveRollup(settings) === 'auto' ? readiness?.readyAtS : undefined, rollupReady: effectiveRollup(settings) === 'auto' ? readiness?.ready : undefined,
     stateReadsRollup, stateRollupOk: stateReadsRollup ? stateRollupOk : undefined,
+    run: guideRun, runLoaded: guideLoaded, startRerun, endRerun,
     setup, newestDeployment: newest, reloadSetup, deployments: kvListFailed ? undefined : deployments }}>{children}</PulseCtx.Provider>;
 }
 

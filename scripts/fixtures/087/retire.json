@@ -1,0 +1,36 @@
+{
+  "note": "Spec 087 gate fixture (synthetic). nowS is the time of the checks; ROLL_CALL_FORGET_D is 30.",
+  "nowS": 1797600000,
+  "retire": {
+    "senders": [
+      { "input": "syslog:in_a", "asset": "old-1", "last_seen": 1797500000 },
+      { "input": "syslog:in_a", "asset": "old-2", "last_seen": 1797500100 }
+    ],
+    "note": "Retired by admin.",
+    "want": [
+      { "input": "syslog:in_a", "asset": "old-1", "action": "retire", "max_gap_s": 0, "ack_seen": 1797500000, "note": "Retired by admin." },
+      { "input": "syslog:in_a", "asset": "old-2", "action": "retire", "max_gap_s": 0, "ack_seen": 1797500100, "note": "Retired by admin." }
+    ]
+  },
+  "rows": [
+    { "worker_group": "wg", "input": "syslog:in_a", "asset": "old-1", "state": "missing", "raw_state": "missing", "signal": "", "silent_min": 1500, "tolerance_s": 300, "expected_gap_s": 60, "active_min": 900, "last_seen": 1797500000, "maintenance": "" },
+    { "worker_group": "wg", "input": "syslog:in_a", "asset": "old-2", "state": "ok", "raw_state": "ok", "signal": "", "silent_min": 0, "tolerance_s": 300, "expected_gap_s": 60, "active_min": 900, "last_seen": 1797599990, "maintenance": "" },
+    { "worker_group": "wg", "input": "syslog:in_a", "asset": "keep-1", "state": "ok", "raw_state": "ok", "signal": "", "silent_min": 0, "tolerance_s": 300, "expected_gap_s": 60, "active_min": 900, "last_seen": 1797599990, "maintenance": "" }
+  ],
+  "prune": {
+    "list": [
+      { "input": "syslog:in_a", "asset": "gone-31d", "action": "retire", "max_gap_s": 0, "ack_seen": 1794921600, "note": "Retired by admin." },
+      { "input": "syslog:in_a", "asset": "old-2", "action": "retire", "max_gap_s": 0, "ack_seen": 1797500100, "note": "Retired by admin." },
+      { "input": "syslog:in_a", "asset": "old-1", "action": "retire", "max_gap_s": 0, "ack_seen": 1797500000, "note": "Retired by admin." },
+      { "input": "syslog:in_a", "asset": "muted-1", "action": "mute", "max_gap_s": 0, "note": "maintenance" },
+      { "input": "syslog:in_a", "asset": "acked-old", "action": "ack", "max_gap_s": 0, "ack_seen": 1790000000 }
+    ],
+    "keep": ["old-1", "muted-1", "acked-old"],
+    "keepWithoutRows": ["old-2", "old-1", "muted-1", "acked-old"]
+  },
+  "keyChange": {
+    "names": [{ "asset": "fw-old", "key_src": "ip", "last_seen": 1797500000 }],
+    "change": { "input": "syslog:in_a", "spec": "host", "prev": "ip", "atS": 1797499000 },
+    "lookbackS": 86400
+  }
+}

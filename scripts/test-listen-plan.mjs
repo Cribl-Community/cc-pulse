@@ -77,7 +77,9 @@ try {
   assert.ok(calls.every((c) => !c.u.includes('/search/')), 'Stream side only');
   calls = [];
   await plan.find((s) => s.id === 'listen-window').run();
-  assert.deepEqual(await D.loadListenWindow(), { startS: 1000, endS: 1300 }, 'window in setup/listen');
+  const { rules: listenRules, ...win0 } = await D.loadListenWindow();
+  assert.ok(Array.isArray(listenRules?.g1), 'the listen window records the rules per group');
+  assert.deepEqual(win0, { startS: 1000, endS: 1300 }, 'window in setup/listen');
   assert.ok(calls.some((c) => c.method === 'PUT' && c.u.endsWith('/kvstore/setup/listen')), 'KV key setup/listen');
 
   // R5: an ended window cannot be extended (its end + 10 min may already be past): the step fails and writes nothing.
@@ -87,7 +89,7 @@ try {
     await assert.rejects(() => late[0].run(), /ended at .* start listening again/, `no extend of a window that ended (now ${nowS})`);
     await assert.rejects(() => late.find((s) => s.id === 'listen-window').run(), /ended at/, 'nor a KV record of one');
     assert.equal(calls.filter((c) => c.method !== 'GET').length, 0, 'an ended window: no PATCH, no KV write');
-    assert.deepEqual(await D.loadListenWindow(), { startS: 1000, endS: 1300 }, 'the ended window stays as it was');
+    assert.deepEqual({ ...(await D.loadListenWindow()), rules: undefined }, { startS: 1000, endS: 1300, rules: undefined }, 'the ended window stays as it was');
   }
 
   const ext = D.extendPlan(['g1'], { nowS: 1100 });
@@ -96,7 +98,7 @@ try {
   await ext[0].run();
   assert.equal(val(varPatch('PULSE_PROBE_UNTIL')[0]), '1900', '+600');
   await ext.find((s) => s.id === 'listen-window').run();
-  assert.deepEqual(await D.loadListenWindow(), { startS: 1000, endS: 1900 });
+  assert.deepEqual({ ...(await D.loadListenWindow()), rules: undefined }, { startS: 1000, endS: 1900, rules: undefined });
   {
     // The end is worked out once: a deploy that runs past the old end still records what was written.
     let clock = 1290;
@@ -106,7 +108,7 @@ try {
     clock = 1400;
     await slow.find((s) => s.id === 'listen-window').run();
     assert.equal(val(varPatch('PULSE_PROBE_UNTIL')[0]), '1900');
-    assert.deepEqual(await D.loadListenWindow(), { startS: 1000, endS: 1900 }, 'the KV record matches the variable written');
+    assert.deepEqual({ ...(await D.loadListenWindow()), rules: undefined }, { startS: 1000, endS: 1900, rules: undefined }, 'the KV record matches the variable written');
   }
   assert.equal(D.extendedEndS({ startS: 1000, endS: 4300 }), 4600, 'capped at start + 3600');
   assert.equal(D.extendedEndS({ startS: 1000, endS: 4600 }), 4600);

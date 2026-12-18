@@ -408,3 +408,11 @@
 .pulse-code pre { flex: 1; min-width: 0; margin: 0; padding: token('spacing.sm') token('spacing.md'); overflow: auto; background: transparent; border: 0; border-radius: 0; }
 .pulse-code pre code { padding: 0; background: transparent; color: token('color.foreground.default'); }
 .pulse-code-copy { position: absolute; top: token('spacing.xs'); right: token('spacing.xs'); }
+.keys-named { display: flex; align-items: center; gap: token('spacing.sm'); white-space: nowrap; }
+.keys-named .meter.warn i { background: token('color.background.warning.solid.default'); }
+.keys-named .pct-warn { color: token('color.foreground.warning.default'); }
+.keys-samples { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: token('spacing.md'); }
+.keys-sample { display: flex; flex-direction: column; gap: 2px; padding: token('spacing.sm'); border-radius: token('radius.md'); background: token('color.background.neutral.subtle'); min-width: 0; }
+.keys-sample .mono { overflow-wrap: anywhere; color: token('color.foreground.default'); }
+.keys-sample mark { background: token('color.background.warning.subtle'); color: token('color.foreground.default'); font-weight: 600; border-radius: 2px; }
+.keys-warn { padding: token('spacing.sm') token('spacing.md'); border-radius: token('radius.md'); background: token('color.background.warning.subtle'); }
